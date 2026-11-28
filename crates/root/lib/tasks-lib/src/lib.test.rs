@@ -757,22 +757,87 @@ fn test_the_process_is_read_from_its_variables_and_working_directory() {
         ("CTXLOOM_PROJECT_ID".into(), "jolly-mute-magma".into()),
         ("PATH".into(), os::fixture("/bin").into()),
     ];
-    let builder = Builder::from_env(Ok(os::fixture(PROJECT)), vars.clone());
+    let builder = Builder::from_env(Ok(os::fixture(PROJECT)), vars.clone(), no_account());
     assert_eq!(builder.home, Some(os::fixture("/h")));
     assert_eq!(builder.root, Some(os::fixture("/r")));
     assert_eq!(builder.project_id.as_deref(), Some("jolly-mute-magma"));
     assert_eq!(builder.vars, vars);
     let taskloom = builder.build().unwrap();
     assert_eq!(taskloom.fs().cwd(), Ok(os::fixture(PROJECT).as_path()));
-    let gone = Builder::from_env(Err(io::Error::from_raw_os_error(2)), Vec::new())
-        .build()
-        .unwrap();
+    let gone = Builder::from_env(
+        Err(io::Error::from_raw_os_error(2)),
+        Vec::new(),
+        no_account(),
+    )
+    .build()
+    .unwrap();
     assert_eq!(
         gone.fs().cwd(),
         Err(CwdError {
             reason: no_such_file().to_string()
         })
     );
+}
+
+fn no_account() -> io::Result<PathBuf> {
+    Err(io::Error::from_raw_os_error(2))
+}
+
+/// The data directory the builder resolves for these variables.
+fn data_dir_of(vars: &[(&str, &str)], account: io::Result<PathBuf>) -> Option<PathBuf> {
+    let vars = vars
+        .iter()
+        .map(|(n, v)| (OsString::from(n), OsString::from(v)))
+        .collect();
+    let builder = Builder::from_env(Ok(os::fixture(PROJECT)), vars, account);
+    builder
+        .data_dir
+        .or_else(|| builder.home.map(|h| h.join(".ctxloom")))
+}
+
+#[test]
+fn test_the_data_directory_is_taskloom_home_over_home() {
+    let home = os::host().flavor().home_var();
+    let got = data_dir_of(
+        &[(HOME_VARIABLE, "/data/dir"), (home, "/sessions/x/home")],
+        Ok(os::fixture("/home/u")),
+    );
+    assert_eq!(got, Some(PathBuf::from("/data/dir")));
+}
+
+#[test]
+fn test_with_no_taskloom_home_the_data_directory_is_under_home_though_the_account_differs() {
+    let home = os::host().flavor().home_var();
+    let got = data_dir_of(&[(home, "/h")], Ok(os::fixture("/home/u")));
+    assert_eq!(got, Some(PathBuf::from("/h/.ctxloom")));
+}
+
+#[test]
+fn test_the_config_home_is_the_parent_of_taskloom_home_though_home_was_moved() {
+    let home = os::host().flavor().home_var();
+    let builder = Builder::from_env(
+        Ok(os::fixture(PROJECT)),
+        vec![
+            (HOME_VARIABLE.into(), os::fixture("/u/.ctxloom").into()),
+            (home.into(), os::fixture("/sessions/x/home").into()),
+        ],
+        no_account(),
+    );
+    assert_eq!(builder.home, Some(os::fixture("/u")));
+}
+
+#[test]
+fn test_an_empty_taskloom_home_is_unset() {
+    let home = os::host().flavor().home_var();
+    let got = data_dir_of(&[(HOME_VARIABLE, ""), (home, "/h")], no_account());
+    assert_eq!(got, Some(PathBuf::from("/h/.ctxloom")));
+}
+
+#[test]
+fn test_the_account_is_the_fallback_only_where_home_is_unset() {
+    let got = data_dir_of(&[], Ok(os::fixture("/home/u")));
+    assert_eq!(got, Some(os::fixture("/home/u").join(".ctxloom")));
+    assert_eq!(data_dir_of(&[], no_account()), None);
 }
 
 // Tag permits, wired: `permit` declares them in the project's store, and
