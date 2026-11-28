@@ -55,7 +55,8 @@ tasks-application is the example:
 - **A unit per use case**, in a module of its own, beside its request and
   answer types: `add.rs` (`Adding`: the project, the kernel and the harp
   mint), `change.rs` (`Changing`: a status change, deferring and reviving
-  among them, an edit, a retag), `read.rs` (`Reading`: no kernel),
+  among them, an edit, a retag, a note added, edited or removed),
+  `read.rs` (`Reading`: no kernel),
   `prune.rs` (`Pruner`), `permit.rs` (`Permitting`), `watch.rs`
   (`Watching`: the identity, the change token and a read of the task
   streams from per-stream positions), `schema.rs`
