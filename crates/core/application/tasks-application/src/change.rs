@@ -1,6 +1,6 @@
 //! Changing a task that exists ([`Changing`]): its status (deferring it on
 //! a trigger, and reviving it, are status changes: one `SetStatus`), its
-//! text, or its tags. Each is held to the domain's rules by what it carries
+//! text, its tags, or its notes. Each is held to the domain's rules by what it carries
 //! alone, then sent to the task's stream in its project, found as a read
 //! finds it (never minted or bound: a change to a task where there is none
 //! is refused), its store's schema stream seeded first; and it is answered
@@ -66,6 +66,44 @@ pub struct TextEdit {
     pub request_id: Option<String>,
 }
 
+/// A note added to a task: its id is the task's next, from 1.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct NewNote {
+    pub project: Option<String>,
+    pub harp_id: String,
+    pub text: String,
+    /// The session adding it; `None` for none. Given blank, refused
+    /// ([`AppError::Blank`]).
+    pub origin_session: Option<String>,
+    /// The request's key, as [`TagChange::request_id`]'s.
+    pub request_id: Option<String>,
+}
+
+/// A note's text replaced whole; its id, author and creation kept, and the
+/// edit's instant and session recorded on it.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct NoteEdit {
+    pub project: Option<String>,
+    pub harp_id: String,
+    pub id: u32,
+    pub text: String,
+    /// The session editing it; `None` for none. Given blank, refused
+    /// ([`AppError::Blank`]).
+    pub session: Option<String>,
+    /// The request's key, as [`TagChange::request_id`]'s.
+    pub request_id: Option<String>,
+}
+
+/// A note removed from a task; its id is not given again.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct NoteRemoval {
+    pub project: Option<String>,
+    pub harp_id: String,
+    pub id: u32,
+    /// The request's key, as [`TagChange::request_id`]'s.
+    pub request_id: Option<String>,
+}
+
 /// The changes to an existing task over the ports they need: its project
 /// and the kernel ([`Writes`]). Borrowed from the service for one call.
 pub(crate) struct Changing<'s, I, S, G, C, D> {
@@ -116,6 +154,24 @@ where
         let command: TaskCommand = EditText { text: edit.text }.into();
         self.sent(edit.project, &edit.harp_id, command, "edit", request_id)
             .await
+    }
+
+    /// A note added (`AddNote`), answered with the task holding it.
+    pub(crate) async fn add_note(&mut self, note: NewNote) -> Result<Written, AppError> {
+        let _ = note;
+        todo!("red: task notes (used-elite): send AddNote")
+    }
+
+    /// A note edited (`EditNote`), answered with the task holding it.
+    pub(crate) async fn edit_note(&mut self, edit: NoteEdit) -> Result<Written, AppError> {
+        let _ = edit;
+        todo!("red: task notes (used-elite): send EditNote")
+    }
+
+    /// A note removed (`RemoveNote`), answered with the task without it.
+    pub(crate) async fn remove_note(&mut self, removal: NoteRemoval) -> Result<Written, AppError> {
+        let _ = removal;
+        todo!("red: task notes (used-elite): send RemoveNote")
     }
 
     /// `command`, for `operation`, held to the domain's rules by what it

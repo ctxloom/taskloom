@@ -13,8 +13,8 @@ use crate::fakes::{
     project, ready, FakeClock, FakeDelay, FakeIdentity, FakeNames, FakeStores, Fault,
 };
 use crate::{
-    task_cover, AppError, ListQuery, NewTask, Service, StatusChange, TagChange, TaskService,
-    TextEdit, Written, HARP_ATTEMPTS,
+    task_cover, AppError, ListQuery, NewNote, NewTask, Note, NoteEdit, NoteRemoval, Service,
+    StatusChange, TagChange, TaskService, TextEdit, Written, HARP_ATTEMPTS,
 };
 
 type Fake = Service<FakeIdentity, FakeStores, FakeNames, FakeClock, FakeDelay>;
@@ -96,6 +96,9 @@ where
     is_send(&service.list(ListQuery::default()));
     is_send(&service.set_status(StatusChange::default()));
     is_send(&service.edit(TextEdit::default()));
+    is_send(&service.add_note(NewNote::default()));
+    is_send(&service.edit_note(NoteEdit::default()));
+    is_send(&service.remove_note(NoteRemoval::default()));
     is_send(&service.show(crate::ShowQuery::default()));
     is_send(&service.summary(crate::Scope::default()));
     is_send(&service.statuses(crate::Scope::default()));
@@ -1186,6 +1189,152 @@ fn test_an_edit_to_no_text_or_no_task_is_refused() {
     let mut configured = configured(&["unreadable"]);
     let error = ready(configured.edit(edited("swift-amber", "x"))).unwrap_err();
     assert_eq!(error.code(), "x-config");
+}
+
+// ------------------------------------------------------------ notes
+
+/// A note of `text` on `harp`, added in the session calm-otter.
+fn new_note(harp: &str, text: &str) -> NewNote {
+    NewNote {
+        project: Some("pinned-id".to_string()),
+        harp_id: harp.to_string(),
+        text: text.to_string(),
+        origin_session: Some("calm-otter".to_string()),
+        request_id: None,
+    }
+}
+
+/// Note `id` of `harp` given `text`, in the session brisk-heron.
+fn note_edit(harp: &str, id: u32, text: &str) -> NoteEdit {
+    NoteEdit {
+        project: Some("pinned-id".to_string()),
+        harp_id: harp.to_string(),
+        id,
+        text: text.to_string(),
+        session: Some("brisk-heron".to_string()),
+        request_id: None,
+    }
+}
+
+/// Note `id` of `harp`, removed.
+fn note_removal(harp: &str, id: u32) -> NoteRemoval {
+    NoteRemoval {
+        project: Some("pinned-id".to_string()),
+        harp_id: harp.to_string(),
+        id,
+        request_id: None,
+    }
+}
+
+#[test]
+#[ignore = "red: task notes (used-elite)"]
+fn test_a_note_added_answers_with_the_task_holding_it_numbered_from_1() {
+    let mut service = service(&["swift-amber"]);
+    let added = add(&mut service, new_task("Ship it")).unwrap();
+    let written =
+        ready(service.add_note(new_note("swift-amber", " Checked the lock file\n"))).unwrap();
+    let [note] = written.task.notes.as_slice() else {
+        panic!("one note: {:?}", written.task.notes);
+    };
+    assert_eq!(
+        (note.id, note.text.as_str(), note.origin_session.as_str()),
+        (1, "Checked the lock file", "calm-otter"),
+        "trimmed"
+    );
+    assert!(
+        note.created_at.seconds > added.task.created_at.seconds,
+        "{note:?}"
+    );
+    assert_eq!((note.edited_at, note.edited_session.as_str()), (None, ""));
+    assert_eq!(written.task.text, "Ship it", "the task's text untouched");
+    assert_eq!(written.project, project());
+    assert_eq!(
+        service.identity.pins.last(),
+        Some(&Some("pinned-id".to_string()))
+    );
+}
+
+#[test]
+#[ignore = "red: task notes (used-elite)"]
+fn test_a_note_edited_keeps_its_author_and_creation_and_records_its_editor() {
+    let mut service = service(&["swift-amber"]);
+    add(&mut service, new_task("Ship it")).unwrap();
+    let added = ready(service.add_note(new_note("swift-amber", "First"))).unwrap();
+    let created = added.task.notes[0].created_at;
+    let written = ready(service.edit_note(note_edit("swift-amber", 1, "First, revised"))).unwrap();
+    let edited: &Note = &written.task.notes[0];
+    assert_eq!(edited.text, "First, revised");
+    assert_eq!(
+        (edited.origin_session.as_str(), edited.created_at),
+        ("calm-otter", created),
+        "its author and creation kept"
+    );
+    assert_eq!(edited.edited_session, "brisk-heron");
+    assert!(
+        edited
+            .edited_at
+            .is_some_and(|at| at.seconds > created.seconds),
+        "{edited:?}"
+    );
+}
+
+#[test]
+#[ignore = "red: task notes (used-elite)"]
+fn test_a_note_removed_leaves_the_rest_and_its_id_is_not_given_again() {
+    let mut service = service(&["swift-amber"]);
+    add(&mut service, new_task("Ship it")).unwrap();
+    for text in ["First", "Second"] {
+        ready(service.add_note(new_note("swift-amber", text))).unwrap();
+    }
+    let removed = ready(service.remove_note(note_removal("swift-amber", 2))).unwrap();
+    let ids = |written: &Written| -> Vec<u32> { written.task.notes.iter().map(|n| n.id).collect() };
+    assert_eq!(ids(&removed), [1]);
+    let added = ready(service.add_note(new_note("swift-amber", "Third"))).unwrap();
+    assert_eq!(ids(&added), [1, 3]);
+}
+
+// A session given blank is given: refused, never read as none, before
+// anything is resolved or read.
+#[test]
+#[ignore = "red: task notes (used-elite)"]
+fn test_a_note_given_a_blank_session_is_refused_before_anything_is_read() {
+    let mut service = configured(&["unreadable"]);
+    let adding = NewNote {
+        origin_session: Some(" ".to_string()),
+        ..new_note("swift-amber", "x")
+    };
+    assert_eq!(
+        ready(service.add_note(adding)).unwrap_err(),
+        AppError::Blank {
+            field: "origin_session"
+        }
+    );
+    let editing = NoteEdit {
+        session: Some(String::new()),
+        ..note_edit("swift-amber", 1, "x")
+    };
+    assert_eq!(
+        ready(service.edit_note(editing)).unwrap_err(),
+        AppError::Blank { field: "session" }
+    );
+    assert!(service.configuration.asked == 0, "no configuration read");
+    assert!(service.identity.pins.is_empty(), "no project resolved");
+}
+
+#[test]
+#[ignore = "red: task notes (used-elite)"]
+fn test_a_note_command_to_no_note_no_text_or_no_task_is_refused() {
+    let mut service = plain(&["swift-amber"]);
+    add(&mut service, new_task("Ship it")).unwrap();
+    let no_note = tasks::TaskRejection::NoNote { id: 1 }.code();
+    let error = ready(service.edit_note(note_edit("swift-amber", 1, "x"))).unwrap_err();
+    assert_eq!(error.code(), no_note);
+    let error = ready(service.remove_note(note_removal("swift-amber", 1))).unwrap_err();
+    assert_eq!(error.code(), no_note);
+    let error = ready(service.add_note(new_note("swift-amber", " "))).unwrap_err();
+    assert_eq!(error.code(), tasks::TaskRejection::TextRequired.code());
+    let error = ready(service.add_note(new_note("calm-otter", "x"))).unwrap_err();
+    assert_eq!(error.code(), tasks::TaskRejection::NoTask.code());
 }
 
 // ------------------------------------------------------------ list

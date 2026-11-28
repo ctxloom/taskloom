@@ -2,7 +2,7 @@
 
 use angzarr_embedded::{Timestamp, WireError};
 
-use crate::Tag;
+use crate::{Note, Tag};
 
 /// The tasks domain's name: every task stream's `Cover.domain`.
 pub const TASK_DOMAIN: &str = "tasks";
@@ -23,6 +23,10 @@ pub struct TaskState {
     pub deferred_since: Option<Timestamp>,
     pub removed: bool,
     pub prior_status: String,
+    /// In the order they were added, so by id.
+    pub notes: Vec<Note>,
+    /// The id the last note added was given; 0 before any was.
+    pub last_note_id: u32,
 }
 
 impl From<TaskState> for tasks_proto::v1::TaskState {
@@ -43,6 +47,12 @@ impl From<TaskState> for tasks_proto::v1::TaskState {
             deferred_since: value.deferred_since,
             removed: value.removed,
             prior_status: value.prior_status,
+            notes: value
+                .notes
+                .into_iter()
+                .map(tasks_proto::v1::Note::from)
+                .collect(),
+            last_note_id: value.last_note_id,
         }
     }
 }
@@ -73,6 +83,12 @@ impl TryFrom<tasks_proto::v1::TaskState> for TaskState {
             deferred_since: value.deferred_since,
             removed: value.removed,
             prior_status: value.prior_status,
+            notes: value
+                .notes
+                .into_iter()
+                .map(Note::try_from)
+                .collect::<Result<Vec<_>, _>>()?,
+            last_note_id: value.last_note_id,
         })
     }
 }

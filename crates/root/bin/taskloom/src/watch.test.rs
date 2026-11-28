@@ -282,6 +282,35 @@ fn test_watch_with_stdin_from_dev_null_stays_up_and_answers_each_change() {
     }
 }
 
+// A note-only change (no text, status or tag moved) is a line too, carrying
+// every note the task holds after it.
+#[test]
+#[ignore = "red: task notes (used-elite)"]
+fn test_watch_writes_a_line_with_the_tasks_notes_for_a_note_only_change() {
+    let env = Env::new("watch-note-harp");
+    let harp = env.seed("Noted")["harp_id"]
+        .as_str()
+        .expect("harp_id")
+        .to_string();
+    let watching = Watching::start(&env, &[]);
+    assert_eq!(one_document(&watching.line())["event"], "primed");
+
+    let noted = env.run(&["tasks", "note", "add", &harp, "Checked the lock file"]);
+    assert!(noted.ok, "{}", noted.stderr);
+    let line = one_document(&watching.line());
+    assert_eq!(line["event"], "changed", "{line}");
+    assert_eq!(line["harp_id"], harp.as_str(), "{line}");
+    assert_eq!(line["sequence"], 1, "{line}");
+    let notes = &line["task"]["notes"];
+    assert_eq!(notes[0]["id"], 1, "{line}");
+    assert_eq!(notes[0]["text"], "Checked the lock file", "{line}");
+    assert_eq!(notes[0]["origin_session"], "watch-note-harp", "{line}");
+
+    if let Some(status) = watching.stop("INT") {
+        assert!(status.success(), "SIGINT is a clean end: {status}");
+    }
+}
+
 // ------------------------------------------------- in process, tick by tick
 
 /// The stream in process, over the binary's own store and use cases, its

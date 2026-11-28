@@ -190,6 +190,86 @@ pub(crate) async fn tag(
 }
 
 #[derive(Args, Debug)]
+pub struct NoteAddArgs {
+    /// The task's id.
+    harp_id: String,
+    /// The note's text; several words are joined with spaces.
+    #[arg(required = true, num_args = 1..)]
+    text: Vec<String>,
+    /// An id you choose for this request; resend the same one when retrying
+    /// it, and a request already applied is not applied again.
+    #[arg(long)]
+    request_id: Option<String>,
+}
+
+/// Add a note to the task, in the session (CTXLOOM_SESSION_HARP): text
+/// `<harp>\tnote <id>\t<headline>`, JSON the task with its notes.
+pub(crate) async fn note_add(
+    args: NoteAddArgs,
+    ctx: Ctx<'_>,
+    service: &mut impl TaskService,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<(), CliError> {
+    let _ = (args, ctx, service, out, err);
+    todo!("red: task notes (used-elite): tasks note add")
+}
+
+#[derive(Args, Debug)]
+pub struct NoteEditArgs {
+    /// The task's id.
+    harp_id: String,
+    /// The note's id, as `tasks show` numbers it.
+    id: u32,
+    /// The note's new text, whole; several words are joined with spaces.
+    #[arg(required = true, num_args = 1..)]
+    text: Vec<String>,
+    /// An id you choose for this request; resend the same one when retrying
+    /// it, and a request already applied is not applied again.
+    #[arg(long)]
+    request_id: Option<String>,
+}
+
+/// Replace a note's text, recording the session (CTXLOOM_SESSION_HARP) as
+/// its editor: text `<harp>\tnote <id>\t<headline>`, JSON the task with
+/// its notes.
+pub(crate) async fn note_edit(
+    args: NoteEditArgs,
+    ctx: Ctx<'_>,
+    service: &mut impl TaskService,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<(), CliError> {
+    let _ = (args, ctx, service, out, err);
+    todo!("red: task notes (used-elite): tasks note edit")
+}
+
+#[derive(Args, Debug)]
+pub struct NoteRemoveArgs {
+    /// The task's id.
+    harp_id: String,
+    /// The note's id, as `tasks show` numbers it.
+    id: u32,
+    /// An id you choose for this request; resend the same one when retrying
+    /// it, and a request already applied is not applied again.
+    #[arg(long)]
+    request_id: Option<String>,
+}
+
+/// Remove a note: text `<harp>\tnote <id> removed`, JSON the task with
+/// its notes.
+pub(crate) async fn note_remove(
+    args: NoteRemoveArgs,
+    ctx: Ctx<'_>,
+    service: &mut impl TaskService,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<(), CliError> {
+    let _ = (args, ctx, service, out, err);
+    todo!("red: task notes (used-elite): tasks note remove")
+}
+
+#[derive(Args, Debug)]
 pub struct ListArgs {
     /// Only tasks in this status (repeatable, or comma-separated); the
     /// classes @open (every status not terminal) and @terminal (Done,

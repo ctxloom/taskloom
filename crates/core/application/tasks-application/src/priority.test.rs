@@ -49,6 +49,7 @@ fn row(p: &str, harp_id: &str, status: &str, tags: &[&str], days: i64) -> Row {
             },
             status_set_at: Timestamp::default(),
             deferred_since: None,
+            notes: Vec::new(),
         },
     }
 }

@@ -37,6 +37,10 @@ pub fn no_task() -> String {
     of(&TaskRejection::NoTask)
 }
 
+pub fn no_note() -> String {
+    of(&TaskRejection::NoNote { id: 0 })
+}
+
 pub fn status_reserved() -> String {
     of(&TaskRejection::StatusReserved { status: none() })
 }

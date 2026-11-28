@@ -8,10 +8,10 @@ use angzarr_embedded::markup::{Refusing, TypedRefusal};
 
 use crate::schema::{SchemaAggregate, SchemaRejection};
 use crate::{
-    AddTask, Blank, Declare, EditText, HarpIdRequired, NoTask, RemoveTask, Removed, Retag,
-    SchemaNotConfig, SchemaTagRequired, SetStatus, StatusRequired, StatusReserved, TagRequired,
-    TaskAggregate, TaskExists, TaskRejection, TextRequired, TriggerRequired, TriggerWithStatus,
-    Unresolved,
+    AddNote, AddTask, Blank, Declare, EditNote, EditText, HarpIdRequired, NoNote, NoTask,
+    RemoveNote, RemoveTask, Removed, Retag, SchemaNotConfig, SchemaTagRequired, SetStatus,
+    StatusRequired, StatusReserved, TagRequired, TaskAggregate, TaskExists, TaskRejection,
+    TextRequired, TriggerRequired, TriggerWithStatus, Unresolved,
 };
 
 /// Every task rejection beside the typed refusal it travels as.
@@ -81,6 +81,10 @@ fn every_task_refusal() -> Vec<(TaskRejection, TypedRefusal)> {
             TypedRefusal::of(&Unresolved {
                 field: text("defers"),
             }),
+        ),
+        (
+            TaskRejection::NoNote { id: 2 },
+            TypedRefusal::of(&NoNote { id: 2 }),
         ),
     ]
 }
@@ -204,6 +208,31 @@ fn test_each_command_lists_the_refusals_its_rules_raise() {
     for raised in [TaskRejection::NoTask, removed()] {
         assert!(lists::<RemoveTask>(&raised), "RemoveTask raises {raised:?}");
     }
+    let session = || TaskRejection::Blank {
+        field: "session".to_string(),
+    };
+    let no_note = || TaskRejection::NoNote { id: 1 };
+    for raised in [
+        TaskRejection::NoTask,
+        removed(),
+        TaskRejection::TextRequired,
+        session(),
+    ] {
+        assert!(lists::<AddNote>(&raised), "AddNote raises {raised:?}");
+    }
+    for raised in [
+        TaskRejection::NoTask,
+        removed(),
+        no_note(),
+        TaskRejection::TextRequired,
+        session(),
+    ] {
+        assert!(lists::<EditNote>(&raised), "EditNote raises {raised:?}");
+    }
+    for raised in [TaskRejection::NoTask, removed(), no_note()] {
+        assert!(lists::<RemoveNote>(&raised), "RemoveNote raises {raised:?}");
+    }
+    assert!(!lists::<AddNote>(&no_note()), "an add names no note");
     assert!(!lists::<RemoveTask>(&TaskRejection::TextRequired));
     assert_eq!(
         <SchemaAggregate as Refusing<Declare>>::REFUSES.len(),

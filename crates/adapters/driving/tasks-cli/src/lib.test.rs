@@ -10,10 +10,11 @@ presentation::english_for!(&[crate::EN_US.1]);
 use coded_diagnostic::{code, Diagnostic, Report};
 use tasks_application::{
     AppError, Details, Finding, Hidden, ImportReport, ImportRequest, ImportService, LintReport,
-    ListQuery, Listing, NewTask, PermitChange, PermitList, PermitService, Permitted, PriorityNote,
-    PriorityWarning, Project, ProjectImport, Reach, Row, RuleFinding, SchemaService, SchemaSummary,
-    Scope, ShowQuery, StatusChange, StatusInfo, Statuses, Summary, TagChange, TagCount,
-    TargetSummary, Task, TaskService, TextEdit, Violation, Vocabulary, Written,
+    ListQuery, Listing, NewNote, NewTask, Note, NoteEdit, NoteRemoval, PermitChange, PermitList,
+    PermitService, Permitted, PriorityNote, PriorityWarning, Project, ProjectImport, Reach, Row,
+    RuleFinding, SchemaService, SchemaSummary, Scope, ShowQuery, StatusChange, StatusInfo,
+    Statuses, Summary, TagChange, TagCount, TargetSummary, Task, TaskService, TextEdit, Violation,
+    Vocabulary, Written,
 };
 #[cfg(feature = "purge")]
 use tasks_application::{PruneRequest, PruneService, Pruning};
@@ -39,6 +40,7 @@ mod shapes {
             created_at: Timestamp::default(),
             status_set_at: Timestamp::default(),
             deferred_since: None,
+            notes: Vec::new(),
         }
     }
 }
@@ -77,6 +79,9 @@ struct Fake {
     tagged: Vec<TagChange>,
     moved: Vec<StatusChange>,
     edits: Vec<TextEdit>,
+    notes_added: Vec<NewNote>,
+    notes_edited: Vec<NoteEdit>,
+    notes_removed: Vec<NoteRemoval>,
     shows: Vec<ShowQuery>,
     summed: Vec<Scope>,
     taxonomies: Vec<Scope>,
@@ -132,6 +137,23 @@ impl TaskService for Fake {
     async fn edit(&mut self, edit: TextEdit) -> Result<Written, AppError> {
         self.edits.push(edit);
         self.written.clone().expect("an edit answer scripted")
+    }
+
+    async fn add_note(&mut self, note: NewNote) -> Result<Written, AppError> {
+        self.notes_added.push(note);
+        self.written.clone().expect("a note answer scripted")
+    }
+
+    async fn edit_note(&mut self, edit: NoteEdit) -> Result<Written, AppError> {
+        self.notes_edited.push(edit);
+        self.written.clone().expect("a note edit answer scripted")
+    }
+
+    async fn remove_note(&mut self, removal: NoteRemoval) -> Result<Written, AppError> {
+        self.notes_removed.push(removal);
+        self.written
+            .clone()
+            .expect("a note removal answer scripted")
     }
 
     async fn show(&mut self, query: ShowQuery) -> Result<Details, AppError> {
@@ -976,6 +998,215 @@ fn test_the_removed_prune_verb_is_refused_naming_tasks_prune() {
     assert!(ran.err.contains("removed: use tasks prune"), "{}", ran.err);
 }
 
+// ------------------------------------------------------------ notes
+
+/// A task holding two notes: the first edited, the second added in no
+/// session.
+fn noted_task() -> Task {
+    let at = |seconds| tasks_application::Timestamp { seconds, nanos: 0 };
+    let mut task = shapes::task("swift-amber", "To Do");
+    task.notes = vec![
+        Note {
+            id: 1,
+            text: "Checked the lock file".to_string(),
+            origin_session: "calm-otter".to_string(),
+            created_at: at(1_781_058_921),
+            edited_at: Some(at(1_781_058_923)),
+            edited_session: "brisk-heron".to_string(),
+        },
+        Note {
+            id: 3,
+            text: "And the cache\nand the index".to_string(),
+            origin_session: String::new(),
+            created_at: at(1_781_058_922),
+            edited_at: None,
+            edited_session: String::new(),
+        },
+    ];
+    task
+}
+
+#[test]
+#[ignore = "red: task notes (used-elite)"]
+fn test_note_add_joins_its_words_sends_the_session_and_answers_with_the_note() {
+    let mut fake = Fake {
+        written: written(noted_task()),
+        ..Fake::default()
+    };
+    let ran = run_on(
+        &mut fake,
+        true,
+        &[
+            "--project",
+            "p",
+            "tasks",
+            "note",
+            "add",
+            "swift-amber",
+            "And",
+            "the",
+            "cache",
+        ],
+    );
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(
+        fake.notes_added,
+        [NewNote {
+            project: Some("p".to_string()),
+            harp_id: "swift-amber".to_string(),
+            text: "And the cache".to_string(),
+            origin_session: Some("cross-proc-harp".to_string()),
+            request_id: None,
+        }]
+    );
+    // The note added is the task's last: its id is the one it was given.
+    assert_eq!(ran.out, "swift-amber\tnote 3\tAnd the cache\n");
+    assert_eq!(ran.err, "taskloom: project /work/tree (jolly-mute-magma)\n");
+    let ran = run_on(
+        &mut fake,
+        false,
+        &[
+            "tasks",
+            "note",
+            "add",
+            "swift-amber",
+            "x",
+            "--request-id",
+            "r-1",
+        ],
+    );
+    assert_eq!(fake.notes_added[1].request_id.as_deref(), Some("r-1"));
+    let json: serde_json::Value = serde_json::from_str(&ran.out).unwrap();
+    assert_eq!(json["harp_id"], "swift-amber");
+    assert_eq!(json["notes"][1]["id"], 3, "the task, with its notes");
+}
+
+#[test]
+#[ignore = "red: task notes (used-elite)"]
+fn test_note_add_outside_a_session_sends_none() {
+    let mut fake = Fake {
+        written: written(noted_task()),
+        ..Fake::default()
+    };
+    let context = Context {
+        session: String::new(),
+        ..Context::default()
+    };
+    let ran = run_in(
+        &context,
+        &mut fake,
+        &["tasks", "note", "add", "swift-amber", "x"],
+    );
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(fake.notes_added[0].origin_session, None);
+}
+
+#[test]
+#[ignore = "red: task notes (used-elite)"]
+fn test_note_edit_sends_its_id_text_and_the_session_and_answers_with_the_note() {
+    let mut fake = Fake {
+        written: written(noted_task()),
+        ..Fake::default()
+    };
+    let ran = run_on(
+        &mut fake,
+        true,
+        &[
+            "tasks",
+            "note",
+            "edit",
+            "swift-amber",
+            "1",
+            "Checked",
+            "it",
+            "twice",
+        ],
+    );
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(
+        fake.notes_edited,
+        [NoteEdit {
+            project: None,
+            harp_id: "swift-amber".to_string(),
+            id: 1,
+            text: "Checked it twice".to_string(),
+            session: Some("cross-proc-harp".to_string()),
+            request_id: None,
+        }]
+    );
+    assert_eq!(ran.out, "swift-amber\tnote 1\tChecked the lock file\n");
+}
+
+#[test]
+#[ignore = "red: task notes (used-elite)"]
+fn test_note_remove_sends_its_id_and_says_it_was_removed() {
+    let mut fake = Fake {
+        written: written(noted_task()),
+        ..Fake::default()
+    };
+    let ran = run_on(
+        &mut fake,
+        true,
+        &["tasks", "note", "remove", "swift-amber", "2"],
+    );
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(
+        fake.notes_removed,
+        [NoteRemoval {
+            project: None,
+            harp_id: "swift-amber".to_string(),
+            id: 2,
+            request_id: None,
+        }]
+    );
+    assert_eq!(ran.out, "swift-amber\tnote 2 removed\n");
+    let ran = run_on(
+        &mut fake,
+        false,
+        &["tasks", "note", "remove", "swift-amber", "2"],
+    );
+    let json: serde_json::Value = serde_json::from_str(&ran.out).unwrap();
+    assert_eq!(json["notes"].as_array().map(Vec::len), Some(2));
+}
+
+#[test]
+fn test_note_needs_a_task_a_numeric_id_and_text() {
+    for args in [
+        &["tasks", "note", "add", "swift-amber"][..],
+        &["tasks", "note", "add"],
+        &["tasks", "note", "edit", "swift-amber", "1"],
+        &["tasks", "note", "edit", "swift-amber", "first", "x"],
+        &["tasks", "note", "remove", "swift-amber"],
+        &["tasks", "note", "remove", "swift-amber", "-1"],
+    ] {
+        let mut fake = Fake::default();
+        let ran = run_on(&mut fake, true, args);
+        assert_eq!(ran.code, 48, "{args:?}");
+        assert!(fake.notes_added.is_empty() && fake.notes_edited.is_empty());
+        assert!(fake.notes_removed.is_empty());
+    }
+}
+
+#[test]
+#[ignore = "red: task notes (used-elite)"]
+fn test_a_note_refused_says_why() {
+    let mut fake = Fake {
+        written: Some(Err(AppError::NoProject)),
+        ..Fake::default()
+    };
+    let ran = run_on(
+        &mut fake,
+        true,
+        &["tasks", "note", "remove", "swift-amber", "1"],
+    );
+    assert_eq!(ran.code, 48);
+    assert!(
+        ran.err.starts_with("taskloom: there is no project"),
+        "{}",
+        ran.err
+    );
+}
+
 // ------------------------------------------------------------ show
 
 fn details(reach: Reach, tasks: Vec<Task>) -> Option<Result<Details, AppError>> {
@@ -1031,6 +1262,58 @@ fn test_show_passes_its_ids_and_names_the_project_on_stderr() {
         "[ ] swift-amber  Deferred\n    tags: a, b\n    trigger: the release\n\nShip it\nwith every line\n"
     );
     assert_eq!(ran.err, "taskloom: project /work/tree (jolly-mute-magma)\n");
+}
+
+// Each note after the text, a blank line before it: its id, who added it
+// and when, and who last edited it and when; then its whole text. A task
+// with no notes prints none (above).
+#[test]
+#[ignore = "red: task notes (used-elite)"]
+fn test_show_in_text_prints_each_note_after_the_text_with_its_author_and_edit() {
+    let mut fake = Fake {
+        details: details(Reach::Project(project()), vec![noted_task()]),
+        ..Fake::default()
+    };
+    let ran = run_on(&mut fake, true, &["tasks", "show", "swift-amber"]);
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(
+        ran.out,
+        "[ ] swift-amber  To Do\n\nShip it\n\n\
+         note 1 by calm-otter at 2026-06-10T02:35:21Z, edited by brisk-heron at 2026-06-10T02:35:23Z\n\
+         Checked the lock file\n\n\
+         note 3 at 2026-06-10T02:35:22Z\n\
+         And the cache\nand the index\n"
+    );
+}
+
+#[test]
+#[ignore = "red: task notes (used-elite)"]
+fn test_show_in_json_carries_the_notes_and_a_listing_does_not() {
+    let mut fake = Fake {
+        details: details(Reach::Project(project()), vec![noted_task()]),
+        listing: Some(Ok(listing_in(
+            Reach::Project(project()),
+            vec![noted_task()],
+        ))),
+        ..Fake::default()
+    };
+    let ran = run_on(&mut fake, false, &["tasks", "show", "swift-amber"]);
+    let shown: serde_json::Value = serde_json::from_str(&ran.out).unwrap();
+    assert_eq!(
+        shown["notes"][0],
+        serde_json::json!({
+            "id": 1,
+            "text": "Checked the lock file",
+            "origin_session": "calm-otter",
+            "created_at": "2026-06-10T02:35:21Z",
+            "edited_at": "2026-06-10T02:35:23Z",
+            "edited_session": "brisk-heron",
+        })
+    );
+    assert_eq!(shown["project_id"], "jolly-mute-magma");
+    let ran = run_on(&mut fake, false, &["tasks", "list"]);
+    let listed: serde_json::Value = serde_json::from_str(&ran.out).unwrap();
+    assert!(listed[0].get("notes").is_none(), "{listed}");
 }
 
 #[test]

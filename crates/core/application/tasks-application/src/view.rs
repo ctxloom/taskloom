@@ -97,6 +97,32 @@ pub struct Task {
     /// a task that is not (the state remembers the instant after a revive;
     /// a task revived is not deferred since then).
     pub deferred_since: Option<Timestamp>,
+    /// Its notes, in the order they were added (so by id).
+    pub notes: Vec<Note>,
+}
+
+/// A note on a task, as read.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Note {
+    /// Unique within its task, from 1, never reused.
+    pub id: u32,
+    pub text: String,
+    /// The session that added it; empty for none.
+    pub origin_session: String,
+    pub created_at: Timestamp,
+    /// When it was last edited; none until it is.
+    pub edited_at: Option<Timestamp>,
+    /// The session that last edited it; empty until it is edited, or when
+    /// the edit named none.
+    pub edited_session: String,
+}
+
+impl Note {
+    /// The note `note` holds.
+    pub fn of(note: &tasks::Note) -> Note {
+        let _ = note;
+        todo!("red: task notes (used-elite): a note as read")
+    }
 }
 
 impl Task {
@@ -121,6 +147,8 @@ impl Task {
             created_at: state.created_at,
             status_set_at: state.status_set_at,
             deferred_since: state.deferred_since.filter(|_| !state.trigger.is_empty()),
+            // red: task notes (used-elite): each of the state's notes, `Note::of`.
+            notes: Vec::new(),
         }
     }
 }

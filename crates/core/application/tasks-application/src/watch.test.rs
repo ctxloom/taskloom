@@ -7,7 +7,7 @@ use angzarr_embedded::angzarr_ports::memory::MemoryStore;
 use angzarr_embedded::v1::CommandBook;
 use angzarr_embedded::CommandBookExt;
 use coded_diagnostic::Diagnostic;
-use tasks::{AddTask, RemovalReason, RemoveTask, TaskCommand};
+use tasks::{AddNote, AddTask, RemovalReason, RemoveTask, TaskCommand};
 
 use super::{Found, Positions, Seen, StreamKey, Watch, WatchRequest, WatchService};
 use crate::fakes::{project, ready, FakeClock, FakeDelay, FakeIdentity, FakeNames, FakeStores};
@@ -312,6 +312,7 @@ fn event(harp: &str, sequence: u64, text: &str, status: &str, tags: &[&str]) -> 
             status: status.to_string(),
             tags: tags.iter().map(ToString::to_string).collect(),
             removed: false,
+            notes: Vec::new(),
         },
     }
 }
@@ -537,4 +538,44 @@ fn test_a_scan_that_cannot_open_the_store_fails() {
     assert!(matches!(failed, AppError::Failed(_)), "{failed:?}");
     let failed = ready(service.heads(&watch)).unwrap_err();
     assert!(matches!(failed, AppError::Failed(_)), "{failed:?}");
+}
+
+// A note changes nothing a line showed before (text, status, tags), and is
+// still an event: found, with every note the task holds after it.
+#[test]
+#[ignore = "red: task notes (used-elite)"]
+fn test_a_note_only_change_is_found_with_the_tasks_notes_whole() {
+    let mut service = permitting(&["swift-amber"]);
+    add(&mut service, "Alpha");
+    let watch = start(&mut service, WatchRequest::default());
+    let head = heads(&mut service, &watch);
+    for text in ["Checked the lock file", "And the cache"] {
+        let note: TaskCommand = AddNote {
+            text: text.to_string(),
+            origin_session: Some("calm-otter".to_string()),
+        }
+        .into();
+        crate::fakes::run(service.stores.store.inner(), "swift-amber", note);
+    }
+    let found = after(&mut service, &watch, &head);
+    let notes: Vec<Vec<(u32, String)>> = found
+        .iter()
+        .map(|found| match found {
+            Found::Event { task, .. } => task
+                .notes
+                .iter()
+                .map(|note| (note.id, note.text.clone()))
+                .collect(),
+            other => panic!("an event, not {other:?}"),
+        })
+        .collect();
+    let note = |id: u32, text: &str| (id, text.to_string());
+    assert_eq!(
+        notes,
+        [
+            vec![note(1, "Checked the lock file")],
+            vec![note(1, "Checked the lock file"), note(2, "And the cache")],
+        ],
+        "one event a note, each with every note after it"
+    );
 }

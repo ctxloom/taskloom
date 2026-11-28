@@ -1,5 +1,5 @@
 //! The tasks command line: the verbs of `tasks` (`add`, `list`, `show`,
-//! `set`, `tag add|remove`, `summary`, `prune`, `check`), of `manage
+//! `set`, `tag add|remove`, `note add|edit|remove`, `summary`, `prune`, `check`), of `manage
 //! schema` (`show`, `export`, `check`, `declare`, `permits`, `tags`,
 //! `statuses`) and `manage migrate schema`, translated into the
 //! application's use cases and their answers rendered through presentation
@@ -127,6 +127,9 @@ pub enum Tasks {
     /// Add or remove a task's tags
     #[command(subcommand)]
     Tag(TagCommand),
+    /// Add, edit or remove a task's notes
+    #[command(subcommand)]
+    Note(NoteCommand),
     /// Count the tasks in each status
     #[command(after_help = "Examples:\n  taskloom tasks summary")]
     Summary,
@@ -151,6 +154,26 @@ pub enum TagCommand {
     /// Remove a tag from a task
     #[command(after_help = "Examples:\n  taskloom tasks tag remove swift-amber-falcon area:cli")]
     Remove(commands::TagArgs),
+}
+
+/// The verbs of `tasks note`. A note is numbered within its task, from 1,
+/// and records the session (CTXLOOM_SESSION_HARP) that added and last
+/// edited it; `tasks show` prints them.
+#[derive(Subcommand, Debug)]
+pub enum NoteCommand {
+    /// Add a note to a task
+    #[command(
+        after_help = "Examples:\n  taskloom tasks note add swift-amber-falcon 'Checked the lock file'"
+    )]
+    Add(commands::NoteAddArgs),
+    /// Replace a note's text
+    #[command(
+        after_help = "Examples:\n  taskloom tasks note edit swift-amber-falcon 1 'Checked the lock file twice'"
+    )]
+    Edit(commands::NoteEditArgs),
+    /// Remove a note
+    #[command(after_help = "Examples:\n  taskloom tasks note remove swift-amber-falcon 1")]
+    Remove(commands::NoteRemoveArgs),
 }
 
 /// The vocabulary groups of `manage schema`.
@@ -482,6 +505,15 @@ where
             }
             Tasks::Tag(TagCommand::Remove(args)) => {
                 done(commands::tag(args, false, ctx, service, out, err).await)
+            }
+            Tasks::Note(NoteCommand::Add(args)) => {
+                done(commands::note_add(args, ctx, service, out, err).await)
+            }
+            Tasks::Note(NoteCommand::Edit(args)) => {
+                done(commands::note_edit(args, ctx, service, out, err).await)
+            }
+            Tasks::Note(NoteCommand::Remove(args)) => {
+                done(commands::note_remove(args, ctx, service, out, err).await)
             }
             Tasks::List(args) => done(commands::list(args, ctx, service, out, err).await),
             #[cfg(feature = "purge")]

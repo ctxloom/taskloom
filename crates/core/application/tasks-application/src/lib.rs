@@ -5,7 +5,8 @@
 //! - add a task ([`TaskService::add`]);
 //! - change one: its status, deferring it on a trigger or reviving it
 //!   ([`TaskService::set_status`]), its text ([`TaskService::edit`]), its
-//!   tags ([`TaskService::tag`]);
+//!   tags ([`TaskService::tag`]), its notes ([`TaskService::add_note`],
+//!   [`TaskService::edit_note`], [`TaskService::remove_note`]);
 //! - read them: list, show, count, the statuses and tags in use, lint
 //!   ([`TaskService::list`] and the rest), and the store's rules
 //!   ([`TaskService::tag_schema`], [`TaskService::permits`],
@@ -94,7 +95,7 @@ pub fn no_task_sample() -> AppError {
 }
 
 pub use add::{NewTask, KEYED_PROBES};
-pub use change::{StatusChange, TagChange, TextEdit};
+pub use change::{NewNote, NoteEdit, NoteRemoval, StatusChange, TagChange, TextEdit};
 pub use digest::{DigestService, Folded};
 pub use duration_text::DurationError;
 #[cfg(any(test, feature = "test-support"))]
@@ -136,7 +137,7 @@ pub use tags::{
     TagRefusal, RETIRED_TAG,
 };
 pub use task::Written;
-pub use view::{text_hash, Row, Shown, StatusInfo, Task};
+pub use view::{text_hash, Note, Row, Shown, StatusInfo, Task};
 pub use virtual_tags::{
     DurationRefusal, UnknownVirtualTag, VirtualTag, DURATION_UNITS, VIRTUAL_TAGS,
 };

@@ -31,11 +31,12 @@ use angzarr_embedded_macros::{aggregate, applies, handles_cmd};
 
 use crate::refusal::refuse;
 use crate::{
-    retagged, status_changed, task_added, task_removed, text_edited, AddTask, Blank, EditText,
-    HarpIdRequired, NoTask, RemoveTask, Removed, Retag, Retagged, SetStatus, StatusChanged,
-    StatusRequired, StatusReserved, TagRequired, TaskAdded, TaskCommand, TaskEvent, TaskExists,
-    TaskRejection, TaskRemoved, TaskState, TextEdited, TextRequired, TriggerRequired,
-    TriggerWithStatus, Unresolved,
+    note_added, note_edited, note_removed, retagged, status_changed, task_added, task_removed,
+    text_edited, AddNote, AddTask, Blank, EditNote, EditText, HarpIdRequired, NoNote, NoTask,
+    NoteAdded, NoteEdited, NoteRemoved, RemoveNote, RemoveTask, Removed, Retag, Retagged,
+    SetStatus, StatusChanged, StatusRequired, StatusReserved, TagRequired, TaskAdded, TaskCommand,
+    TaskEvent, TaskExists, TaskRejection, TaskRemoved, TaskState, TextEdited, TextRequired,
+    TriggerRequired, TriggerWithStatus, Unresolved,
 };
 
 /// The task aggregate: one task, folded from its stream.
@@ -175,6 +176,60 @@ impl TaskAggregate {
         })
     }
 
+    /// Add a note, given the task's next id.
+    #[handles_cmd(AddNote, refuses(NoTask, Removed, TextRequired, Blank))]
+    fn add_note(
+        &self,
+        cmd: AddNote,
+        ctx: &Context,
+    ) -> Result<NoteAdded, Failed<Refuses<Self, AddNote>>> {
+        let _ = ctx;
+        note_added(&self.task, &cmd).map_err(|rejection| {
+            refuse!(
+                TaskRejection,
+                rejection,
+                Refuses<Self, AddNote>,
+                [NoTask => NoTask, Removed{harp_id} => Removed, TextRequired => TextRequired, Blank{field} => Blank]
+            )
+        })
+    }
+
+    /// Replace a note's text whole, recording who edited it.
+    #[handles_cmd(EditNote, refuses(NoTask, Removed, NoNote, TextRequired, Blank))]
+    fn edit_note(
+        &self,
+        cmd: EditNote,
+        ctx: &Context,
+    ) -> Result<NoteEdited, Failed<Refuses<Self, EditNote>>> {
+        let _ = ctx;
+        note_edited(&self.task, &cmd).map_err(|rejection| {
+            refuse!(
+                TaskRejection,
+                rejection,
+                Refuses<Self, EditNote>,
+                [NoTask => NoTask, Removed{harp_id} => Removed, NoNote{id} => NoNote, TextRequired => TextRequired, Blank{field} => Blank]
+            )
+        })
+    }
+
+    /// Remove a note; its id is not given again.
+    #[handles_cmd(RemoveNote, refuses(NoTask, Removed, NoNote))]
+    fn remove_note(
+        &self,
+        cmd: RemoveNote,
+        ctx: &Context,
+    ) -> Result<NoteRemoved, Failed<Refuses<Self, RemoveNote>>> {
+        let _ = ctx;
+        note_removed(&self.task, &cmd).map_err(|rejection| {
+            refuse!(
+                TaskRejection,
+                rejection,
+                Refuses<Self, RemoveNote>,
+                [NoTask => NoTask, Removed{harp_id} => Removed, NoNote{id} => NoNote]
+            )
+        })
+    }
+
     #[applies(TaskAdded)]
     fn task_added(&mut self, event: TaskAdded, page: &PageContext) {
         fold(&mut self.task, event.into(), page);
@@ -197,6 +252,21 @@ impl TaskAggregate {
 
     #[applies(TaskRemoved)]
     fn task_removed(&mut self, event: TaskRemoved, page: &PageContext) {
+        fold(&mut self.task, event.into(), page);
+    }
+
+    #[applies(NoteAdded)]
+    fn note_added(&mut self, event: NoteAdded, page: &PageContext) {
+        fold(&mut self.task, event.into(), page);
+    }
+
+    #[applies(NoteEdited)]
+    fn note_edited(&mut self, event: NoteEdited, page: &PageContext) {
+        fold(&mut self.task, event.into(), page);
+    }
+
+    #[applies(NoteRemoved)]
+    fn note_removed(&mut self, event: NoteRemoved, page: &PageContext) {
         fold(&mut self.task, event.into(), page);
     }
 }

@@ -211,6 +211,9 @@ const RULED_COMMANDS: &[&[&str]] = &[
     &["tasks", "set"],
     &["tasks", "tag", "add"],
     &["tasks", "tag", "remove"],
+    &["tasks", "note", "add"],
+    &["tasks", "note", "edit"],
+    &["tasks", "note", "remove"],
     &["tasks", "summary"],
     #[cfg(feature = "purge")]
     &["tasks", "prune"],
@@ -268,14 +271,18 @@ fn test_each_group_has_exactly_its_ruled_verbs() {
     let children = |path: &[&str]| names(&page(path).long.stdout);
     #[cfg(feature = "purge")]
     let tasks_verbs = [
-        "add", "list", "show", "set", "tag", "summary", "prune", "check", "watch",
+        "add", "list", "show", "set", "tag", "note", "summary", "prune", "check", "watch",
     ];
     #[cfg(not(feature = "purge"))]
     let tasks_verbs = [
-        "add", "list", "show", "set", "tag", "summary", "check", "watch",
+        "add", "list", "show", "set", "tag", "note", "summary", "check", "watch",
     ];
     assert_eq!(children(&["tasks"]), set(&tasks_verbs));
     assert_eq!(children(&["tasks", "tag"]), set(&["add", "remove"]));
+    assert_eq!(
+        children(&["tasks", "note"]),
+        set(&["add", "edit", "remove"])
+    );
     assert_eq!(
         children(&["manage"]),
         set(&["hook", "schema", "migrate", "doctor", "project", "store", "version"])
@@ -461,6 +468,7 @@ bare_groups! {
     test_bare_manage_schema_statuses_prints_help: ["manage", "schema", "statuses"];
     test_bare_manage_schema_virtual_prints_help: ["manage", "schema", "virtual"];
     test_bare_tasks_tag_prints_help: ["tasks", "tag"];
+    test_bare_tasks_note_prints_help: ["tasks", "note"];
     test_bare_manage_project_prints_help_and_does_not_show: ["manage", "project"];
     test_bare_manage_hook_prints_help: ["manage", "hook"];
     test_bare_manage_doctor_prints_help_and_does_not_heal: ["manage", "doctor"];

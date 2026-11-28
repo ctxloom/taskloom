@@ -46,6 +46,29 @@ message TaskState {
   // held when it was deferred (the initial status, for a task added
   // Deferred). Empty exactly while the task is not Deferred.
   string prior_status = 11;
+  // The task's notes, in the order they were added (so by id).
+  repeated Note notes = 12;
+  // The id the last note added was given; 0 before any was. The next
+  // note's id is one more, so an id is never given again, even after its
+  // note is removed.
+  uint32 last_note_id = 13;
+}
+
+// A note on a task: a remark added after the task, kept apart from its
+// text, saying who wrote it and when. Its instants are its events' pages'
+// `recorded_at`.
+message Note {
+  // Unique within its task, from 1, never reused.
+  uint32 id = 1;
+  string text = 2;
+  // The session that added the note, if one did.
+  string origin_session = 3;
+  google.protobuf.Timestamp created_at = 4;
+  // When the note was last edited; absent until it is.
+  optional google.protobuf.Timestamp edited_at = 5;
+  // The session that last edited the note; empty until it is edited, or
+  // when the edit named none.
+  string edited_session = 6;
 }
 
 // region commands
@@ -169,6 +192,53 @@ message RemoveTask {
   RemovalReason reason = 1;
 }
 
+// Add a note to the task. Its id is the task's next, assigned in decide.
+message AddNote {
+  option (io.angzarr.v1.command) = {
+    component: "ctxloom.tasks.v1.TaskState"
+    emits: ["ctxloom.tasks.v1.NoteAdded"]
+    refuses: "ctxloom.tasks.v1.NoTask"
+    refuses: "ctxloom.tasks.v1.Removed"
+    refuses: "ctxloom.tasks.v1.TextRequired"
+    refuses: "ctxloom.tasks.v1.Blank"
+  };
+
+  string text = 1;
+  // Left out, none. Given, never blank.
+  optional string origin_session = 2;
+}
+
+// Replace a note's text whole; its id, author and creation are kept.
+message EditNote {
+  option (io.angzarr.v1.command) = {
+    component: "ctxloom.tasks.v1.TaskState"
+    emits: ["ctxloom.tasks.v1.NoteEdited"]
+    refuses: "ctxloom.tasks.v1.NoTask"
+    refuses: "ctxloom.tasks.v1.Removed"
+    refuses: "ctxloom.tasks.v1.NoNote"
+    refuses: "ctxloom.tasks.v1.TextRequired"
+    refuses: "ctxloom.tasks.v1.Blank"
+  };
+
+  uint32 id = 1;
+  string text = 2;
+  // The session editing the note. Left out, none. Given, never blank.
+  optional string session = 3;
+}
+
+// Remove a note. Its id is not given again.
+message RemoveNote {
+  option (io.angzarr.v1.command) = {
+    component: "ctxloom.tasks.v1.TaskState"
+    emits: ["ctxloom.tasks.v1.NoteRemoved"]
+    refuses: "ctxloom.tasks.v1.NoTask"
+    refuses: "ctxloom.tasks.v1.Removed"
+    refuses: "ctxloom.tasks.v1.NoNote"
+  };
+
+  uint32 id = 1;
+}
+
 enum RemovalReason {
   REMOVAL_REASON_UNSPECIFIED = 0;
   // Removed by name.
@@ -262,6 +332,38 @@ message TaskRemoved {
   RemovalReason reason = 1;
 }
 
+// The note events are the exception to the rule above, by design: each
+// carries the one note it is about (or only its id), never the task's whole
+// list of notes, which would grow with every note and copy every other
+// note into each event. Apply assigns what the event carries to that note
+// alone, and still computes nothing. A note's instants are its events'
+// `recorded_at`: no note event carries one.
+
+// A note added: the note as it was added.
+message NoteAdded {
+  option (io.angzarr.v1.event) = {component: "ctxloom.tasks.v1.TaskState"};
+
+  uint32 id = 1;
+  string text = 2;
+  string origin_session = 3;
+}
+
+// A note's text replaced: the note's text after it, and the session that
+// edited it (empty for none).
+message NoteEdited {
+  option (io.angzarr.v1.event) = {component: "ctxloom.tasks.v1.TaskState"};
+
+  uint32 id = 1;
+  string text = 2;
+  string session = 3;
+}
+
+message NoteRemoved {
+  option (io.angzarr.v1.event) = {component: "ctxloom.tasks.v1.TaskState"};
+
+  uint32 id = 1;
+}
+
 // endregion events
 
 // region refusals
@@ -299,6 +401,14 @@ message Removed {
 // Text that is empty once trimmed.
 message TextRequired {
   option (io.angzarr.v1.refusal_status) = REFUSAL_STATUS_INVALID_ARGUMENT;
+}
+
+// A note command naming a note the task does not hold (never added, or
+// removed).
+message NoNote {
+  option (io.angzarr.v1.refusal_status) = REFUSAL_STATUS_NOT_FOUND;
+
+  uint32 id = 1;
 }
 
 // A status change giving neither a status nor a trigger.
