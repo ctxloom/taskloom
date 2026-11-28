@@ -775,6 +775,24 @@ fn test_the_process_is_read_from_its_variables_and_working_directory() {
     );
 }
 
+// TASKLOOM_HOME, given and not empty, is the home in HOME's place: a
+// ctxloom session's HOME is the session's own, and TASKLOOM_HOME names the
+// user's, where the registry and the stores are. Given empty, HOME is read.
+#[test]
+fn test_taskloom_home_given_is_the_home_and_given_empty_is_not() {
+    let home_var = os::host().flavor().home_var();
+    let given = |taskloom_home: &str| {
+        let vars: Vec<(OsString, OsString)> = vec![
+            (home_var.into(), os::fixture("/session").into()),
+            ("TASKLOOM_HOME".into(), taskloom_home.into()),
+        ];
+        Builder::from_env(Ok(os::fixture(PROJECT)), vars).home
+    };
+    let user = os::fixture("/user");
+    assert_eq!(given(user.to_str().unwrap()), Some(user.clone()));
+    assert_eq!(given(""), Some(os::fixture("/session")));
+}
+
 // Tag permits, wired: `permit` declares them in the project's store, and
 // no config file is written; a tag no permit admits is refused, from the
 // store's first write (F6) until it is permitted.

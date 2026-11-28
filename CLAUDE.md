@@ -199,7 +199,9 @@ canonically.
 A project's database is angzarr-store-sqlite's `SqliteStore` (in the
 angzarr workspace's `angzarr-embedded` crate), opened at
 `~/.ctxloom/projects/<project-id>/state.db` by task-store-sqlite's
-`SqliteStores`. ctxloom writes no SQL of its own. A store from before
+`SqliteStores`, where `~` is `TASKLOOM_HOME` when it is set and not empty,
+else `HOME` (a ctxloom session's `HOME` is the session's own; its
+`TASKLOOM_HOME` names the user's, where the registry and the stores are). ctxloom writes no SQL of its own. A store from before
 angzarr-embedded (annals-store-sql's) is refused, naming its backup
 (`state.db.pre-embedded`), never migrated in place (the owner's ruling
 D2). Any other store older than the build is migrated when it is opened,
