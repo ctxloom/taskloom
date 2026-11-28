@@ -21,20 +21,23 @@ pub fn loadout() -> String {
                     &applied(
                         &applied(
                             &applied(
-                                &applied(include_str!("go/loadout.yaml"), LOADOUT),
-                                CONSOLIDATION,
+                                &applied(
+                                    &applied(include_str!("go/loadout.yaml"), LOADOUT),
+                                    CONSOLIDATION,
+                                ),
+                                PURGE_BUILD_ONLY,
                             ),
-                            PURGE_BUILD_ONLY,
+                            PLANS_AS_FILES,
                         ),
-                        PLANS_AS_FILES,
+                        PARKING_FLAGS,
                     ),
-                    PARKING_FLAGS,
+                    REVIEW_TAG,
                 ),
-                REVIEW_TAG,
+                SCHEMA_INIT,
             ),
-            SCHEMA_INIT,
+            TASK_NOTES,
         ),
-        TASK_NOTES,
+        TASKLOOM_HOME,
     )
 }
 
@@ -582,3 +585,23 @@ pub fn applied(go: &str, pairs: &[(&str, &str)]) -> String {
     }
     text
 }
+
+/// TASKLOOM_HOME (the owner's ruling, 2026-11-28), applied after the changes
+/// above: the setup guidance says taskloom's home is `TASKLOOM_HOME`, else
+/// `HOME`, and asks the setup interview to map it to the person's own home
+/// where a session has a home of its own. Each `old` is the text above's
+/// result.
+pub const TASKLOOM_HOME: &[(&str, &str)] = &[(
+    "    project's set, for that project alone.\n",
+    concat!(
+        "    project's set, for that project alone.\n",
+        "\n",
+        "    taskloom keeps the project registry and every store under its home:\n",
+        "    `TASKLOOM_HOME` when it is set and not empty, else `HOME`. When the\n",
+        "    agent runs with a session home of its own (ctxloom's `session_home:\n",
+        "    session`), map `TASKLOOM_HOME` to the person's own home in ctxloom's\n",
+        "    environment config, so every session reads the same stores; without it\n",
+        "    a session sees an empty, unregistered project and no error. Show the\n",
+        "    person the change before writing it.\n",
+    ),
+)];
