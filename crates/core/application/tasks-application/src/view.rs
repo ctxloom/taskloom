@@ -120,8 +120,14 @@ pub struct Note {
 impl Note {
     /// The note `note` holds.
     pub fn of(note: &tasks::Note) -> Note {
-        let _ = note;
-        todo!("red: task notes (used-elite): a note as read")
+        Note {
+            id: note.id,
+            text: note.text.clone(),
+            origin_session: note.origin_session.clone(),
+            created_at: note.created_at,
+            edited_at: note.edited_at,
+            edited_session: note.edited_session.clone(),
+        }
     }
 }
 
@@ -147,8 +153,7 @@ impl Task {
             created_at: state.created_at,
             status_set_at: state.status_set_at,
             deferred_since: state.deferred_since.filter(|_| !state.trigger.is_empty()),
-            // red: task notes (used-elite): each of the state's notes, `Note::of`.
-            notes: Vec::new(),
+            notes: state.notes.iter().map(Note::of).collect(),
         }
     }
 }

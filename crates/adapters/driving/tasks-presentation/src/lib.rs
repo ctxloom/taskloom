@@ -52,8 +52,14 @@ pub struct NoteJson<'a> {
 
 impl<'a> NoteJson<'a> {
     pub fn of(note: &'a Note) -> NoteJson<'a> {
-        let _ = note;
-        todo!("red: task notes (used-elite): a note as JSON")
+        NoteJson {
+            id: note.id,
+            text: &note.text,
+            origin_session: &note.origin_session,
+            created_at: rfc3339(note.created_at),
+            edited_at: note.edited_at.map(rfc3339),
+            edited_session: &note.edited_session,
+        }
     }
 }
 
@@ -78,8 +84,10 @@ impl<'a> TaskJson<'a> {
     /// The task with `notes`, its notes, as `tasks show` writes it: every
     /// one, in order, `[]` for none.
     pub fn with_notes(self, notes: &'a [Note]) -> TaskJson<'a> {
-        let _ = notes;
-        todo!("red: task notes (used-elite): a task shown with its notes")
+        TaskJson {
+            notes: Some(notes.iter().map(NoteJson::of).collect()),
+            ..self
+        }
     }
 
     /// The task with its derived priority.

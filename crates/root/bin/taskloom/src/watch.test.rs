@@ -285,7 +285,6 @@ fn test_watch_with_stdin_from_dev_null_stays_up_and_answers_each_change() {
 // A note-only change (no text, status or tag moved) is a line too, carrying
 // every note the task holds after it.
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_watch_writes_a_line_with_the_tasks_notes_for_a_note_only_change() {
     let env = Env::new("watch-note-harp");
     let harp = env.seed("Noted")["harp_id"]

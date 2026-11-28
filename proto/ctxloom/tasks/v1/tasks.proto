@@ -208,7 +208,8 @@ message AddNote {
   optional string origin_session = 2;
 }
 
-// Replace a note's text whole; its id, author and creation are kept.
+// Replace a note's text whole; its id, author and creation are kept. An
+// edit leaving the text as it is (once trimmed) records nothing.
 message EditNote {
   option (io.angzarr.v1.command) = {
     component: "ctxloom.tasks.v1.TaskState"

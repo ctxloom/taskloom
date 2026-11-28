@@ -1,7 +1,7 @@
 //! Changing a task that exists ([`Changing`]): its status (deferring it on
 //! a trigger, and reviving it, are status changes: one `SetStatus`), its
-//! text, its tags, or its notes. Each is held to the domain's rules by what it carries
-//! alone, then sent to the task's stream in its project, found as a read
+//! text, its tags, or its notes. Each is held to the domain's rules by
+//! what it carries alone, then sent to the task's stream in its project, found as a read
 //! finds it (never minted or bound: a change to a task where there is none
 //! is refused), its store's schema stream seeded first; and it is answered
 //! with the task its commit left. A retag is the one shaped by the store's
@@ -10,7 +10,10 @@
 
 use angzarr_embedded::v1::Cover;
 use ports::{Clock, CommandIds, Configuration, Delay, Jitter, ProjectIdentity, TaskStores};
-use tasks::{EditText, Retag, SetStatus, TaskAggregate, TaskCommand, TaskRejection};
+use tasks::{
+    AddNote, EditNote, EditText, RemoveNote, Retag, SetStatus, TaskAggregate, TaskCommand,
+    TaskRejection,
+};
 
 use crate::request::given;
 use crate::rules::{judged, StoreRules};
@@ -158,20 +161,51 @@ where
 
     /// A note added (`AddNote`), answered with the task holding it.
     pub(crate) async fn add_note(&mut self, note: NewNote) -> Result<Written, AppError> {
-        let _ = note;
-        todo!("red: task notes (used-elite): send AddNote")
+        let request_id = given(note.request_id, "request_id")?;
+        let origin_session = given(note.origin_session, "origin_session")?;
+        let command: TaskCommand = AddNote {
+            text: note.text,
+            origin_session,
+        }
+        .into();
+        self.sent(note.project, &note.harp_id, command, "add_note", request_id)
+            .await
     }
 
-    /// A note edited (`EditNote`), answered with the task holding it.
+    /// A note edited (`EditNote`), answered with the task holding it; an
+    /// edit leaving its text as it is records nothing, answered with the
+    /// task as it stands.
     pub(crate) async fn edit_note(&mut self, edit: NoteEdit) -> Result<Written, AppError> {
-        let _ = edit;
-        todo!("red: task notes (used-elite): send EditNote")
+        let request_id = given(edit.request_id, "request_id")?;
+        let session = given(edit.session, "session")?;
+        let command: TaskCommand = EditNote {
+            id: edit.id,
+            text: edit.text,
+            session,
+        }
+        .into();
+        self.sent(
+            edit.project,
+            &edit.harp_id,
+            command,
+            "edit_note",
+            request_id,
+        )
+        .await
     }
 
     /// A note removed (`RemoveNote`), answered with the task without it.
     pub(crate) async fn remove_note(&mut self, removal: NoteRemoval) -> Result<Written, AppError> {
-        let _ = removal;
-        todo!("red: task notes (used-elite): send RemoveNote")
+        let request_id = given(removal.request_id, "request_id")?;
+        let command: TaskCommand = RemoveNote { id: removal.id }.into();
+        self.sent(
+            removal.project,
+            &removal.harp_id,
+            command,
+            "remove_note",
+            request_id,
+        )
+        .await
     }
 
     /// `command`, for `operation`, held to the domain's rules by what it

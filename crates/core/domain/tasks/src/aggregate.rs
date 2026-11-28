@@ -9,8 +9,8 @@
 //!   -> Result<_, TaskRejection>`, `ctx.command` the router's whole
 //!   `CommandContext` (its cover's root, whether the stream has history),
 //!   `ctx.recorded_at()` the instant its events are recorded at: no clock;
-//! - a status change and a retag return `Option`: a change that changes
-//!   nothing records nothing;
+//! - a status change, a retag and a note's edit return `Option`: a change
+//!   that changes nothing records nothing;
 //! - every refusal is a typed refusal message of the protos, listed in the
 //!   command's `refuses(..)` and refused under the status its message
 //!   declares (`refusal.rs`); the rules raise a [`crate::TaskRejection`], a
@@ -194,13 +194,14 @@ impl TaskAggregate {
         })
     }
 
-    /// Replace a note's text whole, recording who edited it.
+    /// Replace a note's text whole, recording who edited it; `None` when
+    /// the text is the note's own.
     #[handles_cmd(EditNote, refuses(NoTask, Removed, NoNote, TextRequired, Blank))]
     fn edit_note(
         &self,
         cmd: EditNote,
         ctx: &Context,
-    ) -> Result<NoteEdited, Failed<Refuses<Self, EditNote>>> {
+    ) -> Result<Option<NoteEdited>, Failed<Refuses<Self, EditNote>>> {
         let _ = ctx;
         note_edited(&self.task, &cmd).map_err(|rejection| {
             refuse!(

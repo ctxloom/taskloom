@@ -57,7 +57,6 @@ fn test_a_task_carries_its_state_and_the_values_derived_from_it() {
 }
 
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_a_task_carries_its_notes_whole_in_order() {
     let at = |seconds| Timestamp { seconds, nanos: 0 };
     let state = TaskState {

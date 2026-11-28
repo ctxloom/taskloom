@@ -43,7 +43,7 @@ pub struct Scope {
 /// Which tasks to list. By default the active ones: neither terminal nor
 /// Deferred. `all` lists every task; naming statuses (or the classes
 /// `@open` and `@terminal`) lists exactly the tasks in them. A term keeps
-/// those whose text mentions it, case-insensitively, and a tag query those
+/// those whose text or a note mentions it, case-insensitively, and a tag query those
 /// it selects. A term, tag query, sort or
 /// limit given blank (a limit of 0) is refused ([`AppError::Blank`]),
 /// never read as none.
@@ -54,7 +54,7 @@ pub struct ListQuery {
     pub all: bool,
     /// A postfix tag query (see [`crate::query::QUERY_GRAMMAR`]).
     pub tag_query: Option<String>,
-    /// A substring of the text, any case.
+    /// A substring of the text or of a note's, any case.
     pub term: Option<String>,
     /// At most this many tasks, the rest counted as omitted; `None` for
     /// no limit. A limit of 0 is given blank, and refused.
@@ -294,8 +294,13 @@ pub(crate) fn mentions(text: &str, term: Option<&str>) -> bool {
     term.is_none_or(|term| text.to_lowercase().contains(&term.trim().to_lowercase()))
 }
 
-/// The rows of `rows` whose status `filter` holds, whose text mentions
-/// `term`, and which `tag_query` selects.
+/// Whether `task`'s text or one of its notes mentions `term`.
+fn noted(task: &Task, term: Option<&str>) -> bool {
+    mentions(&task.text, term) || task.notes.iter().any(|note| mentions(&note.text, term))
+}
+
+/// The rows of `rows` whose status `filter` holds, whose text or a note of
+/// which mentions `term`, and which `tag_query` selects.
 pub(crate) fn matching(
     rows: Vec<Row>,
     filter: &StatusFilter,
@@ -307,7 +312,7 @@ pub(crate) fn matching(
 ) -> Result<Vec<Row>, AppError> {
     let candidates: Vec<Row> = rows
         .into_iter()
-        .filter(|row| filter.holds(&row.task.status) && mentions(&row.task.text, term))
+        .filter(|row| filter.holds(&row.task.status) && noted(&row.task, term))
         .collect();
     // Indexed by position: harp ids repeat across projects.
     let ids: Vec<String> = (0..candidates.len()).map(|i| i.to_string()).collect();

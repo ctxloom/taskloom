@@ -149,7 +149,6 @@ fn noted(service: &mut Fake, harp: &str, text: &str) {
 }
 
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_a_term_keeps_a_task_whose_note_alone_mentions_it() {
     let mut service = service(&["noted", "bare"]);
     add(&mut service, "Ship it", "To Do");
@@ -647,7 +646,6 @@ fn test_show_answers_with_each_task_asked_for_in_the_order_asked_whatever_its_st
 }
 
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_show_answers_with_each_tasks_notes() {
     let mut service = service(&["noted", "bare"]);
     add(&mut service, "Ship it", "To Do");

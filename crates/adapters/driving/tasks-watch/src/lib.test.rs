@@ -273,7 +273,6 @@ fn test_ticks_that_find_nothing_write_nothing_and_poll_each_time() {
 // ------------------------------------------------------------ the event lines
 
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_each_event_is_a_line_with_its_stream_sequence_task_and_the_cursor_after_it() {
     let mut service = Scripted::of(vec![true]).scanning(vec![vec![
         event(A, 0, "swift-amber", "Alpha", &[]),
@@ -309,7 +308,6 @@ fn test_each_event_is_a_line_with_its_stream_sequence_task_and_the_cursor_after_
 // note the task holds after it, last in the task, each as `tasks show`
 // writes it; a task with none carries `[]`.
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_an_event_line_carries_the_tasks_notes_whole() {
     let at = |seconds| Timestamp { seconds, nanos: 0 };
     let Found::Event {

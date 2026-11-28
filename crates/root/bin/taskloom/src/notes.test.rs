@@ -40,7 +40,6 @@ fn rfc3339(value: &Value) -> &str {
 }
 
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_notes_added_edited_and_removed_are_shown_with_who_and_when() {
     let jq = Jq::new("note-author-harp");
     let harp = jq.harp.as_str();
@@ -109,7 +108,6 @@ fn test_notes_added_edited_and_removed_are_shown_with_who_and_when() {
 }
 
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_a_listing_writes_no_notes_and_finds_a_task_by_a_word_only_a_note_holds() {
     let jq = Jq::new("note-list-harp");
     let harp = jq.harp.as_str();
@@ -143,7 +141,6 @@ fn test_a_listing_writes_no_notes_and_finds_a_task_by_a_word_only_a_note_holds()
 }
 
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_a_note_command_is_refused_with_its_envelope() {
     let jq = Jq::new("note-refused-harp");
     let harp = jq.harp.as_str();

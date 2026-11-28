@@ -104,7 +104,6 @@ fn notes() -> Vec<Note> {
 // `tasks show` writes the task's notes, last, every one in order; a
 // listing's tasks (`TaskJson::of` alone) write no `notes` key at all.
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_a_task_shown_writes_its_notes_last_each_in_this_order() {
     let mut task = task("swift-amber", "To Do");
     task.notes = notes();
@@ -148,7 +147,6 @@ fn test_a_task_shown_writes_its_notes_last_each_in_this_order() {
 }
 
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_a_task_shown_with_no_notes_writes_an_empty_list() {
     let task = task("swift-amber", "To Do");
     let mut out = Vec::new();

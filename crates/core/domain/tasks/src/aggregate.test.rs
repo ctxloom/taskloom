@@ -1419,7 +1419,6 @@ fn note_ids(task: &Task) -> Vec<u32> {
 }
 
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_a_note_added_is_note_1_with_its_session_created_at_its_recorded_at() {
     let mut task = Task::added("Ship it");
     let events = task
@@ -1453,7 +1452,6 @@ fn test_a_note_added_is_note_1_with_its_session_created_at_its_recorded_at() {
 }
 
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_each_note_added_is_given_the_next_id() {
     let mut task = Task::added("Ship it");
     task.run(note("First")).unwrap();
@@ -1470,7 +1468,6 @@ fn test_each_note_added_is_given_the_next_id() {
 }
 
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_a_note_added_with_no_session_names_none() {
     let mut task = Task::added("Ship it");
     task.run(AddNote {
@@ -1482,7 +1479,6 @@ fn test_a_note_added_with_no_session_names_none() {
 }
 
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_an_edit_replaces_a_notes_text_and_records_when_and_by_whom() {
     let mut task = Task::added("Ship it");
     task.run(note("First")).unwrap();
@@ -1514,7 +1510,6 @@ fn test_an_edit_replaces_a_notes_text_and_records_when_and_by_whom() {
 }
 
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_an_edit_naming_no_session_records_when_and_no_editor() {
     let mut task = Task::added("Ship it");
     task.run(note("First")).unwrap();
@@ -1533,7 +1528,6 @@ fn test_an_edit_naming_no_session_records_when_and_no_editor() {
 // as a retag that changes nothing does: the note keeps its last edit,
 // whatever session the edit names. What it refuses it still refuses.
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_an_edit_leaving_a_notes_text_as_it_is_records_nothing() {
     let mut task = Task::added("Ship it");
     task.run(note("First")).unwrap();
@@ -1578,7 +1572,6 @@ fn test_an_edit_leaving_a_notes_text_as_it_is_records_nothing() {
 }
 
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_a_removal_drops_the_note_and_keeps_the_rest() {
     let mut task = Task::added("Ship it");
     for text in ["First", "Second", "Third"] {
@@ -1590,7 +1583,6 @@ fn test_a_removal_drops_the_note_and_keeps_the_rest() {
 }
 
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_a_removed_notes_id_is_never_given_again() {
     let mut task = Task::added("Ship it");
     task.run(note("First")).unwrap();
@@ -1602,7 +1594,6 @@ fn test_a_removed_notes_id_is_never_given_again() {
 }
 
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_an_edit_or_removal_of_a_note_the_task_does_not_hold_is_refused() {
     let mut task = Task::added("Ship it");
     task.run(note("First")).unwrap();
@@ -1621,7 +1612,6 @@ fn test_an_edit_or_removal_of_a_note_the_task_does_not_hold_is_refused() {
 }
 
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_a_note_without_text_is_refused_added_or_edited() {
     let mut task = Task::added("Ship it");
     assert_eq!(task.run(note(" \n ")), refused(TaskRejection::TextRequired));
@@ -1633,7 +1623,6 @@ fn test_a_note_without_text_is_refused_added_or_edited() {
 }
 
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_a_note_session_given_blank_is_refused_never_read_as_left_out() {
     let blank = |field: &str| TaskRejection::Blank {
         field: field.to_string(),
@@ -1657,7 +1646,6 @@ fn test_a_note_session_given_blank_is_refused_never_read_as_left_out() {
 }
 
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_every_note_command_to_a_missing_task_is_refused() {
     let commands: Vec<TaskCommand> = vec![
         note("x").into(),
@@ -1670,7 +1658,6 @@ fn test_every_note_command_to_a_missing_task_is_refused() {
 }
 
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_every_note_command_to_a_removed_task_is_refused() {
     let commands: Vec<TaskCommand> = vec![
         note("x").into(),
@@ -1696,7 +1683,6 @@ fn test_every_note_command_to_a_removed_task_is_refused() {
 // What a note command carries alone (its text, its session) check refuses
 // too; whether the note exists is the stream's to say.
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_check_refuses_what_decide_refuses_of_a_note_command_alone() {
     let refused_alone: Vec<(TaskCommand, TaskRejection)> = vec![
         (note(" ").into(), TaskRejection::TextRequired),

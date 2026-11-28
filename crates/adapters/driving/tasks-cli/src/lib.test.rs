@@ -1027,7 +1027,6 @@ fn noted_task() -> Task {
 }
 
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_note_add_joins_its_words_sends_the_session_and_answers_with_the_note() {
     let mut fake = Fake {
         written: written(noted_task()),
@@ -1082,7 +1081,6 @@ fn test_note_add_joins_its_words_sends_the_session_and_answers_with_the_note() {
 }
 
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_note_add_outside_a_session_sends_none() {
     let mut fake = Fake {
         written: written(noted_task()),
@@ -1102,7 +1100,6 @@ fn test_note_add_outside_a_session_sends_none() {
 }
 
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_note_edit_sends_its_id_text_and_the_session_and_answers_with_the_note() {
     let mut fake = Fake {
         written: written(noted_task()),
@@ -1138,7 +1135,6 @@ fn test_note_edit_sends_its_id_text_and_the_session_and_answers_with_the_note() 
 }
 
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_note_remove_sends_its_id_and_says_it_was_removed() {
     let mut fake = Fake {
         written: written(noted_task()),
@@ -1188,7 +1184,6 @@ fn test_note_needs_a_task_a_numeric_id_and_text() {
 }
 
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_a_note_refused_says_why() {
     let mut fake = Fake {
         written: Some(Err(AppError::NoProject)),
@@ -1268,7 +1263,6 @@ fn test_show_passes_its_ids_and_names_the_project_on_stderr() {
 // and when, and who last edited it and when; then its whole text. A task
 // with no notes prints none (above).
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_show_in_text_prints_each_note_after_the_text_with_its_author_and_edit() {
     let mut fake = Fake {
         details: details(Reach::Project(project()), vec![noted_task()]),
@@ -1287,7 +1281,6 @@ fn test_show_in_text_prints_each_note_after_the_text_with_its_author_and_edit() 
 }
 
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_show_in_json_carries_the_notes_and_a_listing_does_not() {
     let mut fake = Fake {
         details: details(Reach::Project(project()), vec![noted_task()]),

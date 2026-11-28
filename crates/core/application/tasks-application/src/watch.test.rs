@@ -543,19 +543,24 @@ fn test_a_scan_that_cannot_open_the_store_fails() {
 // A note changes nothing a line showed before (text, status, tags), and is
 // still an event: found, with every note the task holds after it.
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_a_note_only_change_is_found_with_the_tasks_notes_whole() {
     let mut service = permitting(&["swift-amber"]);
     add(&mut service, "Alpha");
     let watch = start(&mut service, WatchRequest::default());
     let head = heads(&mut service, &watch);
-    for text in ["Checked the lock file", "And the cache"] {
+    for (byte, text) in [(0xe1, "Checked the lock file"), (0xe2, "And the cache")] {
         let note: TaskCommand = AddNote {
             text: text.to_string(),
             origin_session: Some("calm-otter".to_string()),
         }
         .into();
-        crate::fakes::run(service.stores.store.inner(), "swift-amber", note);
+        let command_id = ports::Uuid::from_bytes([byte; 16]);
+        crate::fakes::run_as(
+            service.stores.store.inner(),
+            "swift-amber",
+            note,
+            command_id,
+        );
     }
     let found = after(&mut service, &watch, &head);
     let notes: Vec<Vec<(u32, String)>> = found

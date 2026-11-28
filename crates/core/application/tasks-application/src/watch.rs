@@ -318,8 +318,7 @@ fn seen(aggregate: &TaskAggregate) -> Seen {
         status: task.status,
         tags: task.tags.iter().map(ToString::to_string).collect(),
         removed: state.removed,
-        // red: task notes (used-elite): the task's notes, whole.
-        notes: Vec::new(),
+        notes: task.notes,
     }
 }
 

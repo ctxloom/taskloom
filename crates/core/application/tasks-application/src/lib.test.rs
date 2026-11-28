@@ -1227,7 +1227,6 @@ fn note_removal(harp: &str, id: u32) -> NoteRemoval {
 }
 
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_a_note_added_answers_with_the_task_holding_it_numbered_from_1() {
     let mut service = service(&["swift-amber"]);
     let added = add(&mut service, new_task("Ship it")).unwrap();
@@ -1255,7 +1254,6 @@ fn test_a_note_added_answers_with_the_task_holding_it_numbered_from_1() {
 }
 
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_a_note_edited_keeps_its_author_and_creation_and_records_its_editor() {
     let mut service = service(&["swift-amber"]);
     add(&mut service, new_task("Ship it")).unwrap();
@@ -1279,7 +1277,6 @@ fn test_a_note_edited_keeps_its_author_and_creation_and_records_its_editor() {
 }
 
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_a_note_removed_leaves_the_rest_and_its_id_is_not_given_again() {
     let mut service = service(&["swift-amber"]);
     add(&mut service, new_task("Ship it")).unwrap();
@@ -1296,7 +1293,6 @@ fn test_a_note_removed_leaves_the_rest_and_its_id_is_not_given_again() {
 // A session given blank is given: refused, never read as none, before
 // anything is resolved or read.
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_a_note_given_a_blank_session_is_refused_before_anything_is_read() {
     let mut service = configured(&["unreadable"]);
     let adding = NewNote {
@@ -1324,7 +1320,6 @@ fn test_a_note_given_a_blank_session_is_refused_before_anything_is_read() {
 // An edit leaving the note's text as it is records nothing: it answers with
 // the task as it stands, the note never edited.
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_a_note_edit_leaving_its_text_as_it_is_answers_with_the_note_unedited() {
     let mut service = service(&["swift-amber"]);
     add(&mut service, new_task("Ship it")).unwrap();
@@ -1336,7 +1331,6 @@ fn test_a_note_edit_leaving_its_text_as_it_is_answers_with_the_note_unedited() {
 }
 
 #[test]
-#[ignore = "red: task notes (used-elite)"]
 fn test_a_note_command_to_no_note_no_text_or_no_task_is_refused() {
     let mut service = plain(&["swift-amber"]);
     add(&mut service, new_task("Ship it")).unwrap();

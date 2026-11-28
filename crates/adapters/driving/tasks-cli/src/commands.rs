@@ -6,8 +6,9 @@ use std::io::{self, Write};
 use clap::Args;
 use presentation::{Catalog, Format};
 use tasks_application::{
-    Declaration, ListQuery, Listing, NewTask, PermitChange, PermitService, Reach, SchemaInit,
-    SchemaService, Scope, ShowQuery, TagChange, TaskService, TaskSet, Template,
+    Declaration, ListQuery, Listing, NewNote, NewTask, NoteEdit, NoteRemoval, PermitChange,
+    PermitService, Reach, SchemaInit, SchemaService, Scope, ShowQuery, TagChange, TaskService,
+    TaskSet, Template, Written,
 };
 #[cfg(feature = "purge")]
 use tasks_application::{PruneRequest, PruneService, DEFAULT_OLDER_THAN, DEFAULT_PRUNE_STATUSES};
@@ -19,8 +20,8 @@ use crate::dead_lettered;
 #[cfg(feature = "purge")]
 use crate::prune::{apply_command, PruneReport};
 use crate::render::{
-    Added, Changed, Checked, Counted, DeclaredView, Detailed, Exported, Linted, Listed, Permits,
-    Previewed, Schema, Summed, Tagged, Taxonomy, Virtuals, YesIgnored,
+    Added, Changed, Checked, Counted, DeclaredView, Detailed, Exported, Linted, Listed, Noted,
+    Permits, Previewed, Schema, Summed, Tagged, Taxonomy, Virtuals, YesIgnored,
 };
 use crate::{notify, output_failed, wrote, CliError, Notice, PROG};
 
@@ -211,8 +212,17 @@ pub(crate) async fn note_add(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<(), CliError> {
-    let _ = (args, ctx, service, out, err);
-    todo!("red: task notes (used-elite): tasks note add")
+    let note = NewNote {
+        project: ctx.project.clone(),
+        harp_id: args.harp_id,
+        text: args.text.join(" "),
+        origin_session: ctx.session(),
+        request_id: args.request_id,
+    };
+    let written = service.add_note(note).await.map_err(CliError::App)?;
+    // The note added is the task's last: no id is given after it.
+    let id = written.task.notes.last().map_or(0, |note| note.id);
+    noted(&written, id, false, &ctx, out, err)
 }
 
 #[derive(Args, Debug)]
@@ -240,8 +250,16 @@ pub(crate) async fn note_edit(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<(), CliError> {
-    let _ = (args, ctx, service, out, err);
-    todo!("red: task notes (used-elite): tasks note edit")
+    let edit = NoteEdit {
+        project: ctx.project.clone(),
+        harp_id: args.harp_id,
+        id: args.id,
+        text: args.text.join(" "),
+        session: ctx.session(),
+        request_id: args.request_id,
+    };
+    let written = service.edit_note(edit).await.map_err(CliError::App)?;
+    noted(&written, args.id, false, &ctx, out, err)
 }
 
 #[derive(Args, Debug)]
@@ -265,8 +283,31 @@ pub(crate) async fn note_remove(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<(), CliError> {
-    let _ = (args, ctx, service, out, err);
-    todo!("red: task notes (used-elite): tasks note remove")
+    let removal = NoteRemoval {
+        project: ctx.project.clone(),
+        harp_id: args.harp_id,
+        id: args.id,
+        request_id: args.request_id,
+    };
+    let written = service.remove_note(removal).await.map_err(CliError::App)?;
+    noted(&written, args.id, true, &ctx, out, err)
+}
+
+/// A note command's answer: the task `written` left, and the note `id`.
+fn noted(
+    written: &Written,
+    id: u32,
+    removed: bool,
+    ctx: &Ctx<'_>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<(), CliError> {
+    let view = Noted {
+        task: &written.task,
+        id,
+        removed,
+    };
+    wrote(written, &view, ctx.format, ctx.catalog, out, err)
 }
 
 #[derive(Args, Debug)]
@@ -276,7 +317,7 @@ pub struct ListArgs {
     /// Archived) mix with statuses.
     #[arg(long, value_delimiter = ',')]
     status: Vec<String>,
-    /// Only tasks whose text holds this, in any case.
+    /// Only tasks whose text, or a note's, holds this, in any case.
     #[arg(long)]
     term: Option<String>,
     /// Include the tasks hidden by default: Done, Archived and Deferred.
@@ -780,8 +821,8 @@ pub struct TagsArgs {
     /// comma-separated); @open and @terminal as list takes them.
     #[arg(long, value_delimiter = ',')]
     status: Vec<String>,
-    /// Count only the tasks whose text holds this, in any case (it narrows
-    /// the tasks, never the tags' names).
+    /// Count only the tasks whose text, or a note's, holds this, in any
+    /// case (it narrows the tasks, never the tags' names).
     #[arg(long)]
     term: Option<String>,
     /// Count only the tasks this tag query selects (see `list --help`).

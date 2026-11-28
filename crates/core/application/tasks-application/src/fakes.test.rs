@@ -100,13 +100,19 @@ pub type Meanwhile = angzarr_embedded::testing::Meanwhile<MemoryStore>;
 /// Run `command` on `harp`'s stream in `store` directly, as another
 /// process would: what a [`Meanwhile`] does to change a task.
 pub fn run(store: &MemoryStore, harp: &str, command: tasks::TaskCommand) {
+    run_as(store, harp, command, Uuid::from_bytes([0xee; 16]));
+}
+
+/// [`run`], under `command_id`: a command run again under one id is a
+/// duplicate, and records nothing.
+pub fn run_as(store: &MemoryStore, harp: &str, command: tasks::TaskCommand, command_id: Uuid) {
     let registry = crate::registry();
     let sampled = Sampled {
         now: Timestamp {
             seconds: 1_700_000_000 + 20 * 86_400,
             nanos: 0,
         },
-        command_id: Uuid::from_bytes([0xee; 16]),
+        command_id,
     };
     ready(
         Kernel::new(&registry)

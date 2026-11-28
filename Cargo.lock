@@ -2780,6 +2780,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tasks-application",
+ "tasks-presentation",
  "tokio",
  "uuid",
 ]
