@@ -1529,6 +1529,54 @@ fn test_an_edit_naming_no_session_records_when_and_no_editor() {
     assert_eq!(edited.edited_session, "", "the last edit named none");
 }
 
+// An edit leaving a note's text as it is (once trimmed) records nothing,
+// as a retag that changes nothing does: the note keeps its last edit,
+// whatever session the edit names. What it refuses it still refuses.
+#[test]
+#[ignore = "red: task notes (used-elite)"]
+fn test_an_edit_leaving_a_notes_text_as_it_is_records_nothing() {
+    let mut task = Task::added("Ship it");
+    task.run(note("First")).unwrap();
+    assert_eq!(task.run(edit_note(1, " First ")).unwrap(), Vec::new());
+    let unedited = &task.state().notes[0];
+    assert_eq!(
+        (unedited.edited_at, unedited.edited_session.as_str()),
+        (None, ""),
+        "never edited"
+    );
+    task.run(edit_note(1, "First, revised")).unwrap();
+    let again = EditNote {
+        session: Some("quiet-wren".to_string()),
+        ..edit_note(1, "First, revised")
+    };
+    assert_eq!(task.run(again).unwrap(), Vec::new());
+    let edited = &task.state().notes[0];
+    assert_eq!(
+        (edited.edited_at, edited.edited_session.as_str()),
+        (Some(at(104)), "brisk-heron"),
+        "the last edit that changed it"
+    );
+    assert_eq!(
+        task.run(EditNote {
+            session: Some(" ".to_string()),
+            ..edit_note(1, "First, revised")
+        }),
+        refused(TaskRejection::Blank {
+            field: "session".to_string()
+        })
+    );
+    task.run(RemoveTask {
+        reason: RemovalReason::Removed,
+    })
+    .unwrap();
+    assert_eq!(
+        task.run(edit_note(1, "First, revised")),
+        refused(TaskRejection::Removed {
+            harp_id: HARP.to_string()
+        })
+    );
+}
+
 #[test]
 #[ignore = "red: task notes (used-elite)"]
 fn test_a_removal_drops_the_note_and_keeps_the_rest() {

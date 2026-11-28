@@ -273,6 +273,7 @@ fn test_ticks_that_find_nothing_write_nothing_and_poll_each_time() {
 // ------------------------------------------------------------ the event lines
 
 #[test]
+#[ignore = "red: task notes (used-elite)"]
 fn test_each_event_is_a_line_with_its_stream_sequence_task_and_the_cursor_after_it() {
     let mut service = Scripted::of(vec![true]).scanning(vec![vec![
         event(A, 0, "swift-amber", "Alpha", &[]),
@@ -286,7 +287,7 @@ fn test_each_event_is_a_line_with_its_stream_sequence_task_and_the_cursor_after_
     assert_eq!(
         streamed.lines[1],
         format!(
-            r#"{{"v":1,"event":"changed","project":"jolly-mute-magma","stream":"{}","sequence":0,"harp_id":"swift-amber","task":{{"text":"Alpha","status":"To Do","tags":[],"removed":false}},"cursor":"{}"}}"#,
+            r#"{{"v":1,"event":"changed","project":"jolly-mute-magma","stream":"{}","sequence":0,"harp_id":"swift-amber","task":{{"text":"Alpha","status":"To Do","tags":[],"removed":false,"notes":[]}},"cursor":"{}"}}"#,
             name(&stream_of(A)),
             cursor(&[(A, 1)])
         ),

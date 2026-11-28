@@ -1321,6 +1321,20 @@ fn test_a_note_given_a_blank_session_is_refused_before_anything_is_read() {
     assert!(service.identity.pins.is_empty(), "no project resolved");
 }
 
+// An edit leaving the note's text as it is records nothing: it answers with
+// the task as it stands, the note never edited.
+#[test]
+#[ignore = "red: task notes (used-elite)"]
+fn test_a_note_edit_leaving_its_text_as_it_is_answers_with_the_note_unedited() {
+    let mut service = service(&["swift-amber"]);
+    add(&mut service, new_task("Ship it")).unwrap();
+    let added = ready(service.add_note(new_note("swift-amber", "First"))).unwrap();
+    let written = ready(service.edit_note(note_edit("swift-amber", 1, " First "))).unwrap();
+    assert_eq!(written.task.notes, added.task.notes, "never edited");
+    assert_eq!(written.task.notes[0].edited_at, None);
+    assert_eq!(written.task.notes[0].edited_session, "");
+}
+
 #[test]
 #[ignore = "red: task notes (used-elite)"]
 fn test_a_note_command_to_no_note_no_text_or_no_task_is_refused() {
