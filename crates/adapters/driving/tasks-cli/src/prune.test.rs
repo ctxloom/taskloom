@@ -22,6 +22,7 @@ fn task(harp: &str, status: &str, text: &str) -> Task {
         created_at: Timestamp::default(),
         status_set_at: Timestamp::default(),
         deferred_since: None,
+        notes: Vec::new(),
     }
 }
 

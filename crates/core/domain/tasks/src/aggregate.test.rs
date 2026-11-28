@@ -28,8 +28,9 @@ use angzarr_embedded_macros::{aggregate, applies, handles_cmd};
 use coded_diagnostic::{code, Arg, Diagnostic};
 
 use crate::{
-    check, AddTask, EditText, RemovalReason, RemoveTask, Retag, Retagged, SetStatus, StatusChanged,
-    Tag, TaskAdded, TaskAggregate, TaskCommand, TaskEvent, TaskRejection, TaskRemoved, TaskState,
+    check, AddNote, AddTask, EditNote, EditText, Note, NoteAdded, NoteEdited, NoteRemoved,
+    RemovalReason, RemoveNote, RemoveTask, Retag, Retagged, SetStatus, StatusChanged, Tag,
+    TaskAdded, TaskAggregate, TaskCommand, TaskEvent, TaskRejection, TaskRemoved, TaskState,
     TextEdited, DEFERRED, TASK_DOMAIN, TO_DO,
 };
 
@@ -1387,6 +1388,338 @@ fn test_a_command_without_its_statuses_is_refused() {
     }
 }
 
+// ------------------------------------------------------------ notes
+//
+// A note is a remark on a task, kept apart from its text: numbered within
+// its task from 1 (decide assigns the id; one removed is never given
+// again), saying which session added it and when, and which last edited it
+// and when. Each note event carries its one note; its instants are its
+// page's `recorded_at`.
+
+/// A note of `text`, added in the session calm-otter.
+fn note(text: &str) -> AddNote {
+    AddNote {
+        text: text.to_string(),
+        origin_session: Some("calm-otter".to_string()),
+    }
+}
+
+/// Note `id`'s text replaced by `text`, in the session brisk-heron.
+fn edit_note(id: u32, text: &str) -> EditNote {
+    EditNote {
+        id,
+        text: text.to_string(),
+        session: Some("brisk-heron".to_string()),
+    }
+}
+
+/// The ids of the notes the task holds, in order.
+fn note_ids(task: &Task) -> Vec<u32> {
+    task.state().notes.iter().map(|note| note.id).collect()
+}
+
+#[test]
+fn test_a_note_added_is_note_1_with_its_session_created_at_its_recorded_at() {
+    let mut task = Task::added("Ship it");
+    let events = task
+        .run(AddNote {
+            text: " Checked the lock file ".to_string(),
+            origin_session: Some(" calm-otter ".to_string()),
+        })
+        .unwrap();
+    assert_eq!(
+        events,
+        vec![TaskEvent::NoteAdded(NoteAdded {
+            id: 1,
+            text: "Checked the lock file".to_string(),
+            origin_session: "calm-otter".to_string(),
+        })]
+    );
+    let state = task.state();
+    assert_eq!(
+        state.notes,
+        vec![Note {
+            id: 1,
+            text: "Checked the lock file".to_string(),
+            origin_session: "calm-otter".to_string(),
+            created_at: at(102),
+            edited_at: None,
+            edited_session: String::new(),
+        }]
+    );
+    assert_eq!(state.last_note_id, 1);
+    assert_eq!(state.text, "Ship it", "the task's text is untouched");
+}
+
+#[test]
+fn test_each_note_added_is_given_the_next_id() {
+    let mut task = Task::added("Ship it");
+    task.run(note("First")).unwrap();
+    let events = task.run(note("Second")).unwrap();
+    assert_eq!(
+        events,
+        vec![TaskEvent::NoteAdded(NoteAdded {
+            id: 2,
+            text: "Second".to_string(),
+            origin_session: "calm-otter".to_string(),
+        })]
+    );
+    assert_eq!(note_ids(&task), [1, 2]);
+}
+
+#[test]
+fn test_a_note_added_with_no_session_names_none() {
+    let mut task = Task::added("Ship it");
+    task.run(AddNote {
+        origin_session: None,
+        ..note("First")
+    })
+    .unwrap();
+    assert_eq!(task.state().notes[0].origin_session, "");
+}
+
+#[test]
+fn test_an_edit_replaces_a_notes_text_and_records_when_and_by_whom() {
+    let mut task = Task::added("Ship it");
+    task.run(note("First")).unwrap();
+    task.run(note("Second")).unwrap();
+    let events = task.run(edit_note(1, " First, revised ")).unwrap();
+    assert_eq!(
+        events,
+        vec![TaskEvent::NoteEdited(NoteEdited {
+            id: 1,
+            text: "First, revised".to_string(),
+            session: "brisk-heron".to_string(),
+        })]
+    );
+    let notes = task.state().notes;
+    assert_eq!(
+        notes[0],
+        Note {
+            id: 1,
+            text: "First, revised".to_string(),
+            origin_session: "calm-otter".to_string(),
+            created_at: at(102),
+            edited_at: Some(at(104)),
+            edited_session: "brisk-heron".to_string(),
+        },
+        "its author and creation kept"
+    );
+    assert_eq!(notes[1].text, "Second", "the other note untouched");
+    assert_eq!(notes[1].edited_at, None);
+}
+
+#[test]
+fn test_an_edit_naming_no_session_records_when_and_no_editor() {
+    let mut task = Task::added("Ship it");
+    task.run(note("First")).unwrap();
+    task.run(edit_note(1, "First, by someone")).unwrap();
+    task.run(EditNote {
+        session: None,
+        ..edit_note(1, "First, by no one")
+    })
+    .unwrap();
+    let edited = &task.state().notes[0];
+    assert_eq!(edited.edited_at, Some(at(104)));
+    assert_eq!(edited.edited_session, "", "the last edit named none");
+}
+
+// An edit leaving a note's text as it is (once trimmed) records nothing,
+// as a retag that changes nothing does: the note keeps its last edit,
+// whatever session the edit names. What it refuses it still refuses.
+#[test]
+fn test_an_edit_leaving_a_notes_text_as_it_is_records_nothing() {
+    let mut task = Task::added("Ship it");
+    task.run(note("First")).unwrap();
+    assert_eq!(task.run(edit_note(1, " First ")).unwrap(), Vec::new());
+    let unedited = &task.state().notes[0];
+    assert_eq!(
+        (unedited.edited_at, unedited.edited_session.as_str()),
+        (None, ""),
+        "never edited"
+    );
+    task.run(edit_note(1, "First, revised")).unwrap();
+    let again = EditNote {
+        session: Some("quiet-wren".to_string()),
+        ..edit_note(1, "First, revised")
+    };
+    assert_eq!(task.run(again).unwrap(), Vec::new());
+    let edited = &task.state().notes[0];
+    assert_eq!(
+        (edited.edited_at, edited.edited_session.as_str()),
+        (Some(at(104)), "brisk-heron"),
+        "the last edit that changed it"
+    );
+    assert_eq!(
+        task.run(EditNote {
+            session: Some(" ".to_string()),
+            ..edit_note(1, "First, revised")
+        }),
+        refused(TaskRejection::Blank {
+            field: "session".to_string()
+        })
+    );
+    task.run(RemoveTask {
+        reason: RemovalReason::Removed,
+    })
+    .unwrap();
+    assert_eq!(
+        task.run(edit_note(1, "First, revised")),
+        refused(TaskRejection::Removed {
+            harp_id: HARP.to_string()
+        })
+    );
+}
+
+#[test]
+fn test_a_removal_drops_the_note_and_keeps_the_rest() {
+    let mut task = Task::added("Ship it");
+    for text in ["First", "Second", "Third"] {
+        task.run(note(text)).unwrap();
+    }
+    let events = task.run(RemoveNote { id: 2 }).unwrap();
+    assert_eq!(events, vec![TaskEvent::NoteRemoved(NoteRemoved { id: 2 })]);
+    assert_eq!(note_ids(&task), [1, 3]);
+}
+
+#[test]
+fn test_a_removed_notes_id_is_never_given_again() {
+    let mut task = Task::added("Ship it");
+    task.run(note("First")).unwrap();
+    task.run(note("Second")).unwrap();
+    task.run(RemoveNote { id: 2 }).unwrap();
+    task.run(note("Third")).unwrap();
+    assert_eq!(note_ids(&task), [1, 3]);
+    assert_eq!(task.state().last_note_id, 3);
+}
+
+#[test]
+fn test_an_edit_or_removal_of_a_note_the_task_does_not_hold_is_refused() {
+    let mut task = Task::added("Ship it");
+    task.run(note("First")).unwrap();
+    task.run(RemoveNote { id: 1 }).unwrap();
+    // Never given (0 never is), given and removed, not given yet.
+    for id in [0, 1, 2] {
+        assert_eq!(
+            task.run(edit_note(id, "x")),
+            refused(TaskRejection::NoNote { id })
+        );
+        assert_eq!(
+            task.run(RemoveNote { id }),
+            refused(TaskRejection::NoNote { id })
+        );
+    }
+}
+
+#[test]
+fn test_a_note_without_text_is_refused_added_or_edited() {
+    let mut task = Task::added("Ship it");
+    assert_eq!(task.run(note(" \n ")), refused(TaskRejection::TextRequired));
+    task.run(note("First")).unwrap();
+    assert_eq!(
+        task.run(edit_note(1, " ")),
+        refused(TaskRejection::TextRequired)
+    );
+}
+
+#[test]
+fn test_a_note_session_given_blank_is_refused_never_read_as_left_out() {
+    let blank = |field: &str| TaskRejection::Blank {
+        field: field.to_string(),
+    };
+    let mut task = Task::added("Ship it");
+    assert_eq!(
+        task.run(AddNote {
+            origin_session: Some(" ".to_string()),
+            ..note("First")
+        }),
+        refused(blank("origin_session"))
+    );
+    task.run(note("First")).unwrap();
+    assert_eq!(
+        task.run(EditNote {
+            session: Some(String::new()),
+            ..edit_note(1, "x")
+        }),
+        refused(blank("session"))
+    );
+}
+
+#[test]
+fn test_every_note_command_to_a_missing_task_is_refused() {
+    let commands: Vec<TaskCommand> = vec![
+        note("x").into(),
+        edit_note(1, "x").into(),
+        RemoveNote { id: 1 }.into(),
+    ];
+    for command in commands {
+        assert_eq!(Task::new().run(command), refused(TaskRejection::NoTask));
+    }
+}
+
+#[test]
+fn test_every_note_command_to_a_removed_task_is_refused() {
+    let commands: Vec<TaskCommand> = vec![
+        note("x").into(),
+        edit_note(1, "x").into(),
+        RemoveNote { id: 1 }.into(),
+    ];
+    for command in commands {
+        let mut task = Task::added("Ship it");
+        task.run(note("First")).unwrap();
+        task.run(RemoveTask {
+            reason: RemovalReason::Removed,
+        })
+        .unwrap();
+        assert_eq!(
+            task.run(command),
+            refused(TaskRejection::Removed {
+                harp_id: HARP.to_string()
+            })
+        );
+    }
+}
+
+// What a note command carries alone (its text, its session) check refuses
+// too; whether the note exists is the stream's to say.
+#[test]
+fn test_check_refuses_what_decide_refuses_of_a_note_command_alone() {
+    let refused_alone: Vec<(TaskCommand, TaskRejection)> = vec![
+        (note(" ").into(), TaskRejection::TextRequired),
+        (edit_note(1, " ").into(), TaskRejection::TextRequired),
+        (
+            AddNote {
+                origin_session: Some(" ".to_string()),
+                ..note("x")
+            }
+            .into(),
+            TaskRejection::Blank {
+                field: "origin_session".to_string(),
+            },
+        ),
+        (
+            EditNote {
+                session: Some(" ".to_string()),
+                ..edit_note(1, "x")
+            }
+            .into(),
+            TaskRejection::Blank {
+                field: "session".to_string(),
+            },
+        ),
+    ];
+    for (command, rejection) in refused_alone {
+        assert_eq!(check(&command), Err(rejection), "{command:?}");
+    }
+    for command in [
+        TaskCommand::from(note("x")),
+        edit_note(7, "x").into(),
+        RemoveNote { id: 7 }.into(),
+    ] {
+        assert_eq!(check(&command), Ok(()), "{command:?}");
+    }
+}
+
 // ------------------------------------------------ the event's instant
 //
 // An event's instant is its page's `recorded_at` (the owner's ruling,
@@ -1478,6 +1811,21 @@ impl Probe {
 
     #[applies(TaskRemoved)]
     fn task_removed(&mut self, event: TaskRemoved, page: &PageContext) {
+        fold(self, event, page);
+    }
+
+    #[applies(NoteAdded)]
+    fn note_added(&mut self, event: NoteAdded, page: &PageContext) {
+        fold(self, event, page);
+    }
+
+    #[applies(NoteEdited)]
+    fn note_edited(&mut self, event: NoteEdited, page: &PageContext) {
+        fold(self, event, page);
+    }
+
+    #[applies(NoteRemoved)]
+    fn note_removed(&mut self, event: NoteRemoved, page: &PageContext) {
         fold(self, event, page);
     }
 }

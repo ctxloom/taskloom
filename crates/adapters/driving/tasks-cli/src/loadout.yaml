@@ -24,7 +24,8 @@ run:
     through the `taskloom` CLI alone (it serves no MCP). Also stamps the active session's harp name
     into plan files as they're edited. Write task text subject-first: the
     first line is what the task IS (list views show only that line,
-    truncated at 80 characters); provenance goes on a later line.
+    truncated at 80 characters); provenance and progress go in the task's
+    notes (`taskloom tasks note add <harp> <text>`).
 
   notes: |
     This bundle ships two ctxloom hooks:
@@ -96,8 +97,10 @@ run:
         `--compact`, `--limit`), `tasks show <harp>...`, `tasks summary`,
         `manage schema tags list`, `manage schema permits list` and `manage
         schema show`; write with `tasks add <text>` (`--tag`, `--status`,
-        `--trigger`), `tasks set <harp>` (`--text`, `--status`, `--trigger`)
-        and `tasks tag add|remove <harp> <tag>`. A bare group (`taskloom
+        `--trigger`), `tasks set <harp>` (`--text`, `--status`, `--trigger`),
+        `tasks tag add|remove <harp> <tag>`, `tasks note add <harp> <text>`,
+        `tasks note edit <harp> <id> <text>` and `tasks note remove <harp>
+        <id>`. A bare group (`taskloom
         tasks`) prints its help, as `<command> --help` does: that is the
         reference. There is no `help` command. Echo a task's harp back when
         you name it later.
@@ -259,8 +262,14 @@ run:
         ## Carry REASONING, not detail that rots
 
         The first line of a task's text is its SUBJECT (what the task IS, in
-        ~80 characters: lists show only that line); provenance goes on a
-        later line.
+        ~80 characters: lists show only that line), and it stays the subject:
+        provenance and progress go in NOTES, not the text. `tasks note add
+        <harp> <text>` adds one, numbered within its task from 1 and recording
+        the session that added it and when; `tasks note edit <harp> <id>
+        <text>` replaces one's text, recording who edited it and when; `tasks
+        note remove <harp> <id>` removes one. `tasks show` prints them (and
+        `--format json` carries them as `notes`); `tasks list` does not, but
+        `--term` matches their text.
 
         A task earns its length with judgment a later reader cannot recompute.
         Write three things: WHY IT MATTERS, WHAT NEEDS TO HAPPEN, and WHAT

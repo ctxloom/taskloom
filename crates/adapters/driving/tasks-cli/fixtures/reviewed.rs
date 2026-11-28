@@ -34,9 +34,57 @@ pub fn loadout() -> String {
             ),
             SCHEMA_INIT,
         ),
-        &[],
+        TASK_NOTES,
     )
 }
+
+/// Task notes (the owner's request, 2026-11-27, task used-elite), applied
+/// after the changes above: the CLI's verbs name `tasks note add|edit|remove`,
+/// and a task's text keeps its subject as its first line while provenance
+/// and progress go in its notes. Each `old` is the text above's result.
+pub const TASK_NOTES: &[(&str, &str)] = &[
+    (
+        concat!(
+            "    first line is what the task IS (list views show only that line,\n",
+            "    truncated at 80 characters); provenance goes on a later line.\n",
+        ),
+        concat!(
+            "    first line is what the task IS (list views show only that line,\n",
+            "    truncated at 80 characters); provenance and progress go in the task's\n",
+            "    notes (`taskloom tasks note add <harp> <text>`).\n",
+        ),
+    ),
+    (
+        concat!(
+            "        `--trigger`), `tasks set <harp>` (`--text`, `--status`, `--trigger`)\n",
+            "        and `tasks tag add|remove <harp> <tag>`. A bare group (`taskloom\n",
+            "        tasks`) prints its help, as `<command> --help` does: that is the\n",
+        ),
+        concat!(
+            "        `--trigger`), `tasks set <harp>` (`--text`, `--status`, `--trigger`),\n",
+            "        `tasks tag add|remove <harp> <tag>`, `tasks note add <harp> <text>`,\n",
+            "        `tasks note edit <harp> <id> <text>` and `tasks note remove <harp>\n",
+            "        <id>`. A bare group (`taskloom\n",
+            "        tasks`) prints its help, as `<command> --help` does: that is the\n",
+        ),
+    ),
+    (
+        concat!(
+            "        ~80 characters: lists show only that line); provenance goes on a\n",
+            "        later line.\n",
+        ),
+        concat!(
+            "        ~80 characters: lists show only that line), and it stays the subject:\n",
+            "        provenance and progress go in NOTES, not the text. `tasks note add\n",
+            "        <harp> <text>` adds one, numbered within its task from 1 and recording\n",
+            "        the session that added it and when; `tasks note edit <harp> <id>\n",
+            "        <text>` replaces one's text, recording who edited it and when; `tasks\n",
+            "        note remove <harp> <id>` removes one. `tasks show` prints them (and\n",
+            "        `--format json` carries them as `notes`); `tasks list` does not, but\n",
+            "        `--term` matches their text.\n",
+        ),
+    ),
+];
 
 /// The owner's ruling of 2026-11-27 ("we should describe, in the
 /// deletion/destructive features, that they're only available in the

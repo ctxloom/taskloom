@@ -31,13 +31,14 @@ use crate::watch::Watching;
 use crate::write::Writes;
 use crate::{
     AppError, DeadLetter, Declaration, Declared, Details, Found, LintReport, ListQuery, Listing,
-    NewTask, PermitChange, PermitList, PermitService, Permitted, Positions, RuleFinding,
-    SchemaInit, SchemaService, SchemaSummary, Scope, ShowQuery, StatusChange, Statuses, Summary,
-    TagChange, TextEdit, Vocabulary, Watch, WatchRequest, WatchService, Written,
+    NewNote, NewTask, NoteEdit, NoteRemoval, PermitChange, PermitList, PermitService, Permitted,
+    Positions, RuleFinding, SchemaInit, SchemaService, SchemaSummary, Scope, ShowQuery,
+    StatusChange, Statuses, Summary, TagChange, TextEdit, Vocabulary, Watch, WatchRequest,
+    WatchService, Written,
 };
 
 /// The use cases a driving adapter calls for a task: the writes (add,
-/// status, edit, tag) and the reads. Their futures are `Send`, so a server
+/// status, edit, tag, notes) and the reads. Their futures are `Send`, so a server
 /// can spawn them.
 pub trait TaskService {
     fn add(&mut self, task: NewTask) -> impl Future<Output = Result<Written, AppError>> + Send;
@@ -48,6 +49,19 @@ pub trait TaskService {
         change: StatusChange,
     ) -> impl Future<Output = Result<Written, AppError>> + Send;
     fn edit(&mut self, edit: TextEdit) -> impl Future<Output = Result<Written, AppError>> + Send;
+    /// Add a note to a task, answered with the task holding it.
+    fn add_note(&mut self, note: NewNote)
+        -> impl Future<Output = Result<Written, AppError>> + Send;
+    /// Replace a note's text, answered with the task holding it.
+    fn edit_note(
+        &mut self,
+        edit: NoteEdit,
+    ) -> impl Future<Output = Result<Written, AppError>> + Send;
+    /// Remove a note, answered with the task without it.
+    fn remove_note(
+        &mut self,
+        removal: NoteRemoval,
+    ) -> impl Future<Output = Result<Written, AppError>> + Send;
     fn show(&mut self, query: ShowQuery) -> impl Future<Output = Result<Details, AppError>> + Send;
     fn summary(&mut self, scope: Scope) -> impl Future<Output = Result<Summary, AppError>> + Send;
     fn statuses(&mut self, scope: Scope)
@@ -293,6 +307,21 @@ where
 
     async fn edit(&mut self, edit: TextEdit) -> Result<Written, AppError> {
         let written = self.changing().edit(edit).await;
+        carrying(written, &mut self.dead_letters)
+    }
+
+    async fn add_note(&mut self, note: NewNote) -> Result<Written, AppError> {
+        let written = self.changing().add_note(note).await;
+        carrying(written, &mut self.dead_letters)
+    }
+
+    async fn edit_note(&mut self, edit: NoteEdit) -> Result<Written, AppError> {
+        let written = self.changing().edit_note(edit).await;
+        carrying(written, &mut self.dead_letters)
+    }
+
+    async fn remove_note(&mut self, removal: NoteRemoval) -> Result<Written, AppError> {
+        let written = self.changing().remove_note(removal).await;
         carrying(written, &mut self.dead_letters)
     }
 

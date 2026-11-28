@@ -14,7 +14,8 @@ use coded_diagnostic::{code, Diagnostic, Report};
 use presentation::{Catalog, Format};
 use serde_json::{json, Value};
 use tasks_application::{
-    AppError, Found, Positions, Project, Seen, StreamKey, Watch, WatchRequest, WatchService,
+    AppError, Found, Note, Positions, Project, Seen, StreamKey, Timestamp, Watch, WatchRequest,
+    WatchService,
 };
 use uuid::Uuid;
 
@@ -60,6 +61,7 @@ fn event(root: Uuid, sequence: u64, harp: &str, text: &str, tags: &[&str]) -> Fo
             status: "To Do".to_string(),
             tags: tags.iter().map(ToString::to_string).collect(),
             removed: false,
+            notes: Vec::new(),
         },
     }
 }
@@ -284,7 +286,7 @@ fn test_each_event_is_a_line_with_its_stream_sequence_task_and_the_cursor_after_
     assert_eq!(
         streamed.lines[1],
         format!(
-            r#"{{"v":1,"event":"changed","project":"jolly-mute-magma","stream":"{}","sequence":0,"harp_id":"swift-amber","task":{{"text":"Alpha","status":"To Do","tags":[],"removed":false}},"cursor":"{}"}}"#,
+            r#"{{"v":1,"event":"changed","project":"jolly-mute-magma","stream":"{}","sequence":0,"harp_id":"swift-amber","task":{{"text":"Alpha","status":"To Do","tags":[],"removed":false,"notes":[]}},"cursor":"{}"}}"#,
             name(&stream_of(A)),
             cursor(&[(A, 1)])
         ),
@@ -300,6 +302,49 @@ fn test_each_event_is_a_line_with_its_stream_sequence_task_and_the_cursor_after_
         [Positions::new()],
         "the scan began at the heads"
     );
+}
+
+// A note-only change is an event like any other, and its line carries every
+// note the task holds after it, last in the task, each as `tasks show`
+// writes it; a task with none carries `[]`.
+#[test]
+fn test_an_event_line_carries_the_tasks_notes_whole() {
+    let at = |seconds| Timestamp { seconds, nanos: 0 };
+    let Found::Event {
+        stream: key,
+        sequence,
+        mut task,
+    } = event(A, 1, "swift-amber", "Alpha", &[])
+    else {
+        unreachable!("an event")
+    };
+    task.notes = vec![Note {
+        id: 1,
+        text: "Checked the lock file".to_string(),
+        origin_session: "calm-otter".to_string(),
+        created_at: at(1_781_058_921),
+        edited_at: Some(at(1_781_058_923)),
+        edited_session: "brisk-heron".to_string(),
+    }];
+    let noted = Found::Event {
+        stream: key,
+        sequence,
+        task,
+    };
+    let mut service = Scripted::of(vec![true])
+        .scanning(vec![vec![event(A, 0, "swift-amber", "Alpha", &[]), noted]]);
+    let streamed = stream(&mut service, &json_settings(), 1);
+    assert_eq!(streamed.code, 0, "{}", streamed.err);
+    assert_eq!(
+        streamed.lines[2],
+        format!(
+            r#"{{"v":1,"event":"changed","project":"jolly-mute-magma","stream":"{}","sequence":1,"harp_id":"swift-amber","task":{{"text":"Alpha","status":"To Do","tags":[],"removed":false,"notes":[{{"id":1,"text":"Checked the lock file","origin_session":"calm-otter","created_at":"2026-06-10T02:35:21Z","edited_at":"2026-06-10T02:35:23Z","edited_session":"brisk-heron"}}]}},"cursor":"{}"}}"#,
+            name(&stream_of(A)),
+            cursor(&[(A, 2)])
+        ),
+        "the notes last in the task"
+    );
+    assert_eq!(streamed.json()[1]["task"]["notes"], json!([]), "none: []");
 }
 
 #[test]
@@ -326,6 +371,7 @@ fn test_an_event_line_in_text_names_the_task_status_text_and_position() {
             status: "Done".to_string(),
             tags: Vec::new(),
             removed: true,
+            notes: Vec::new(),
         },
     }]]);
     let streamed = stream(&mut service, &settings(Format::Text), 1);

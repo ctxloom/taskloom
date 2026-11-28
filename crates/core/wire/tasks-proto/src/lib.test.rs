@@ -59,8 +59,12 @@ fn test_the_descriptor_set_holds_every_stored_message_and_its_imports() {
         "TextEdited",
         "Retagged",
         "TaskRemoved",
+        "NoteAdded",
+        "NoteEdited",
+        "NoteRemoved",
         "SchemaRetagged",
         "TaskState",
+        "Note",
         "SchemaState",
     ] {
         assert!(names.iter().any(|n| n == stored), "{stored} in {names:?}");

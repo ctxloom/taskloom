@@ -10,7 +10,7 @@ use exit_code::ExitClass;
 
 use crate::fakes::{ready, FakeClock, FakeDelay, FakeIdentity, FakeNames, FakeStores, Flaky};
 use crate::{
-    AppError, Hidden, ListQuery, NewTask, PriorityWarning, Project, Reach, Scope, Service,
+    AppError, Hidden, ListQuery, NewNote, NewTask, PriorityWarning, Project, Reach, Scope, Service,
     ShowQuery, TaskService,
 };
 use task_priority::MAX;
@@ -137,6 +137,29 @@ fn test_a_term_keeps_the_tasks_whose_text_mentions_it_in_any_case() {
 }
 
 // ------------------------------------------------------------ hidden
+
+/// A note of `text` on the task `harp`.
+fn noted(service: &mut Fake, harp: &str, text: &str) {
+    let note = NewNote {
+        harp_id: harp.to_string(),
+        text: text.to_string(),
+        ..NewNote::default()
+    };
+    ready(service.add_note(note)).unwrap();
+}
+
+#[test]
+fn test_a_term_keeps_a_task_whose_note_alone_mentions_it() {
+    let mut service = service(&["noted", "bare"]);
+    add(&mut service, "Ship it", "To Do");
+    add(&mut service, "Ship that", "To Do");
+    noted(&mut service, "noted", "The lockfile is flaky");
+    let query = ListQuery {
+        term: Some("LOCKFILE".to_string()),
+        ..ListQuery::default()
+    };
+    assert_eq!(ids(&mut service, query), ["noted"]);
+}
 
 #[test]
 fn test_a_search_says_what_the_default_view_hid_of_its_matches() {
@@ -620,6 +643,25 @@ fn test_show_answers_with_each_task_asked_for_in_the_order_asked_whatever_its_st
     assert_eq!(ids, ["done", "to-do", "done"], "a repeated id twice");
     assert_eq!(details.rows[0].task.text, "Done");
     assert_eq!(details.reach, Reach::Project(crate::fakes::project()));
+}
+
+#[test]
+fn test_show_answers_with_each_tasks_notes() {
+    let mut service = service(&["noted", "bare"]);
+    add(&mut service, "Ship it", "To Do");
+    add(&mut service, "Ship that", "To Do");
+    noted(&mut service, "noted", "First");
+    noted(&mut service, "noted", "Second");
+    let details = ready(service.show(asked(&["noted", "bare"]))).unwrap();
+    let notes: Vec<Vec<(u32, &str)>> = details
+        .rows
+        .iter()
+        .map(|row| {
+            let notes = row.task.notes.iter();
+            notes.map(|note| (note.id, note.text.as_str())).collect()
+        })
+        .collect();
+    assert_eq!(notes, [vec![(1, "First"), (2, "Second")], vec![]]);
 }
 
 #[test]

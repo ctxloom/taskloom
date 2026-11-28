@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 use tasks_application::{
-    Origin, PermitList, Project, RuleFinding, SchemaSummary, Summary, Tag, TagCount, Task,
+    Note, Origin, PermitList, Project, RuleFinding, SchemaSummary, Summary, Tag, TagCount, Task,
     Timestamp, TASKLOOM_NAMESPACE,
 };
 use time::format_description::well_known::Rfc3339;
@@ -17,7 +17,8 @@ use time::OffsetDateTime;
 /// spelling. Every tag, hidden ones too: hiding is for what a person
 /// reads, and a program reads this. `derived_priority` is null but in a
 /// listing sorted by priority; `deferred_since` is null but while the
-/// task is Deferred.
+/// task is Deferred. `notes`, last, is written only where the task is shown
+/// whole ([`TaskJson::with_notes`]): a listing writes no `notes` key.
 #[derive(Serialize)]
 pub struct TaskJson<'a> {
     harp_id: &'a str,
@@ -33,6 +34,33 @@ pub struct TaskJson<'a> {
     deferred_since: Option<String>,
     #[serde(serialize_with = "go_number")]
     derived_priority: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    notes: Option<Vec<NoteJson<'a>>>,
+}
+
+/// A note as JSON: its fields in this order. `edited_at` is null and
+/// `edited_session` empty until the note is edited.
+#[derive(Serialize)]
+pub struct NoteJson<'a> {
+    id: u32,
+    text: &'a str,
+    origin_session: &'a str,
+    created_at: String,
+    edited_at: Option<String>,
+    edited_session: &'a str,
+}
+
+impl<'a> NoteJson<'a> {
+    pub fn of(note: &'a Note) -> NoteJson<'a> {
+        NoteJson {
+            id: note.id,
+            text: &note.text,
+            origin_session: &note.origin_session,
+            created_at: rfc3339(note.created_at),
+            edited_at: note.edited_at.map(rfc3339),
+            edited_session: &note.edited_session,
+        }
+    }
 }
 
 impl<'a> TaskJson<'a> {
@@ -49,6 +77,16 @@ impl<'a> TaskJson<'a> {
             created_at: rfc3339(task.created_at),
             deferred_since: task.deferred_since.map(rfc3339),
             derived_priority: None,
+            notes: None,
+        }
+    }
+
+    /// The task with `notes`, its notes, as `tasks show` writes it: every
+    /// one, in order, `[]` for none.
+    pub fn with_notes(self, notes: &'a [Note]) -> TaskJson<'a> {
+        TaskJson {
+            notes: Some(notes.iter().map(NoteJson::of).collect()),
+            ..self
         }
     }
 

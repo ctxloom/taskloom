@@ -36,6 +36,9 @@ pub enum TaskRejection {
     /// configured taxonomy (`field`: `defers` or `initial`), empty once
     /// trimmed: decide names no status of its own to fall back on.
     Unresolved { field: String },
+    /// A note command naming a note the task does not hold: never added,
+    /// or removed.
+    NoNote { id: u32 },
 }
 
 /// Its key and args, never English (angzarr decision 14.37).
@@ -60,6 +63,7 @@ impl Diagnostic for TaskRejection {
             TaskRejection::Blank { .. } => code!("blank"),
             TaskRejection::TriggerWithStatus { .. } => code!("trigger-with-status"),
             TaskRejection::Unresolved { .. } => code!("unresolved"),
+            TaskRejection::NoNote { .. } => code!("no-note"),
         }
     }
 
@@ -76,6 +80,7 @@ impl Diagnostic for TaskRejection {
                 ("status", status.as_str().into()),
                 ("defers", defers.as_str().into()),
             ],
+            TaskRejection::NoNote { id } => vec![("id", (*id).into())],
             _ => Vec::new(),
         }
     }
@@ -115,6 +120,7 @@ pub fn diagnostic_samples() -> Vec<Box<dyn Diagnostic>> {
         Box::new(TaskRejection::Unresolved {
             field: "defers".to_string(),
         }),
+        Box::new(TaskRejection::NoNote { id: 2 }),
     ];
     tasks.into_iter().chain(crate::schema::samples()).collect()
 }

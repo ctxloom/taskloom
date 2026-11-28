@@ -201,6 +201,18 @@ fn test_every_command_round_trips_through_the_wire() {
             reason: RemovalReason::Pruned,
         }
         .into(),
+        crate::AddNote {
+            text: "x".to_string(),
+            origin_session: Some("calm-otter".to_string()),
+        }
+        .into(),
+        crate::EditNote {
+            id: 1,
+            text: "x".to_string(),
+            session: None,
+        }
+        .into(),
+        crate::RemoveNote { id: 1 }.into(),
     ];
     for command in commands {
         assert_eq!(
@@ -208,8 +220,8 @@ fn test_every_command_round_trips_through_the_wire() {
             Ok(command.clone())
         );
     }
-    assert_eq!(TaskCommand::type_urls().len(), 5);
-    assert_eq!(TaskEvent::type_urls().len(), 5);
+    assert_eq!(TaskCommand::type_urls().len(), 8);
+    assert_eq!(TaskEvent::type_urls().len(), 8);
 }
 
 #[test]
@@ -250,6 +262,21 @@ fn test_a_task_state_round_trips_through_its_wire_form() {
         }),
         removed: true,
         prior_status: TO_DO.to_string(),
+        notes: vec![crate::Note {
+            id: 2,
+            text: "Checked the lock file".to_string(),
+            origin_session: "calm-otter".to_string(),
+            created_at: Timestamp {
+                seconds: 7,
+                nanos: 0,
+            },
+            edited_at: Some(Timestamp {
+                seconds: 8,
+                nanos: 0,
+            }),
+            edited_session: "brisk-heron".to_string(),
+        }],
+        last_note_id: 2,
     };
     let wire = tasks_proto::v1::TaskState::from(state.clone());
     assert_eq!(wire.harp_id, HARP);

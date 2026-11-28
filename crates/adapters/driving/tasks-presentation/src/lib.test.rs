@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use presentation::write_json;
 use serde_json::json;
 use tasks_application::{
-    PermitList, Project, Reach, Row, SchemaSummary, Summary, TagCount, TargetSummary, Task,
+    Note, PermitList, Project, Reach, Row, SchemaSummary, Summary, TagCount, TargetSummary, Task,
     Timestamp,
 };
 
@@ -30,6 +30,7 @@ fn task(harp: &str, status: &str) -> Task {
         },
         status_set_at: Timestamp::default(),
         deferred_since: None,
+        notes: Vec::new(),
     }
 }
 
@@ -75,6 +76,91 @@ fn test_a_task_as_json_is_gos_shape_in_gos_order() {
 }
 "#
     );
+}
+
+/// Two notes: the first edited, the second added in no session.
+fn notes() -> Vec<Note> {
+    let at = |seconds| Timestamp { seconds, nanos: 0 };
+    vec![
+        Note {
+            id: 1,
+            text: "Checked the lock file".to_string(),
+            origin_session: "calm-otter".to_string(),
+            created_at: at(1_781_058_921),
+            edited_at: Some(at(1_781_058_923)),
+            edited_session: "brisk-heron".to_string(),
+        },
+        Note {
+            id: 3,
+            text: "And the cache".to_string(),
+            origin_session: String::new(),
+            created_at: at(1_781_058_922),
+            edited_at: None,
+            edited_session: String::new(),
+        },
+    ]
+}
+
+// `tasks show` writes the task's notes, last, every one in order; a
+// listing's tasks (`TaskJson::of` alone) write no `notes` key at all.
+#[test]
+fn test_a_task_shown_writes_its_notes_last_each_in_this_order() {
+    let mut task = task("swift-amber", "To Do");
+    task.notes = notes();
+    let mut out = Vec::new();
+    write_json(&mut out, &TaskJson::of(&task).with_notes(&task.notes)).unwrap();
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        r#"{
+  "harp_id": "swift-amber",
+  "text": "Ship it",
+  "status": "To Do",
+  "checked": false,
+  "text_hash": "0123456789ab",
+  "trigger": "",
+  "origin_session": "",
+  "tags": [],
+  "created_at": "2026-06-10T02:35:20.837009562Z",
+  "deferred_since": null,
+  "derived_priority": null,
+  "notes": [
+    {
+      "id": 1,
+      "text": "Checked the lock file",
+      "origin_session": "calm-otter",
+      "created_at": "2026-06-10T02:35:21Z",
+      "edited_at": "2026-06-10T02:35:23Z",
+      "edited_session": "brisk-heron"
+    },
+    {
+      "id": 3,
+      "text": "And the cache",
+      "origin_session": "",
+      "created_at": "2026-06-10T02:35:22Z",
+      "edited_at": null,
+      "edited_session": ""
+    }
+  ]
+}
+"#
+    );
+}
+
+#[test]
+fn test_a_task_shown_with_no_notes_writes_an_empty_list() {
+    let task = task("swift-amber", "To Do");
+    let mut out = Vec::new();
+    write_json(&mut out, &TaskJson::of(&task).with_notes(&task.notes)).unwrap();
+    let written: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(written["notes"], json!([]));
+}
+
+#[test]
+fn test_a_task_listed_writes_no_notes_key_whatever_it_holds() {
+    let mut task = task("swift-amber", "To Do");
+    task.notes = notes();
+    let written: serde_json::Value = serde_json::from_str(&json(&task)).unwrap();
+    assert!(written.get("notes").is_none(), "{written}");
 }
 
 #[test]

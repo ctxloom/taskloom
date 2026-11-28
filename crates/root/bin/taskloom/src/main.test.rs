@@ -1894,6 +1894,9 @@ mod grammar;
 #[path = "import.test.rs"]
 mod import;
 
+#[path = "notes.test.rs"]
+mod notes;
+
 #[path = "plan.test.rs"]
 mod plan;
 

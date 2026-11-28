@@ -97,6 +97,25 @@ pub(crate) fn apply(state: &mut TaskState, event: &TaskEvent, recorded_at: Times
         TaskEvent::TextEdited(edited) => state.text = edited.text.clone(),
         TaskEvent::Retagged(retagged) => state.tags = retagged.tags.clone(),
         TaskEvent::TaskRemoved(_) => state.removed = true,
+        TaskEvent::NoteAdded(added) => {
+            state.notes.push(Note {
+                id: added.id,
+                text: added.text.clone(),
+                origin_session: added.origin_session.clone(),
+                created_at: recorded_at,
+                edited_at: None,
+                edited_session: String::new(),
+            });
+            state.last_note_id = added.id;
+        }
+        TaskEvent::NoteEdited(edited) => {
+            if let Some(note) = state.notes.iter_mut().find(|note| note.id == edited.id) {
+                note.text = edited.text.clone();
+                note.edited_at = Some(recorded_at);
+                note.edited_session = edited.session.clone();
+            }
+        }
+        TaskEvent::NoteRemoved(removed) => state.notes.retain(|note| note.id != removed.id),
     }
 }
 
@@ -204,14 +223,100 @@ fn task_removed(held: &TaskState, remove: &RemoveTask) -> Result<TaskRemoved, Ta
     })
 }
 
+/// What adding a note to the task `held` records: the note's text and
+/// origin session trimmed, and the id after the last one the task gave
+/// (`last_note_id` + 1), so the first note is 1 and no id is given twice.
+/// Refused for no task, a removed task, text that is empty once trimmed,
+/// or an origin session given blank. Its instant is its `recorded_at`
+/// ([`apply`]).
+fn note_added(held: &TaskState, add: &AddNote) -> Result<NoteAdded, TaskRejection> {
+    let held = live(held)?;
+    let NewNote {
+        text,
+        origin_session,
+    } = new_note(add)?;
+    Ok(NoteAdded {
+        id: held.last_note_id + 1,
+        text,
+        origin_session,
+    })
+}
+
+/// What editing a note of the task `held` records: the note's id, its text
+/// trimmed and the editing session trimmed (empty when none is given);
+/// `None` when the text is the note's own, which changes nothing. Refused
+/// for no task, a removed task, a note it does not hold
+/// ([`TaskRejection::NoNote`]), text that is empty once trimmed, or a
+/// session given blank, whether or not the text changes. Its instant, the
+/// note's `edited_at`, is its `recorded_at` ([`apply`]).
+fn note_edited(held: &TaskState, edit: &EditNote) -> Result<Option<NoteEdited>, TaskRejection> {
+    let note = held_note(live(held)?, edit.id)?;
+    let NoteEditing { text, session } = note_editing(edit)?;
+    let changed = text != note.text;
+    Ok(changed.then_some(NoteEdited {
+        id: edit.id,
+        text,
+        session,
+    }))
+}
+
+/// What removing a note of the task `held` records. Refused for no task, a
+/// removed task, or a note it does not hold ([`TaskRejection::NoNote`]).
+fn note_removed(held: &TaskState, remove: &RemoveNote) -> Result<NoteRemoved, TaskRejection> {
+    held_note(live(held)?, remove.id)?;
+    Ok(NoteRemoved { id: remove.id })
+}
+
+/// The note `id` of the task `held`, refused when it holds none.
+fn held_note(held: &TaskState, id: u32) -> Result<&Note, TaskRejection> {
+    held.notes
+        .iter()
+        .find(|note| note.id == id)
+        .ok_or(TaskRejection::NoNote { id })
+}
+
+/// What a note's add records of its own fields.
+struct NewNote {
+    text: String,
+    origin_session: String,
+}
+
+/// An add's text and origin session trimmed. Refused without text, or with
+/// an origin session given blank.
+fn new_note(add: &AddNote) -> Result<NewNote, TaskRejection> {
+    let text = required_text(&add.text)?;
+    let origin_session = present(add.origin_session.as_deref(), "origin_session")?;
+    Ok(NewNote {
+        text,
+        origin_session: origin_session.unwrap_or_default(),
+    })
+}
+
+/// What a note's edit records of its own fields.
+struct NoteEditing {
+    text: String,
+    session: String,
+}
+
+/// An edit's text and session trimmed. Refused without text, or with a
+/// session given blank.
+fn note_editing(edit: &EditNote) -> Result<NoteEditing, TaskRejection> {
+    let text = required_text(&edit.text)?;
+    let session = present(edit.session.as_deref(), "session")?;
+    Ok(NoteEditing {
+        text,
+        session: session.unwrap_or_default(),
+    })
+}
+
 /// Whether `command` keeps the rules decide holds it to by what it carries
 /// alone, whatever its stream holds: an add's text, status, trigger, origin
 /// session and statuses (not its harp id, which is its stream's address),
-/// a status change's status, trigger and statuses, an edit's text, and a
-/// retag's having a tag. Decide holds every command to these same rules,
-/// through the same functions; a caller runs them first so that a command
-/// they refuse is refused before anything is bound, created or written for
-/// it.
+/// a status change's status, trigger and statuses, an edit's text, a
+/// retag's having a tag, and a note's text and session. Decide holds every
+/// command to these same rules, through the same functions; a caller runs
+/// them first so that a command they refuse is refused before anything is
+/// bound, created or written for it.
 pub fn check(command: &TaskCommand) -> Result<(), TaskRejection> {
     match command {
         TaskCommand::AddTask(add) => added(add).map(drop),
@@ -219,6 +324,9 @@ pub fn check(command: &TaskCommand) -> Result<(), TaskRejection> {
         TaskCommand::EditText(edit) => required_text(&edit.text).map(drop),
         TaskCommand::Retag(retag) => retagging(retag),
         TaskCommand::RemoveTask(_) => Ok(()),
+        TaskCommand::AddNote(add) => new_note(add).map(drop),
+        TaskCommand::EditNote(edit) => note_editing(edit).map(drop),
+        TaskCommand::RemoveNote(_) => Ok(()),
     }
 }
 

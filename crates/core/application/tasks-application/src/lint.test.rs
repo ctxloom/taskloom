@@ -41,6 +41,7 @@ fn row(project_id: &str, harp: &str, tags: &[&str]) -> Row {
             created_at: Timestamp::default(),
             status_set_at: Timestamp::default(),
             deferred_since: None,
+            notes: Vec::new(),
         },
     }
 }

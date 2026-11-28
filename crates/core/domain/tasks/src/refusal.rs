@@ -15,9 +15,9 @@ use angzarr_embedded::markup::TypedRefusal;
 
 use crate::schema::SchemaRejection;
 use crate::{
-    Blank, HarpIdRequired, NoTask, Removed, SchemaNotConfig, SchemaTagRequired, StatusRequired,
-    StatusReserved, TagRequired, TaskExists, TaskRejection, TextRequired, TriggerRequired,
-    TriggerWithStatus, Unresolved,
+    Blank, HarpIdRequired, NoNote, NoTask, Removed, SchemaNotConfig, SchemaTagRequired,
+    StatusRequired, StatusReserved, TagRequired, TaskExists, TaskRejection, TextRequired,
+    TriggerRequired, TriggerWithStatus, Unresolved,
 };
 
 /// What a command handler fails with for `rejection`, a rule's refusal:
@@ -87,6 +87,9 @@ impl TryFrom<&TypedRefusal> for TaskRejection {
         }
         if let Some(Unresolved { field }) = refusal.object() {
             return Ok(TaskRejection::Unresolved { field });
+        }
+        if let Some(NoNote { id }) = refusal.object() {
+            return Ok(TaskRejection::NoNote { id });
         }
         Err(NotOurs)
     }

@@ -6,8 +6,10 @@
 //!   first, before any change: the cursor is the store's position now, or
 //!   the one asked for with `--since`;
 //! - `{"v":1,"event":"changed","project":P,"stream":S,"sequence":N,
-//!   "harp_id":H,"task":{"text","status","tags","removed"},"cursor":C}`
-//!   for each event of a task stream, the task as that event leaves it;
+//!   "harp_id":H,"task":{"text","status","tags","removed","notes"},
+//!   "cursor":C}` for each event of a task stream, the task as that event
+//!   leaves it, its notes every one it holds (`[]` for none), each as
+//!   `tasks show` writes it;
 //! - `{"v":1,"event":"expired","project":P,"stream":S,"cursor":C}` where a
 //!   purge (a prune's) closed a stream at or past the cursor's position on
 //!   it: the events it had not seen are deleted. It is reported once, and
@@ -50,6 +52,7 @@ use clap::Subcommand;
 use presentation::{Catalog, Format};
 use serde::Serialize;
 use tasks_application::{Found, Positions, WatchRequest, WatchService};
+use tasks_presentation::NoteJson;
 
 pub use cursor::VERSION;
 use cursor::{encode, name, Cursor};
@@ -171,7 +174,7 @@ impl Ticks for Interval {
 }
 
 /// One JSON line of the stream.
-#[derive(Serialize, Clone, PartialEq, Eq, Debug)]
+#[derive(Serialize)]
 struct Line<'a> {
     v: u64,
     event: &'static str,
@@ -190,12 +193,13 @@ struct Line<'a> {
 }
 
 /// The task as an event left it.
-#[derive(Serialize, Clone, PartialEq, Eq, Debug)]
+#[derive(Serialize)]
 struct TaskLine<'a> {
     text: &'a str,
     status: &'a str,
     tags: &'a [String],
     removed: bool,
+    notes: Vec<NoteJson<'a>>,
 }
 
 impl<'a> Line<'a> {
@@ -272,6 +276,7 @@ impl Lines<'_> {
                         status: &task.status,
                         tags: &task.tags,
                         removed: task.removed,
+                        notes: task.notes.iter().map(NoteJson::of).collect(),
                     });
                     let removed = if task.removed { " removed" } else { "" };
                     let text = format!(

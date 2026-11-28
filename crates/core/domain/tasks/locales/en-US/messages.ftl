@@ -14,5 +14,6 @@ tag-required = a retag needs at least one tag
 blank = the { $field } given is blank: give one, or leave it out
 trigger-with-status = a trigger defers the task to { $defers }, so it cannot be given with the status { $status }: give the trigger alone, or the status alone
 unresolved = the command carries no { $field } status: the application resolves it from the configured statuses
+no-note = the task has no note { $id }: it was never added, or was removed
 schema-tag-required = a schema declaration needs at least one tag to add or remove
 schema-not-config = { $tag } is not a rule: a schema declares only tagma.* and taskloom.* tags

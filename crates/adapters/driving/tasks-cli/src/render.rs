@@ -8,13 +8,13 @@ use coded_diagnostic::Diagnostic;
 use presentation::{text, Catalog, Envelope, Render};
 use serde::Serialize;
 use tasks_application::{
-    Declared, Details, LintReport, Listing, PermitList, Permitted, Reach, Row, RuleFinding,
+    Declared, Details, LintReport, Listing, Note, PermitList, Permitted, Reach, Row, RuleFinding,
     SchemaSummary, Shown, StatusInfo, Statuses, Summary, Tag, Task, Timestamp, Vocabulary,
     TASKLOOM_NAMESPACE, VIRTUAL_TAGS,
 };
 pub(crate) use tasks_presentation::{headline, project_label, CompactJson, RowJson};
 use tasks_presentation::{
-    FindingJson, PermitsJson, SchemaJson, SummaryJson, TagCountJson, TaskJson,
+    rfc3339, FindingJson, PermitsJson, SchemaJson, SummaryJson, TagCountJson, TaskJson,
 };
 
 /// The heading of an answer read across every project.
@@ -233,7 +233,10 @@ impl Render for Detailed<'_> {
 
 /// `row`'s task whole, with its project.
 fn attributed(row: &Row) -> RowJson<'_, TaskJson<'_>> {
-    RowJson::of(TaskJson::of(&row.task), &row.project)
+    RowJson::of(
+        TaskJson::of(&row.task).with_notes(&row.task.notes),
+        &row.project,
+    )
 }
 
 /// One value, or several.
@@ -477,7 +480,62 @@ fn detail(out: &mut dyn Write, task: &Task, shown: &Shown) -> io::Result<()> {
         writeln!(out, "    trigger: {}", task.trigger)?;
     }
     writeln!(out)?;
-    writeln!(out, "{}", task.text)
+    writeln!(out, "{}", task.text)?;
+    task.notes.iter().try_for_each(|note| {
+        writeln!(out)?;
+        writeln!(out, "{}", note_heading(note))?;
+        writeln!(out, "{}", note.text)
+    })
+}
+
+/// A note's heading as `tasks show` prints it: its id, the session that
+/// added it (if one did) and when, and, once edited, the session that last
+/// edited it (if one was named) and when.
+fn note_heading(note: &Note) -> String {
+    let by = |session: &str| match session {
+        "" => String::new(),
+        session => format!(" by {session}"),
+    };
+    let mut heading = format!(
+        "note {}{} at {}",
+        note.id,
+        by(&note.origin_session),
+        rfc3339(note.created_at)
+    );
+    if let Some(edited_at) = note.edited_at {
+        heading.push_str(&format!(
+            ", edited{} at {}",
+            by(&note.edited_session),
+            rfc3339(edited_at)
+        ));
+    }
+    heading
+}
+
+/// A note command done: JSON the task with its notes; text the task and
+/// the note, `<harp>\tnote <id>\t<headline>` (the note's first line), or
+/// `<harp>\tnote <id> removed`.
+pub struct Noted<'a> {
+    pub task: &'a Task,
+    /// The note's id: the one added, edited or removed.
+    pub id: u32,
+    pub removed: bool,
+}
+
+impl Render for Noted<'_> {
+    fn json(&self) -> impl Serialize + '_ {
+        TaskJson::of(self.task).with_notes(&self.task.notes)
+    }
+
+    fn text(&self, out: &mut dyn Write) -> io::Result<()> {
+        let (harp, id) = (&self.task.harp_id, self.id);
+        if self.removed {
+            return writeln!(out, "{harp}\tnote {id} removed");
+        }
+        let note = self.task.notes.iter().find(|note| note.id == id);
+        let line = note.map(|note| headline(&note.text)).unwrap_or_default();
+        writeln!(out, "{harp}\tnote {id}\t{line}")
+    }
 }
 
 /// A permit or revoke done: JSON the permit and whether the config

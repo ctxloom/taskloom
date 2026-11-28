@@ -27,7 +27,7 @@ use ports::{HeldToken, Project, ProjectIdentity, WatchedStores};
 use tasks::{TaskAggregate, TaskEvent, TASK_DOMAIN};
 use uuid::Uuid;
 
-use crate::{failed, AppError, Task};
+use crate::{failed, AppError, Note, Task};
 
 /// Which project to watch: `project` pins one, overriding resolution.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
@@ -75,6 +75,8 @@ pub struct Seen {
     pub tags: Vec<String>,
     /// Whether this event (or an earlier one) removed the task.
     pub removed: bool,
+    /// Every note the task holds, in the order they were added.
+    pub notes: Vec<Note>,
 }
 
 /// What a scan found new.
@@ -316,6 +318,7 @@ fn seen(aggregate: &TaskAggregate) -> Seen {
         status: task.status,
         tags: task.tags.iter().map(ToString::to_string).collect(),
         removed: state.removed,
+        notes: task.notes,
     }
 }
 

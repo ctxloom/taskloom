@@ -3,7 +3,7 @@
 use ports::Timestamp;
 use tasks::TaskState;
 
-use super::{is_terminal, text_hash, Task};
+use super::{is_terminal, text_hash, Note, Task};
 
 #[test]
 fn test_done_and_archived_are_terminal_and_nothing_else_is() {
@@ -51,7 +51,57 @@ fn test_a_task_carries_its_state_and_the_values_derived_from_it() {
             created_at: at,
             status_set_at: Timestamp::default(),
             deferred_since: None,
+            notes: Vec::new(),
         }
+    );
+}
+
+#[test]
+fn test_a_task_carries_its_notes_whole_in_order() {
+    let at = |seconds| Timestamp { seconds, nanos: 0 };
+    let state = TaskState {
+        harp_id: "swift-amber".to_string(),
+        notes: vec![
+            tasks::Note {
+                id: 1,
+                text: "Checked the lock file".to_string(),
+                origin_session: "calm-otter".to_string(),
+                created_at: at(10),
+                edited_at: Some(at(12)),
+                edited_session: "brisk-heron".to_string(),
+            },
+            tasks::Note {
+                id: 3,
+                text: "And the cache".to_string(),
+                origin_session: String::new(),
+                created_at: at(11),
+                edited_at: None,
+                edited_session: String::new(),
+            },
+        ],
+        last_note_id: 3,
+        ..TaskState::default()
+    };
+    assert_eq!(
+        Task::of(&state).notes,
+        [
+            Note {
+                id: 1,
+                text: "Checked the lock file".to_string(),
+                origin_session: "calm-otter".to_string(),
+                created_at: at(10),
+                edited_at: Some(at(12)),
+                edited_session: "brisk-heron".to_string(),
+            },
+            Note {
+                id: 3,
+                text: "And the cache".to_string(),
+                origin_session: String::new(),
+                created_at: at(11),
+                edited_at: None,
+                edited_session: String::new(),
+            },
+        ]
     );
 }
 
