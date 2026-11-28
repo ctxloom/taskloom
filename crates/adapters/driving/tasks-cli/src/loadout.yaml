@@ -405,6 +405,14 @@ init:
     --area` is refused: the person changes it with `taskloom manage schema
     permits add|remove` instead. `--template ctxloom` is ctxloom's own
     project's set, for that project alone.
+
+    taskloom keeps the project registry and every store under its home:
+    `TASKLOOM_HOME` when it is set and not empty, else `HOME`. When the
+    agent runs with a session home of its own (ctxloom's `session_home:
+    session`), map `TASKLOOM_HOME` to the person's own home in ctxloom's
+    environment config, so every session reads the same stores; without it
+    a session sees an empty, unregistered project and no error. Show the
+    person the change before writing it.
   questions:
     - id: schema-areas
       prompt: Do you want to customize this project's areas (components)? Give them, or keep area open.
