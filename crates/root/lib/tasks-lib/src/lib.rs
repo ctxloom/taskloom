@@ -339,12 +339,10 @@ impl Builder {
         let flavor = os::host().flavor();
         let var = |name: &str| var(flavor, &vars, name).cloned();
         Builder {
-            // TASKLOOM_HOME, else HOME, or USERPROFILE on Windows (as Go's
-            // os.UserHomeDir); each set empty, unset. A ctxloom session's
-            // HOME is the session's own, and TASKLOOM_HOME names the user's.
-            home: var("TASKLOOM_HOME")
+            // HOME, or USERPROFILE on Windows (as Go's os.UserHomeDir);
+            // set empty, unset.
+            home: var(flavor.home_var())
                 .filter(|home| !home.is_empty())
-                .or_else(|| var(flavor.home_var()).filter(|home| !home.is_empty()))
                 .map(PathBuf::from),
             root: var("CTXLOOM_ROOT").map(PathBuf::from),
             project_id: var("CTXLOOM_PROJECT_ID").and_then(|id| id.into_string().ok()),
@@ -353,8 +351,8 @@ impl Builder {
         .vars(vars)
     }
 
-    /// The home (TASKLOOM_HOME, else HOME): where the registry, the stores,
-    /// the home's config and the JSONL task logs are.
+    /// HOME: where the registry, the stores, the home's config and the
+    /// JSONL task logs are.
     pub fn home(self, home: impl Into<PathBuf>) -> Builder {
         Builder {
             home: Some(home.into()),
