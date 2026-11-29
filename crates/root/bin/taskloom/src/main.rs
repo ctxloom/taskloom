@@ -412,10 +412,26 @@ fn plan_group(
     closing(runtime, plans, exit, catalog)
 }
 
+/// The harp of the session `CTXLOOM_SESSION` names: its resource name,
+/// `projects/<project>/sessions/<harp>`, whose last segment is the harp.
+/// A value of any other shape, or none, is no session (empty), so a hook
+/// stamps nothing and never fails its engine. (CTXLOOM_SESSION_HARP, which
+/// ctxloom retired, is not read.)
+fn session_harp(name: Option<&str>) -> String {
+    match name.map(|n| n.split('/').collect::<Vec<_>>()).as_deref() {
+        Some(["projects", project, "sessions", harp])
+            if !project.is_empty() && !harp.is_empty() =>
+        {
+            (*harp).to_string()
+        }
+        _ => String::new(),
+    }
+}
+
 /// What the command line reads from the process besides its arguments.
 fn context(version: &str) -> Context {
     Context {
-        session: std::env::var("CTXLOOM_SESSION_HARP").unwrap_or_default(),
+        session: session_harp(std::env::var("CTXLOOM_SESSION").ok().as_deref()),
         stdout_is_terminal: io::stdout().is_terminal(),
         version: version.to_string(),
         // True of every lock file taskloom takes, each through file-lock:

@@ -31,7 +31,7 @@ impl Pair {
         self.env.run_in(
             self.source_root.path(),
             args,
-            &[("CTXLOOM_SESSION_HARP", session)],
+            &[("CTXLOOM_SESSION", &format!("projects/p/sessions/{session}"))],
         )
     }
 

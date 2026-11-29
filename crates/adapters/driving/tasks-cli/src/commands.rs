@@ -34,7 +34,7 @@ pub(crate) struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
-    /// The session a task is added in: none where CTXLOOM_SESSION_HARP is
+    /// The session a task is added in: none where CTXLOOM_SESSION is
     /// unset, or set empty, as an empty variable of the environment is
     /// unset.
     fn session(&self) -> Option<String> {

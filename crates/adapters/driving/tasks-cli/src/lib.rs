@@ -69,7 +69,7 @@ pub const PROG: &str = "taskloom";
 /// What the command line reads from its process besides its arguments.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Context {
-    /// CTXLOOM_SESSION_HARP: the session a task is added in.
+    /// CTXLOOM_SESSION's harp: the session a task is added in.
     pub session: String,
     /// Whether stdout is a terminal, which picks text over JSON.
     pub stdout_is_terminal: bool,

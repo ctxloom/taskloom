@@ -34,7 +34,7 @@ impl World {
             .isolated(self.home.path())
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("CTXLOOM_ROOT", self.root())
-            .env("CTXLOOM_SESSION_HARP", "inept-sixth-stick")
+            .env("CTXLOOM_SESSION", "projects/p/sessions/inept-sixth-stick")
             .output()
             .expect("taskloom runs");
         Ran::of(output)

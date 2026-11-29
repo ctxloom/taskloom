@@ -168,7 +168,7 @@ fn is_harp(text: &str) -> bool {
 }
 
 /// `taskloom args` with `stdin` as its standard input and, if given,
-/// `session` as CTXLOOM_SESSION_HARP (else the variable is not set).
+/// `session` as CTXLOOM_SESSION, verbatim (else the variable is not set).
 fn run_with_stdin(env: &Env, args: &[&str], stdin: &str, session: Option<&str>) -> Ran {
     let mut command = Command::new(binary());
     command
@@ -180,7 +180,7 @@ fn run_with_stdin(env: &Env, args: &[&str], stdin: &str, session: Option<&str>) 
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if let Some(session) = session {
-        command.env("CTXLOOM_SESSION_HARP", session);
+        command.env("CTXLOOM_SESSION", session);
     }
     let mut child = command.spawn().expect("taskloom runs");
     child
@@ -1351,7 +1351,7 @@ impl Watching {
             .isolated(env.home.path())
             .working_in(env.project.path())
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("CTXLOOM_SESSION_HARP", SESSION)
+            .env("CTXLOOM_SESSION", format!("projects/p/sessions/{SESSION}"))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -1584,12 +1584,82 @@ fn payload(file: &Path) -> String {
 }
 
 fn stamp(env: &Env, file: &Path, session: Option<&str>) -> Ran {
+    let name = session.map(|harp| format!("projects/p/sessions/{harp}"));
     run_with_stdin(
         env,
         &["manage", "hook", "stamp-plan"],
         &payload(file),
-        session,
+        name.as_deref(),
     )
+}
+
+#[test]
+fn test_stamp_plan_reads_the_harp_from_the_session_resource_name() {
+    let env = world();
+    let file = write_plan(
+        &env,
+        "docs/p.plan.md",
+        &plan_text("quiet-amber-falcon", "title: P\n", "# P\n"),
+    );
+    let ran = run_with_stdin(
+        &env,
+        &["manage", "hook", "stamp-plan"],
+        &payload(&file),
+        Some("projects/p/sessions/brisk-copper-moth"),
+    );
+    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    assert_eq!(
+        ok(&env, &["plans", "show", "quiet-amber-falcon"])["sessions"],
+        json!(["brisk-copper-moth"])
+    );
+}
+
+#[test]
+fn test_stamp_plan_stamps_nothing_for_a_malformed_session_or_the_retired_variable() {
+    let env = world();
+    let file = write_plan(
+        &env,
+        "docs/p.plan.md",
+        &plan_text("quiet-amber-falcon", "title: P\n", "# P\n"),
+    );
+    let before = read(&file);
+    for bad in [
+        "brisk-copper-moth",
+        "projects/p/sessions/",
+        "projects//sessions/brisk-copper-moth",
+        "projects/p/sessions/a/b",
+        "sessions/brisk-copper-moth",
+        "projects/p/children/brisk-copper-moth",
+    ] {
+        let ran = run_with_stdin(
+            &env,
+            &["manage", "hook", "stamp-plan"],
+            &payload(&file),
+            Some(bad),
+        );
+        assert_eq!(ran.code, 0, "{bad}: {}", ran.stderr);
+        assert_eq!(read(&file), before, "{bad} stamps nothing");
+    }
+    let mut command = Command::new(binary());
+    command
+        .args(["manage", "hook", "stamp-plan"])
+        .isolated(env.home.path())
+        .working_in(env.project.path())
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("CTXLOOM_SESSION_HARP", "brisk-copper-moth")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().expect("taskloom runs");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(payload(&file).as_bytes())
+        .unwrap();
+    let ran = Ran::of(child.wait_with_output().unwrap());
+    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    assert_eq!(read(&file), before, "the retired variable stamps nothing");
 }
 
 #[test]

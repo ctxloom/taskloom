@@ -501,7 +501,7 @@ fn test_add_passes_a_flag_given_empty_on_as_given() {
     assert_eq!(added.tags, [""]);
 }
 
-// CTXLOOM_SESSION_HARP set empty is unset, as an empty variable of the
+// CTXLOOM_SESSION set empty is unset, as an empty variable of the
 // environment is: no session, never an empty one.
 #[test]
 fn test_add_in_an_empty_session_is_added_in_none() {

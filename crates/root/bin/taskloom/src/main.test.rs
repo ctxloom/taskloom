@@ -275,7 +275,10 @@ impl Env {
     fn output(&self, mut command: Command, vars: &[(&str, &str)]) -> Ran {
         let output = command
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("CTXLOOM_SESSION_HARP", self.session)
+            .env(
+                "CTXLOOM_SESSION",
+                format!("projects/p/sessions/{}", self.session),
+            )
             .envs(vars.iter().copied())
             .output()
             .expect("taskloom runs");
@@ -609,7 +612,7 @@ fn test_a_task_added_is_listed_in_text_with_its_project() {
 
 // "" is never "not given": a value given empty is refused, in its
 // envelope, and nothing is written or pruned for it; one left out is the
-// default. An empty CTXLOOM_SESSION_HARP or CTXLOOM_PROJECT_ID is unset.
+// default. An empty CTXLOOM_SESSION or CTXLOOM_PROJECT_ID is unset.
 #[test]
 fn test_a_value_given_empty_is_refused_never_read_as_left_out() {
     let env = Env::new("empty-harp");
@@ -684,7 +687,7 @@ fn test_a_value_given_empty_is_refused_never_read_as_left_out() {
     assert_eq!(listed[0]["status"], "Done", "nothing moved: {listed}");
     assert_eq!(listed[0]["tags"], serde_json::json!([]), "nothing tagged");
 
-    let unset = [("CTXLOOM_SESSION_HARP", ""), ("CTXLOOM_PROJECT_ID", "")];
+    let unset = [("CTXLOOM_SESSION", ""), ("CTXLOOM_PROJECT_ID", "")];
     let added = env.run_with(&["tasks", "add", "x", "--format", "json"], &unset);
     assert!(added.ok, "{}", added.stderr);
     assert_eq!(added.json()["origin_session"], "", "{}", added.stdout);

@@ -187,7 +187,7 @@ pub struct LinkArgs {
 pub struct Settings {
     /// Text, or JSON (one document).
     pub format: Format,
-    /// CTXLOOM_SESSION_HARP: the session the stamp-plan hook records.
+    /// CTXLOOM_SESSION's harp: the session the stamp-plan hook records.
     pub session: String,
     /// The program's name: every diagnostic's prefix.
     pub prog: &'static str,
