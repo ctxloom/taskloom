@@ -44,6 +44,11 @@ features_prepare := ""
 # holds no logic, and the binary's wiring is shown by running it, not by unit
 # tests. root/lib, the wiring the binary and its servers share, is a library
 # with tests of its own, and held as the adapters are.
+# Cherenkov is run once per family, each with its own config
+# (.cargo/mutants.<family>.toml): "<family>=<crate>,<crate> ...". taskloom has
+# one (.cargo/mutants.toml, every crate's), so none is named.
+mutation_families := ""
+
 mutation_thresholds := "crates/core/domain=90 crates/core/read-model=90 crates/core/ports=90 crates/core/application=90 crates/adapters=90 crates/root/lib=90 crates/root/bin=0"
 
 # Staged paths outside any crate that can change what every crate builds or
@@ -55,59 +60,50 @@ workspace_wide := "Cargo.toml Cargo.lock rust-toolchain.toml proto/* .cargo/conf
 # that deletes task history, which no other mutation recipe reaches (a mutation
 # run is of the plain flavour: gates.just refuses a feature rule, and that stays).
 # Its own recipe by the owner's ruling (2026-11-27): not a step of `check`, CI or
-# the close-out. `cargo mutants --features purge --in-diff` over BASE..HEAD,
-# limited to the files `scripts/purge-files.sh` names (the non-test files with
-# cfg(feature = "purge") and the modules they gate), so only crates that have the
-# feature are built with it (the hollow pass the refusal guards against needs a
-# crate without it). `extra` goes to cargo-mutants: `just mutants-purge BASE
-# --list` lists the mutants and judges nothing. Judged by `_mutants-verdict` and
-# `mutation_thresholds`, as every other recipe; its mutants.out is kept in
-# target/logs/mutants-purge/. Mutates a copy of the tree (no --in-place), so
-# commit first: it refuses a tree with uncommitted Rust changes.
+# the close-out. Cherenkov (`_cherenkov-judge`, as every mutation recipe) with
+# `--features=purge` over the files of BASE..HEAD that `scripts/purge-files.sh`
+# names (the non-test files with cfg(feature = "purge") and the modules they
+# gate), one `-f` each, in HEAD's tree checked out alone (`_commit-tree`), so
+# only crates that have the feature are built with it (the hollow pass the
+# refusal guards against needs a crate without it). Judged by
+# `_mutants-verdict` and `mutation_thresholds`, as every other recipe; its
+# events and converted mutants.out are kept in target/logs/mutants-purge/.
+# Commit first: it judges BASE..HEAD and refuses a tree with uncommitted Rust
+# changes.
 [positional-arguments]
 [no-exit-message]
-mutants-purge base *extra:
+mutants-purge base:
     #!/usr/bin/env bash
     set -euo pipefail
     base=$1
-    shift
     root='{{TOP}}'
     cd "$root"
-    just --justfile "$root/justfile" _require-mutants mutants-purge
+    just --justfile "$root/justfile" _require-cherenkov mutants-purge
     git rev-parse --verify --quiet "$base^{commit}" >/dev/null \
         || { echo "FAIL mutants-purge: no commit $base" >&2; exit 1; }
     if ! git diff --quiet HEAD -- '*.rs'; then
-        echo "FAIL mutants-purge: uncommitted Rust changes; the run mutates the tree and judges BASE..HEAD" >&2
+        echo "FAIL mutants-purge: uncommitted Rust changes; the run judges BASE..HEAD" >&2
         exit 1
     fi
-    mapfile -t files < <(scripts/purge-files.sh)
+    mapfile -t gated < <(scripts/purge-files.sh)
     work=$(mktemp -d)
-    session="$work/session"
-    reap() {
-        local sid
-        sid=$(cat "$session" 2>/dev/null) || return 0
-        [ -n "$sid" ] && pkill -KILL -s "$sid" 2>/dev/null || true
-    }
-    trap 'reap; rm -rf "$work"' EXIT
-    trap 'exit 130' INT TERM HUP
-    git diff --no-color --no-ext-diff --no-renames --src-prefix=a/ --dst-prefix=b/ "$base..HEAD" -- "${files[@]}" > "$work/purge.patch"
-    if [ ! -s "$work/purge.patch" ]; then
+    trap 'rm -rf "$work"' EXIT
+    : > "$work/purge.files"
+    if [ "${#gated[@]}" -gt 0 ]; then
+        git diff --name-only --no-renames --diff-filter=d "$base..HEAD" -- "${gated[@]}" > "$work/purge.files"
+    fi
+    if [ ! -s "$work/purge.files" ]; then
         echo "mutants-purge: no change to the purge-gated sources in $base..HEAD; nothing to mutate."
         exit 0
     fi
-    out=${GATE_LOG_DIR:-$root/target/logs}/mutants-purge
-    rm -rf "$out"
-    mkdir -p "$out"
-    rc=0
-    setsid --wait bash -c 'echo $$ > "$1"; shift; exec "$@"' mutants-session "$session" \
-        cargo mutants --dir "$root" --workspace --features purge --in-diff "$work/purge.patch" \
-        --output "$out" --colors never "$@" 9>&- &
-    wait "$!" || rc=$?
-    reap
-    if [ "${1:-}" = "--list" ] || [ "${1:-}" = "--list-files" ]; then
-        exit "$rc"
-    fi
-    just --justfile "$root/justfile" _mutants-verdict mutants-purge "$out" "$rc"
+    MUTANTS_CARGO_ARGS=--features=purge just --justfile "$root/justfile" _commit-tree HEAD _cherenkov-purged "$base..HEAD" "$work/purge.files"
+
+# Inside HEAD's tree (`_commit-tree`): `_cherenkov-judge` over the purge-gated
+# files, run as the gate.
+[positional-arguments]
+[no-exit-message]
+_cherenkov-purged scope files:
+    @just --justfile '{{TOP}}/justfile' _run mutants-purge "$1" mutants just --justfile '{{TOP}}/justfile' _cherenkov-judge mutants-purge "$2"
 
 # Build every crate. Needs protoc on PATH and access to github.com (angzarr-proto).
 [no-exit-message]
@@ -189,20 +185,22 @@ install:
 # Wire lefthook's git hooks into the repository's .git/hooks. Worktrees share
 # .git/hooks, so this is once per clone, and again whenever lefthook.yml or
 # gates/lefthook.yml names a hook not installed yet. Needs lefthook (1.13.6) and
-# gitleaks (v8), both by `go install`; cargo-nextest, cargo-deny and
-# cargo-mutants by `cargo install <name> --locked`; jq, flock, setsid, ps
-# and pkill.
+# gitleaks (v8), both by `go install`; cargo-nextest and cargo-deny by
+# `cargo install <name> --locked`; cherenkov (on PATH, with gdb 14 or later);
+# jq, flock, setsid, ps and pkill.
 hooks-install:
     lefthook install
 
 # The gates' own self-tests: a throwaway worktree let go alone
 # (gates/drop-worktree.sh, never a repository-wide prune), and the mutation
-# verdict (`_mutants-verdict`) over fixture cargo-mutants outputs, and the
-# refusal of a feature rule.
+# verdict (`_mutants-verdict`) over fixture cargo-mutants-shaped outputs, the
+# conversion of Cherenkov's events into them, and the refusal of a feature
+# rule.
 [no-exit-message]
 selftest:
     @{{TOP}}/scripts/drop-worktree.selftest.sh
     @{{TOP}}/scripts/mutants-verdict.selftest.sh
+    @{{TOP}}/scripts/cherenkov-outcomes.selftest.sh
     @{{TOP}}/scripts/nextest-build-binaries.selftest.sh
 
 # The tests of the named crates only, by cargo-nextest (the gates' `_tests`):

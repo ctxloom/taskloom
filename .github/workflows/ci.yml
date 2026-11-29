@@ -49,7 +49,7 @@ jobs:
           tool: ${{ env.TOOLS }}
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       # The binary's build script stamps it with versionator (VERSION).
-      - uses: ctxloom/ci/.github/actions/setup-versionator@fa01764571615bd3174313e84631bdd5c13a02e6 # main 2026-11-12
+      - uses: ctxloom/ci/.github/actions/setup-versionator@794a6b416ea5e5bbf3ee8d04fbbaf06f3fb6ef03 # main 2026-11-29
       # The local default flavour is purge (owner ruling 2026-11-27) ...
       - run: just build
       - run: just fmt-check
@@ -85,7 +85,7 @@ jobs:
           tool: ${{ env.TOOLS }}
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       # The binary's build script stamps it with versionator (VERSION).
-      - uses: ctxloom/ci/.github/actions/setup-versionator@fa01764571615bd3174313e84631bdd5c13a02e6 # main 2026-11-12
+      - uses: ctxloom/ci/.github/actions/setup-versionator@794a6b416ea5e5bbf3ee8d04fbbaf06f3fb6ef03 # main 2026-11-29
       - run: just build
       - run: just test
       - run: TASKLOOM_FLAVOUR=plain just build

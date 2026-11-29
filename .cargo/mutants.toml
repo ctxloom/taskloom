@@ -1,4 +1,6 @@
-# cargo-mutants (https://mutants.rs): `just mutants-push` runs it over what a
+# cargo-mutants' configuration, read by Cherenkov (`cherenkov run`, which accepts
+# every key and ignores those that only steer cargo-mutants' own builds, as
+# `copy_vcs`): `just mutants-push` runs it over what a
 # push would add and `just mutants-staged` over the staged diff, both by hand
 # (no git hook runs mutation), and `just mutants-all` over the whole
 # workspace (the full pass, weekly in CI). The kill-rate thresholds are not
@@ -6,16 +8,19 @@
 
 # core/wire is generated prost code by rule (CLAUDE.md: "Generated code is
 # never committed"): its only hand-written line is the `include!` of OUT_DIR,
-# which cargo-mutants does not follow. Excluding the tier says so, and keeps a
+# which the mutator does not follow. Excluding the tier says so, and keeps a
 # hand-written conversion out of it: conversions belong in the domain, where
 # they are held to its threshold.
-exclude_globs = ["crates/core/wire/**"]
+#
+# Test code is not mutated: a test is what judges a mutant. `*.test.rs` names
+# every test file, whatever cfg includes it.
+exclude_globs = ["crates/core/wire/**", "*.test.rs"]
 
 # Each mutant runs only its own crate's tests (cargo-mutants' default). The
 # thresholds judge whether a crate tests itself; a dependent's tests killing
 # a mutant would credit the crate with coverage it does not have.
 test_workspace = false
 
-# The binary's build script stamps it from git (a tag, HEAD, the index), which
-# a mutant's copy of the tree must hold too.
-copy_vcs = true
+# The mutation run is made in a throwaway worktree that keeps `.git`, which the
+# binary's build script stamps from (a tag, HEAD, the index); Cherenkov runs in
+# place there and leaves every file as it found it.

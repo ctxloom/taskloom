@@ -45,15 +45,37 @@ init.defaultBranch, main and master that is a branch.
 
 Carried from ctxloom (its rulings 99/105): the verdict is the private recipe
 `_mutants-verdict <gate> <out> <rc> [thresholds]` in `gates.just`, inline jq
-over cargo-mutants' `outcomes.json` (`outcomes[]` and `total_mutants`; the
+over the `outcomes.json` (cargo-mutants' shape, converted from Cherenkov's events) (`outcomes[]` and `total_mutants`; the
 count found no longer comes from `mutants.json`) and its exit code, with no
 log read. Besides what it failed before, it fails a run that found mutants
 and judged none of them at all (every one unviable; ctxloom rulings 120,
 124: the whole run's rule, so a tier all unviable beside one that judged
 passes, its row saying "none judged"). `mutants-push`, `mutants-staged`,
 `mutants-all` and `_mutants-judge` refuse a non-empty `feature_rules`
-(`_mutants-no-features`) and pass no feature to cargo mutants;
+(`_mutants-no-features`) and pass no feature to the mutation run;
 `features_prepare` runs before the tests alone. A crate whose tests need a
 feature of its own turns it on through a dev-dependency on itself
 (`<crate> = { path = ".", features = ["<feature>"] }`). Its self-test is
 `scripts/mutants-verdict.selftest.sh`, in `just selftest`.
+
+## Mutation runs on Cherenkov (2026-11-29, owner ruling 2026-11-27)
+
+`mutants-push`, `mutants-staged`, `mutants-all` and `mutants-purge` run
+Cherenkov (`cherenkov run`, debugger-driven, gdb 14 or later) instead of
+cargo-mutants, as angzarr's `mutants-push` does and ctxloom's gates now do
+(the same files, carried by hand; to be ported to the shared gates
+repository). Taken: `gates/cherenkov-outcomes.sh` and its self-test
+`scripts/cherenkov-outcomes.selftest.sh`; from `gates.just`
+`_require-cherenkov`, `_cherenkov-judge gate files [out] [verdict]` (replacing
+`_mutants-judge`), `_cherenkov-pushed`, `_mutants-affected`, `_mutants-whole`,
+and the words of `_mutants-verdict`; the justfile parameter
+`mutation_families` (`""`); `*.test.rs` in `.cargo/mutants.toml`'s
+`exclude_globs`. Scope is by file (`-f`), never `--in-diff`; each mutant is
+judged by its own crate's tests (`--test-workspace false`). Fail-closed
+guards: a mutant outside the changed files (exit 5), an `error` or unknown
+verdict (1), the tree changed beyond `target/` (7), a changed file planned by
+`cherenkov plan` but not by the run (8), a Cherenkov that fails before a
+verdict (1), a missing `cherenkov` (1). `mutants-purge` runs in HEAD's tree
+(`_commit-tree`) with `MUTANTS_CARGO_ARGS=--features=purge` (one `--cargo-arg`
+each) and no longer takes extra arguments. taskloom has no memory cap, and
+none was added.

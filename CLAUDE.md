@@ -502,8 +502,9 @@ untracked file is no change). No `-dirty` word. versionator names no tag, so
 refuses to start with one not of the shape (`taskloom-unstamped`, exit 32).
 Anything that compares versions reads the `MAJOR.MINOR.PATCH[-pre]` alone, not
 the hash or the time (ctxloom's `run_ports::newer`, its probe of this binary).
-CI installs versionator (ctxloom/ci's `setup-versionator`); cargo-mutants copies
-`.git` (`copy_vcs`) so a mutant's build can stamp.
+CI installs versionator (ctxloom/ci's `setup-versionator`); the mutation
+run is made in a throwaway worktree that keeps `.git`, so a mutant's build
+can stamp.
 
 ## This repository's tasks are in the Rust taskloom
 
@@ -552,33 +553,46 @@ weaken a gate to get through.
    workspace.
 6. **mutants** (no hook; by hand and in scheduled CI): `just mutants-push`
    mutation-tests what each ref given on stdin, as git's pre-push refs,
-   adds (`cargo mutants --in-diff` over the diff from the
+   adds with Cherenkov (debugger-driven mutation testing,
+   `~/.cargo/bin/cherenkov`, gdb 14 or later; owner ruling 2026-11-27, the
+   shape angzarr's gate has) over the non-test `.rs` files changed from the
    remote's tip of that ref, or for a new branch from its merge base with
-   the default branch, to the commit pushed), holding new logic to its
+   the default branch, to the commit pushed, holding new logic to its
    tier: every
    hand-written tier (domain, read models, ports, application and adapters)
    90% or more; the composition root is listed but not held (the justfile's
    `mutation_thresholds` has every tier); the generated wire code is
    excluded (`.cargo/mutants.toml`). Each mutant runs only its own crate's
-   tests (`test_workspace = false`), under `cargo test`: a dependent's
-   tests, the binary's acceptance tests included, kill nothing, so a crate
-   kills its own mutants. A mutant judged equivalent or untestable gets
+   tests (`--test-workspace false`, under libtest's `cargo test` in the
+   debugger): a dependent's tests, the binary's acceptance tests included,
+   kill nothing, so a crate kills its own mutants. The run is scoped BY
+   FILE, a `-f` for each changed file, never `--in-diff` (seen to mutate
+   files outside its diff): `_cherenkov-judge` converts Cherenkov's events
+   with `gates/cherenkov-outcomes.sh` (killed is caught, timeout counts
+   killed; survived, `not-called` and `not-reached` are missed; unviable and
+   `unsupported` count neither way, the latter listed and said) and FAILS,
+   never passes, on a mutant judged outside the changed files (exit 5), an
+   `error` or unknown verdict (1), a tree changed beyond `target/` (7), a
+   changed file planned by `cherenkov plan` but not by the run (8, not
+   built), a red baseline (4), a Cherenkov that fails before a verdict (1) or
+   one missing from PATH. `*.test.rs` is excluded by `.cargo/mutants.toml`;
+   its conversion's self-test is `scripts/cherenkov-outcomes.selftest.sh`. A mutant judged equivalent or untestable gets
    `#[cfg_attr(test, mutants::skip)]` on its function, with `mutants` a
    dev-dependency (`mutants.workspace = true`, so nothing new is linked)
    and a one-line comment above it saying why; never an exclude in
-   `.cargo/mutants.toml` or a lowered threshold. cargo mutants runs in a
+   `.cargo/mutants.toml` or a lowered threshold. Cherenkov runs in a
    session of its own (`setsid`), and whatever it leaves running (a
    process a test spawned whose stop a mutant broke) is killed and named
-   in the gate's log; the verdict does not change. The last run's mutants.out (each
-   mutant's log, outcomes.json) is kept in target/logs/mutants-push/. Red
+   in the gate's log; the verdict does not change. The last run's events and converted mutants.out (outcomes.json,
+   missed.txt) are kept in target/logs/mutants-push/. Red
    tests fail it on every branch (no mutant can be judged against failing
    tests), as does a run that found mutants and tested fewer, and a run
    that found mutants and judged none of them at all (every one unviable):
    a mutation run that judged nothing has shown nothing. A tier all
    unviable beside one that judged passes, its row saying "none judged"
    (ctxloom rulings 120, 124: the whole run's rule). The verdict is
-   `_mutants-verdict` in `gates/gates.just`, inline jq over cargo-mutants'
-   `outcomes.json` (`outcomes[]`, `total_mutants`) and its exit code, no
+   `_mutants-verdict` in `gates/gates.just`, inline jq over the converted
+   `outcomes.json` (cargo-mutants' shape) (`outcomes[]`, `total_mutants`) and its exit code, no
    log read; its self-test is `scripts/mutants-verdict.selftest.sh` (`just
    selftest`). No feature rule reaches a mutation run: every mutation
    recipe refuses a non-empty `feature_rules`, and a crate whose tests need
@@ -588,8 +602,8 @@ weaken a gate to get through.
    hand, before committing, and `just mutants-all` over the whole workspace
    at HEAD (the full pass; weekly in CI, `.github/workflows/mutation.yml`).
    `just mutants-purge BASE` is the purge flavour's own mutation run (owner's
-   ruling, 2026-11-27: not a step of any gate, CI or the close-out): `cargo
-   mutants --features purge --in-diff` over BASE..HEAD, limited to the files
-   `scripts/purge-files.sh` lists (non-test files with `cfg(feature =
+   ruling, 2026-11-27: not a step of any gate, CI or the close-out): Cherenkov
+   with `--features=purge` over the files of BASE..HEAD that
+   `scripts/purge-files.sh` lists, in HEAD's tree checked out alone (non-test files with `cfg(feature =
    "purge")` and the modules they gate), judged by `_mutants-verdict` as the
-   rest; `just mutants-purge BASE --list` lists the mutants only.
+   rest (it takes no extra argument now: `cherenkov plan` lists mutants).
