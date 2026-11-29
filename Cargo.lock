@@ -713,7 +713,7 @@ checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
 [[package]]
 name = "fnv-hash"
 version = "0.1.0"
-source = "git+https://github.com/benjaminabbitt/rust-support?rev=e92609d8de072c2947438a0cc395548fba51aedf#e92609d8de072c2947438a0cc395548fba51aedf"
+source = "git+https://github.com/benjaminabbitt/rust-support?rev=a23f001a25048d01e67f033770ccbfb6971b45fd#a23f001a25048d01e67f033770ccbfb6971b45fd"
 
 [[package]]
 name = "foldhash"
@@ -858,7 +858,7 @@ dependencies = [
 [[package]]
 name = "harp-core"
 version = "0.1.2"
-source = "git+https://github.com/benjaminabbitt/harp?rev=8144ec982a66ade96000501fbc9643b945ae10f2#8144ec982a66ade96000501fbc9643b945ae10f2"
+source = "git+https://github.com/benjaminabbitt/harp?rev=8db579c95636dc69defddcbf59ac8b388be2f5a6#8db579c95636dc69defddcbf59ac8b388be2f5a6"
 dependencies = [
  "flate2",
  "fnv-hash",
