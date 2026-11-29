@@ -350,6 +350,30 @@ where
     }
 }
 
+impl<I, S, N, C, D, G> crate::MergeService for Service<I, S, N, C, D, G>
+where
+    I: ProjectIdentity + Send,
+    S: TaskStores + Send,
+    N: Send,
+    C: Send,
+    D: Delay + Jitter + Send,
+    G: Send,
+{
+    async fn merge(&mut self, request: crate::MergeRequest) -> Result<crate::Merging, AppError> {
+        let merged = crate::merge::merge(
+            &mut self.identity,
+            &mut self.stores,
+            &mut self.delay,
+            self.retry,
+            &self.registry,
+            &mut self.dead_letters,
+            request,
+        )
+        .await;
+        carrying(merged, &mut self.dead_letters)
+    }
+}
+
 impl<I, S, N, C, D, G> PermitService for Service<I, S, N, C, D, G>
 where
     I: ProjectIdentity + Send,

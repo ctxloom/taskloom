@@ -334,7 +334,7 @@ impl ApplyArgs {
     /// `would_change` something is the success "would change" (17 under
     /// `--detailed-exitcode`); a preview that would change nothing, and a
     /// change made, are ok.
-    fn exit_after(self, would_change: bool) -> Exit {
+    pub(crate) fn exit_after(self, would_change: bool) -> Exit {
         match !self.applies() && would_change {
             true => Exit::WOULD_CHANGE,
             false => Exit::OK,

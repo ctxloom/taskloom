@@ -81,6 +81,11 @@ pub enum AppError {
     /// declare a second rule for a target it already rules on: `held` are
     /// the tags in the way, `; `-separated, in tagma's grammar.
     SchemaInitConflict { template: String, held: String },
+    /// A `tasks import` whose source is no store: no project of that id
+    /// has one, and no file is at that path.
+    ImportNoSource { source: String },
+    /// A `tasks import` whose source is the target project itself.
+    ImportSameProject { project: String },
     /// `error`, from a write whose kernel calls answered `dead_letters`
     /// (never none): `error`'s diagnostic, its code, args and English,
     /// with the letters beside it for the driving adapter to say.
@@ -139,6 +144,8 @@ impl ExitClass for AppError {
             | AppError::TriggerAndClear
             | AppError::PermitMalformed { .. }
             | AppError::NoProject
+            | AppError::ImportNoSource { .. }
+            | AppError::ImportSameProject { .. }
             | AppError::AddRequestIdCollides { .. }
             | AppError::NotFound { .. }
             | AppError::Ambiguous { .. }
@@ -229,6 +236,8 @@ impl Diagnostic for AppError {
             AppError::HarpsExhausted { .. } => code!("harps-exhausted"),
             AppError::Vanished { .. } => code!("vanished"),
             AppError::NoProject => code!("no-project"),
+            AppError::ImportNoSource { .. } => code!("import-no-source"),
+            AppError::ImportSameProject { .. } => code!("import-same-project"),
             AppError::UnknownStatusClass { .. } => code!("unknown-status-class"),
             AppError::UnknownSort { .. } => code!("unknown-sort"),
             AppError::Blank { .. } => code!("blank"),
@@ -260,6 +269,8 @@ impl Diagnostic for AppError {
             ],
             AppError::HarpsExhausted { attempts } => vec![("attempts", (*attempts).into())],
             AppError::Vanished { harp_id } => vec![("harp_id", harp_id.as_str().into())],
+            AppError::ImportNoSource { source } => vec![("source", source.as_str().into())],
+            AppError::ImportSameProject { project } => vec![("project", project.as_str().into())],
             AppError::NoProject | AppError::TriggerAndClear => Vec::new(),
             AppError::AddRequestIdCollides { request_id, probes } => vec![
                 ("request_id", request_id.as_str().into()),
@@ -327,6 +338,12 @@ pub fn diagnostic_samples() -> Vec<Box<dyn Diagnostic>> {
             harp_id: "swift-amber".to_string(),
         }),
         Box::new(AppError::NoProject),
+        Box::new(AppError::ImportNoSource {
+            source: "no-such-project".to_string(),
+        }),
+        Box::new(AppError::ImportSameProject {
+            project: "jolly-mute-magma".to_string(),
+        }),
         Box::new(crate::import::NoJsonlLog {
             project: "jolly-mute-magma".to_string(),
         }),

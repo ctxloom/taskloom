@@ -377,7 +377,7 @@ fn lost(record: &JsonlRecord, why: Why) -> Lost {
 }
 
 /// A clock stopped at the instant a record was recorded.
-struct At(Timestamp);
+pub(crate) struct At(pub(crate) Timestamp);
 
 impl Clock for At {
     fn now(&mut self) -> Timestamp {

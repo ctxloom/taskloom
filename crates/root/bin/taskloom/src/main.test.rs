@@ -1960,6 +1960,9 @@ mod project;
 #[path = "tags.test.rs"]
 mod tags;
 
+#[path = "task_import.test.rs"]
+mod task_import;
+
 #[path = "schema.test.rs"]
 mod schema;
 

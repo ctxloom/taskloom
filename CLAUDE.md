@@ -59,7 +59,11 @@ tasks-application is the example:
   `prune.rs` (`Pruner`), `permit.rs` (`Permitting`), `watch.rs`
   (`Watching`: the identity, the change token and a read of the task
   streams from per-stream positions), `schema.rs`
-  (the schema stream and its reads), and `import.rs` (`Importer`, a
+  (the schema stream and its reads), `merge.rs` (`MergeService`, `tasks
+  import`: one project's task streams judged page by page against another's
+  by the folded task each page leaves, then the new pages replayed as
+  commands at their recorded instants under ids derived from the source;
+  `docs/plans/task-import.md`), and `import.rs` (`Importer`, a
   service of its own: only it holds the JSONL logs). A unit borrows its
   ports from the service for one call; its `impl` names only the bounds
   it needs.

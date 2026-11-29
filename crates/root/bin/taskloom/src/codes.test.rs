@@ -142,6 +142,18 @@ pub fn unknown_status_class() -> String {
 
 // ------------------------------------------------------------ the frontends
 
+pub fn task_import_conflicts() -> String {
+    of(&tasks_cli::CliError::ImportConflicts { count: 0 })
+}
+
+pub fn task_import_no_source() -> String {
+    of(&AppError::ImportNoSource { source: none() })
+}
+
+pub fn task_import_same_project() -> String {
+    of(&AppError::ImportSameProject { project: none() })
+}
+
 pub fn import_incomplete() -> String {
     of(&tasks_cli::CliError::Incomplete {
         stopped: 0,

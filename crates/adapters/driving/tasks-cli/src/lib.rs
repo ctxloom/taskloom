@@ -22,6 +22,7 @@ mod commands;
 mod companion;
 mod error;
 mod import;
+mod merge;
 mod notice;
 #[cfg(feature = "purge")]
 mod prune;
@@ -46,7 +47,8 @@ pub trait PurgeVerbs {}
 #[cfg(not(feature = "purge"))]
 impl<T> PurgeVerbs for T {}
 use tasks_application::{
-    dead_letter_line, DeadLetter, PermitService, RuleWarning, SchemaService, TaskService, Written,
+    dead_letter_line, DeadLetter, MergeService, PermitService, RuleWarning, SchemaService,
+    TaskService, Written,
 };
 
 pub use companion::{Asked, LOADOUT};
@@ -54,6 +56,7 @@ pub use companion::{Asked, LOADOUT};
 pub use error::diagnostic_samples;
 pub use error::{CliError, EN_US};
 pub use import::{run_import, ImportGroup};
+pub use merge::{ImportArgs, MergeReport};
 
 use companion::VersionJson;
 /// Public so that the notices of the `purge` flavour's verbs, which every
@@ -140,6 +143,11 @@ pub enum Tasks {
     /// Check every task's tags against the store's rules; exit 49 on a finding
     #[command(after_help = "Examples:\n  taskloom tasks check")]
     Check,
+    /// Merge another project's tasks into this one's (a preview unless --yes)
+    #[command(
+        after_help = "Examples:\n  taskloom tasks import jolly-mute-magma\n  taskloom tasks import ~/.ctxloom/projects/jolly-mute-magma/state.db --yes"
+    )]
+    Import(ImportArgs),
 }
 
 /// The verbs of `tasks tag`.
@@ -453,7 +461,7 @@ pub async fn run<S>(
     err: &mut dyn Write,
 ) -> Exit
 where
-    S: TaskService + PurgeVerbs + PermitService + SchemaService,
+    S: TaskService + PurgeVerbs + PermitService + SchemaService + MergeService,
 {
     if let Command::Loadout = command {
         // Printed in its own format.
@@ -476,6 +484,7 @@ where
             Tasks::Set(args) => done(commands::set(args, ctx, service, out, err).await),
             Tasks::Show(args) => done(commands::show(args, ctx, service, out, err).await),
             Tasks::Check => done(commands::check(ctx, service, out, err).await),
+            Tasks::Import(args) => merge::import(args, ctx, service, out, err).await,
             Tasks::Summary => done(commands::summary(ctx, service, out, err).await),
             Tasks::Tag(TagCommand::Add(args)) => {
                 done(commands::tag(args, true, ctx, service, out, err).await)

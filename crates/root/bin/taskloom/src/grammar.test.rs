@@ -268,11 +268,11 @@ fn test_each_group_has_exactly_its_ruled_verbs() {
     let children = |path: &[&str]| names(&page(path).long.stdout);
     #[cfg(feature = "purge")]
     let tasks_verbs = [
-        "add", "list", "show", "set", "tag", "summary", "prune", "check", "watch",
+        "add", "list", "show", "set", "tag", "summary", "prune", "check", "watch", "import",
     ];
     #[cfg(not(feature = "purge"))]
     let tasks_verbs = [
-        "add", "list", "show", "set", "tag", "summary", "check", "watch",
+        "add", "list", "show", "set", "tag", "summary", "check", "watch", "import",
     ];
     assert_eq!(children(&["tasks"]), set(&tasks_verbs));
     assert_eq!(children(&["tasks", "tag"]), set(&["add", "remove"]));

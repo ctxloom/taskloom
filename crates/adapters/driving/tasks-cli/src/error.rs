@@ -19,6 +19,9 @@ pub enum CliError {
     /// An import left something behind: projects it stopped in, and
     /// records it could not bring over.
     Incomplete { stopped: usize, lost: usize },
+    /// A `tasks import` found tasks both projects changed: they were left
+    /// as they are, the rest merged.
+    ImportConflicts { count: usize },
     /// The command line could not be parsed: clap's account of why, with
     /// the usage.
     Usage { detail: String },
@@ -55,7 +58,8 @@ impl ExitClass for CliError {
             CliError::LintViolations { .. } | CliError::SchemaFindings { .. } => {
                 Exit::FATAL_FINDINGS
             }
-            CliError::LintCheckedNothing
+            CliError::ImportConflicts { .. }
+            | CliError::LintCheckedNothing
             | CliError::Usage { .. }
             | CliError::Format(_)
             | CliError::LoadoutFormat { .. }
@@ -77,6 +81,7 @@ impl Diagnostic for CliError {
             CliError::App(error) => error.code(),
             CliError::Output { .. } => code!("output"),
             CliError::Incomplete { .. } => code!("import-incomplete"),
+            CliError::ImportConflicts { .. } => code!("import-conflicts"),
             CliError::Usage { .. } => code!("usage"),
             CliError::Format(error) => error.code(),
             CliError::LoadoutFormat { .. } => code!("loadout-format"),
@@ -99,7 +104,9 @@ impl Diagnostic for CliError {
             }
             CliError::Format(error) => error.args(),
             CliError::LoadoutFormat { format } => vec![("format", format.as_str().into())],
-            CliError::LintViolations { count } | CliError::SchemaFindings { count } => {
+            CliError::LintViolations { count }
+            | CliError::SchemaFindings { count }
+            | CliError::ImportConflicts { count } => {
                 vec![("count", (*count).into())]
             }
             CliError::LintCheckedNothing | CliError::PlanImportRemoved => Vec::new(),
@@ -127,6 +134,7 @@ pub fn diagnostic_samples() -> Vec<Box<dyn Diagnostic>> {
             stopped: 1,
             lost: 2,
         }),
+        Box::new(CliError::ImportConflicts { count: 2 }),
         Box::new(CliError::Usage {
             detail: "error: unrecognized subcommand 'frobnicate'\n".to_string(),
         }),
