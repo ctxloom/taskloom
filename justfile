@@ -203,6 +203,7 @@ hooks-install:
 selftest:
     @{{TOP}}/scripts/drop-worktree.selftest.sh
     @{{TOP}}/scripts/mutants-verdict.selftest.sh
+    @{{TOP}}/scripts/nextest-build-binaries.selftest.sh
 
 # The tests of the named crates only, by cargo-nextest (the gates' `_tests`):
 # the quick loop on one crate. `just test` runs every crate's.

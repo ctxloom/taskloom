@@ -13,7 +13,16 @@ use std::sync::OnceLock;
 
 use serde_json::Value;
 
-/// The `taskloom` binary, built once per test run.
+/// The binary the nextest setup script built for the whole run
+/// (scripts/nextest-build-binaries.sh names it in TASKLOOM_TEST_BINARY), when
+/// `named` is it and the file is there and in this test's profile directory.
+fn built_by_setup(named: Option<std::ffi::OsString>, profile_dir: &Path) -> Option<PathBuf> {
+    let path = PathBuf::from(named?);
+    (disk::exists(&path) && path.starts_with(profile_dir)).then_some(path)
+}
+
+/// The `taskloom` binary: the one the setup script built for the run, else
+/// built here, once per test process.
 fn binary() -> &'static Path {
     static BINARY: OnceLock<PathBuf> = OnceLock::new();
     BINARY.get_or_init(|| {
@@ -24,6 +33,9 @@ fn binary() -> &'static Path {
             .and_then(Path::parent)
             .expect("<target>/<profile>");
         let target_dir = profile_dir.parent().expect("<target>");
+        if let Some(path) = built_by_setup(std::env::var_os("TASKLOOM_TEST_BINARY"), profile_dir) {
+            return path;
+        }
         let mut build = Command::new(env!("CARGO"));
         build
             .args([
@@ -354,6 +366,28 @@ fn texts(tasks: &[Value], field: &str) -> Vec<String> {
         .iter()
         .map(|t| t[field].as_str().expect(field).to_string())
         .collect()
+}
+
+/// The setup script's binary is used, with no cargo, when it is named and is
+/// a file in this profile's directory; anything else is built for itself.
+#[test]
+fn test_the_binary_the_setup_script_named_is_used_instead_of_a_build() {
+    let temp = Temp::new();
+    let dir = temp.path().to_path_buf();
+    let profile = dir.join("debug");
+    disk::create_dir_all(profile.join("test-binaries")).unwrap();
+    let named = profile.join("test-binaries").join("taskloom");
+    disk::write(&named, b"").unwrap();
+
+    let used = built_by_setup(Some(named.clone().into_os_string()), &profile);
+    let unset = built_by_setup(None, &profile);
+    let missing = built_by_setup(Some(profile.join("absent").into_os_string()), &profile);
+    let other_profile = built_by_setup(Some(named.into_os_string()), &dir.join("release"));
+
+    assert_eq!(used, Some(profile.join("test-binaries").join("taskloom")));
+    assert_eq!(unset, None, "no variable: build for itself");
+    assert_eq!(missing, None, "a file that is not there");
+    assert_eq!(other_profile, None, "another profile's binary");
 }
 
 /// A first-sight race: the project is unseeded, so the 40 adds race to
