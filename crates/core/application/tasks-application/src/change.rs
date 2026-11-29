@@ -97,6 +97,7 @@ where
             status,
             trigger,
             defers: view::DEFERS.to_string(),
+            blocks: view::BLOCKS.to_string(),
             initial: view::INITIAL.to_string(),
         }
         .into();

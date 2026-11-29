@@ -949,7 +949,14 @@ fn test_schema_statuses_list_names_the_defaults_in_display_order() {
         .collect();
     assert_eq!(
         names,
-        ["In Progress", "To Do", "Deferred", "Done", "Archived"]
+        [
+            "In Progress",
+            "To Do",
+            "Blocked",
+            "Deferred",
+            "Done",
+            "Archived"
+        ]
     );
 }
 

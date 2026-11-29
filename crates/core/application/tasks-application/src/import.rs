@@ -58,7 +58,7 @@ use tasks::{
 
 use crate::calendar::rfc3339_nano;
 use crate::tags::{self, Tag, TagRefusal};
-use crate::view::{DEFERS, INITIAL};
+use crate::view::{BLOCKS, DEFERS, INITIAL};
 use crate::DeadLetter;
 use crate::{registry, store_report, task_cover, text_hash, AppError};
 use angzarr_embedded::OnRetryable;
@@ -535,6 +535,7 @@ impl Fold {
                         status: left_out(&record.status),
                         trigger: deferring_on(&record.status, go_held),
                         defers: DEFERS.to_string(),
+                        blocks: BLOCKS.to_string(),
                         initial: INITIAL.to_string(),
                     }
                     .into(),
@@ -594,6 +595,7 @@ impl Fold {
                 tags,
                 origin_session: left_out(&record.session),
                 defers: DEFERS.to_string(),
+                blocks: BLOCKS.to_string(),
                 initial: INITIAL.to_string(),
             }
             .into(),
@@ -607,10 +609,10 @@ fn left_out(value: &str) -> Option<String> {
 }
 
 /// The trigger a record's command gives: Go's held one, `go_held`, when the
-/// record's `status` defers the task (none, if Go holds none); otherwise
+/// record's `status` defers or blocks the task (none, if Go holds none); otherwise
 /// none, since a trigger is refused with another status.
 fn deferring_on(status: &str, go_held: &str) -> Option<String> {
-    match status == DEFERS {
+    match status == DEFERS || status == BLOCKS {
         true => left_out(go_held),
         false => None,
     }

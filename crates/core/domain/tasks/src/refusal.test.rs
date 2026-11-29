@@ -8,10 +8,10 @@ use angzarr_embedded::markup::{Refusing, TypedRefusal};
 
 use crate::schema::{SchemaAggregate, SchemaRejection};
 use crate::{
-    AddTask, Blank, Declare, EditText, HarpIdRequired, NoTask, RemoveTask, Removed, Retag,
-    SchemaNotConfig, SchemaTagRequired, SetStatus, StatusRequired, StatusReserved, TagRequired,
-    TaskAggregate, TaskExists, TaskRejection, TextRequired, TriggerRequired, TriggerWithStatus,
-    Unresolved,
+    AddTask, Blank, BlockerRequired, Declare, EditText, HarpIdRequired, NoTask, RemoveTask,
+    Removed, Retag, SchemaNotConfig, SchemaTagRequired, SetStatus, StatusRequired, StatusReserved,
+    TagRequired, TaskAggregate, TaskExists, TaskRejection, TextRequired, TriggerRequired,
+    TriggerWithStatus, Unresolved,
 };
 
 /// Every task rejection beside the typed refusal it travels as.
@@ -51,6 +51,10 @@ fn every_task_refusal() -> Vec<(TaskRejection, TypedRefusal)> {
         (
             TaskRejection::TriggerRequired,
             TypedRefusal::of(&TriggerRequired {}),
+        ),
+        (
+            TaskRejection::BlockerRequired,
+            TypedRefusal::of(&BlockerRequired {}),
         ),
         (
             TaskRejection::TagRequired,
@@ -176,6 +180,7 @@ fn test_each_command_lists_the_refusals_its_rules_raise() {
         reserved(),
         with_status(),
         TaskRejection::TriggerRequired,
+        TaskRejection::BlockerRequired,
     ] {
         assert!(lists::<AddTask>(&raised), "AddTask raises {raised:?}");
     }
@@ -188,6 +193,7 @@ fn test_each_command_lists_the_refusals_its_rules_raise() {
         TaskRejection::StatusRequired,
         with_status(),
         TaskRejection::TriggerRequired,
+        TaskRejection::BlockerRequired,
     ] {
         assert!(lists::<SetStatus>(&raised), "SetStatus raises {raised:?}");
     }

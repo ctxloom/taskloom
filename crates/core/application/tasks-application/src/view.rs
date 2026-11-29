@@ -14,9 +14,18 @@ pub const DONE: &str = "Done";
 /// The status of a task put away.
 pub const ARCHIVED: &str = "Archived";
 
+/// The status of a task waiting on something, which it names as its
+/// trigger (its blocker): entered only with one, like Deferred.
+pub const BLOCKED: &str = "Blocked";
+
 /// The default statuses, in their display order. The set is open: a task
 /// may hold any status not starting with `@`.
-pub const DEFAULT_STATUSES: [&str; 5] = [IN_PROGRESS, TO_DO, DEFERRED, DONE, ARCHIVED];
+pub const DEFAULT_STATUSES: [&str; 6] = [IN_PROGRESS, TO_DO, BLOCKED, DEFERRED, DONE, ARCHIVED];
+
+/// The status entered with a blocker: what a command that can block a task
+/// carries as its `blocks`. The default taxonomy's until the taxonomy is
+/// configured.
+pub const BLOCKS: &str = BLOCKED;
 
 /// The status a trigger defers a task to, which needs a trigger: what a
 /// command that can defer a task carries as its `defers`. The default
@@ -63,7 +72,7 @@ impl StatusInfo {
             name: name.to_string(),
             order,
             terminal: is_terminal(name),
-            requires_trigger: name == DEFERRED,
+            requires_trigger: name == DEFERRED || name == BLOCKED,
         }
     }
 }
@@ -120,9 +129,17 @@ impl Task {
             tags: state.tags.clone(),
             created_at: state.created_at,
             status_set_at: state.status_set_at,
-            deferred_since: state.deferred_since.filter(|_| !state.trigger.is_empty()),
+            deferred_since: deferred_since_of(state),
         }
     }
+}
+
+/// When the task `state` was deferred, while it is Deferred: a held trigger
+/// stamps the instant for Blocked too, which is no deferral.
+pub(crate) fn deferred_since_of(state: &TaskState) -> Option<Timestamp> {
+    state
+        .deferred_since
+        .filter(|_| !state.trigger.is_empty() && state.status == DEFERS)
 }
 
 /// The first 12 hex digits of the SHA-256 of `text`, trimmed: a task's text

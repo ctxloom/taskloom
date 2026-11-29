@@ -1227,7 +1227,7 @@ fn test_statuses_are_a_line_each_or_gos_array() {
     );
     assert_eq!(
         ran.out,
-        "0\tIn Progress\n1\tDeferred\trequires-trigger\n2\tDone\tterminal\n3\tBlocked\n"
+        "0\tIn Progress\n1\tDeferred\trequires-trigger\n2\tDone\tterminal\n3\tBlocked\trequires-trigger\n"
     );
     assert_eq!(ran.err, "", "no project: the defaults, nothing to say");
     let ran = run_on(&mut fake, false, &["manage", "schema", "statuses", "list"]);

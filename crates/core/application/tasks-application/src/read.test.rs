@@ -38,9 +38,9 @@ pub(crate) fn named(id: &str) -> Project {
     }
 }
 
-/// Add a task of `text` in `status` (a trigger given for Deferred).
+/// Add a task of `text` in `status` (a trigger given for Deferred and Blocked).
 pub(crate) fn add(service: &mut Fake, text: &str, status: &str) {
-    let trigger = (status == "Deferred").then(|| "later".to_string());
+    let trigger = matches!(status, "Deferred" | "Blocked").then(|| "later".to_string());
     let task = NewTask {
         text: text.to_string(),
         status: Some(status.to_string()),
@@ -756,9 +756,10 @@ fn test_the_statuses_are_the_defaults_in_order_where_there_is_no_task() {
         [
             info("In Progress", 0, false, false),
             info("To Do", 1, false, false),
-            info("Deferred", 2, false, true),
-            info("Done", 3, true, false),
-            info("Archived", 4, true, false),
+            info("Blocked", 2, false, true),
+            info("Deferred", 3, false, true),
+            info("Done", 4, true, false),
+            info("Archived", 5, true, false),
         ]
     );
 }
@@ -766,24 +767,24 @@ fn test_the_statuses_are_the_defaults_in_order_where_there_is_no_task() {
 #[test]
 fn test_the_statuses_in_use_follow_the_defaults_by_name_each_once() {
     let mut service = service(&["first", "second", "third", "fourth"]);
-    for status in ["Waiting", "Blocked", "Waiting", "Done"] {
+    for status in ["Waiting", "Stalled", "Waiting", "Done"] {
         add(&mut service, status, status);
     }
     let statuses = taxonomy(&mut service, Scope::default());
     assert_eq!(
-        statuses[5..],
+        statuses[6..],
         [
-            info("Blocked", 5, false, false),
-            info("Waiting", 6, false, false)
+            info("Stalled", 6, false, false),
+            info("Waiting", 7, false, false)
         ]
     );
-    assert_eq!(statuses.len(), 7);
+    assert_eq!(statuses.len(), 8);
 }
 
 // ------------------------------------------------------------ tags
 
 fn tagged(service: &mut Fake, text: &str, status: &str, tags: &[&str]) {
-    let trigger = (status == "Deferred").then(|| "later".to_string());
+    let trigger = matches!(status, "Deferred" | "Blocked").then(|| "later".to_string());
     let task = NewTask {
         text: text.to_string(),
         status: Some(status.to_string()),

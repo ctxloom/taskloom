@@ -34,9 +34,26 @@ pub fn loadout() -> String {
             ),
             SCHEMA_INIT,
         ),
-        &[],
+        BLOCKED_STATUS,
     )
 }
+
+/// The Blocked status (the owner's acceptance of the spec,
+/// `docs/plans/blocked-status.md`): the status line names it, and a
+/// paragraph says it needs a blocker given as the trigger. Applied last.
+pub const BLOCKED_STATUS: &[(&str, &str)] = &[(
+    "        (~/.ctxloom/projects/<project-id>/state.db) and are keyed by harp IDs\n        (e.g. `swift-amber-falcon`). Statuses: `In Progress`, `To Do`,\n        `Deferred`, `Done`, `Archived`.\n",
+    concat!(
+        "        (~/.ctxloom/projects/<project-id>/state.db) and are keyed by harp IDs\n        (e.g. `swift-amber-falcon`). Statuses: `In Progress`, `To Do`,\n",
+        "        `Blocked`, `Deferred`, `Done`, `Archived`.\n",
+        "\n",
+        "        `Blocked` means waiting on something, and the task must say what: set\n",
+        "        it with `--status Blocked --trigger \"<what it waits on>\"` (a Blocked\n",
+        "        task with no `--trigger` is refused). It stays in the default list;\n",
+        "        `--clear-trigger` unblocks it, back to the status it was blocked from.\n",
+        "        A bare `--trigger` on a task not Blocked defers it, as ever.\n",
+    ),
+)];
 
 /// The owner's ruling of 2026-11-27 ("we should describe, in the
 /// deletion/destructive features, that they're only available in the

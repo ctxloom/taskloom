@@ -1581,7 +1581,14 @@ fn test_in_json_each_read_writes_one_document_and_errors_an_envelope() {
         .collect();
     assert_eq!(
         names,
-        ["In Progress", "To Do", "Deferred", "Done", "Archived"]
+        [
+            "In Progress",
+            "To Do",
+            "Blocked",
+            "Deferred",
+            "Done",
+            "Archived"
+        ]
     );
 
     for args in [
@@ -1922,6 +1929,9 @@ fn test_a_store_this_build_made_opens_as_before() {
         .collect();
     assert_eq!(names, Vec::<String>::new(), "nothing to back up");
 }
+
+#[path = "blocked.test.rs"]
+mod blocked;
 
 #[path = "codes.test.rs"]
 mod codes;

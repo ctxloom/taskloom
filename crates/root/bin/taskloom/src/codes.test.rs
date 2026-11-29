@@ -25,6 +25,10 @@ pub fn text_required() -> String {
     of(&TaskRejection::TextRequired)
 }
 
+pub fn blocker_required() -> String {
+    of(&TaskRejection::BlockerRequired)
+}
+
 pub fn trigger_required() -> String {
     of(&TaskRejection::TriggerRequired)
 }

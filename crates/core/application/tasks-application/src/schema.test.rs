@@ -169,6 +169,7 @@ fn old_task(service: &Store, harp: &str, tags: &[&str]) {
         trigger: None,
         origin_session: None,
         defers: "Deferred".to_string(),
+        blocks: "Blocked".to_string(),
         initial: "To Do".to_string(),
     };
     crate::fakes::run(service.stores.store.inner(), harp, add.into());

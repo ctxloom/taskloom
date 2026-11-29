@@ -25,6 +25,7 @@ fn add(text: &str) -> AddTask {
         tags: Vec::new(),
         origin_session: Some("calm-otter".to_string()),
         defers: DEFERRED.to_string(),
+        blocks: "Blocked".to_string(),
         initial: TO_DO.to_string(),
     }
 }
@@ -36,6 +37,7 @@ fn status(status: &str, trigger: &str) -> SetStatus {
         status: given(status),
         trigger: given(trigger),
         defers: DEFERRED.to_string(),
+        blocks: "Blocked".to_string(),
         initial: TO_DO.to_string(),
     }
 }
@@ -303,4 +305,26 @@ fn test_every_code_is_under_the_crates_name_with_its_message() {
         coded_diagnostic::catalog::check(name, text, &crate::diagnostic_samples()),
         []
     );
+}
+
+/// Blocked joins the taxonomy by a command-side rule alone: a stream written
+/// while Blocked was a free-form status (no trigger) still folds, whatever
+/// the rule says now, so no stored row changes meaning.
+#[test]
+fn test_a_blocked_status_an_older_event_recorded_without_a_trigger_still_folds() {
+    let mut state = crate::TaskState::default();
+    crate::apply(
+        &mut state,
+        &TaskEvent::StatusChanged(StatusChanged {
+            status: "Blocked".to_string(),
+            trigger: String::new(),
+            at: None,
+            deferred_since: None,
+            prior_status: String::new(),
+        }),
+        at(10),
+    );
+    assert_eq!(state.status, "Blocked");
+    assert_eq!(state.trigger, "");
+    assert_eq!(state.deferred_since, None);
 }

@@ -37,6 +37,13 @@ fn goldens() -> Vec<Golden> {
             message: "a Deferred task needs a trigger: the condition that should revive it",
         },
         Golden {
+            args: &["tasks", "set", "{harp}", "--status", "Blocked"],
+            exit: 48,
+            code: "tasks-blocker-required",
+            envelope_args: none(),
+            message: "a Blocked task needs a blocker: what it is waiting on",
+        },
+        Golden {
             args: &["tasks", "add", "x", "--status", "@open"],
             exit: 48,
             code: "tasks-status-reserved",

@@ -45,6 +45,7 @@ tag-query-unknown-virtual = { $scope ->
    *[query] the tag query { $query } has the atom { $atom }, which is
 } not a virtual tag: { $name } is not one of the names the taskloom namespace holds ({ $valid })
 lint-rule = { $tags }: { $rule } ({ $args })
+lint-no-blocker = a { $status } task records no blocker: what it is waiting on
 lint-formula-enum = { $facet } on { $target } references the placeholder { $placeholder }, but { $value } is not one of { $reference }'s declared enum values: { $members }
 prune-no-status = a prune needs at least one status to select by: an empty status set is never read as every status
 prune-age-required = a prune needs an age: an offset like 30d, or a date like 2026-01-01

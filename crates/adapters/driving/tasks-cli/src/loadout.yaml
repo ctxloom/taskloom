@@ -87,7 +87,13 @@ run:
         Persistent task tracking. Tasks live in a per-project append-only log
         (~/.ctxloom/projects/<project-id>/state.db) and are keyed by harp IDs
         (e.g. `swift-amber-falcon`). Statuses: `In Progress`, `To Do`,
-        `Deferred`, `Done`, `Archived`.
+        `Blocked`, `Deferred`, `Done`, `Archived`.
+
+        `Blocked` means waiting on something, and the task must say what: set
+        it with `--status Blocked --trigger "<what it waits on>"` (a Blocked
+        task with no `--trigger` is refused). It stays in the default list;
+        `--clear-trigger` unblocks it, back to the status it was blocked from.
+        A bare `--trigger` on a task not Blocked defers it, as ever.
 
         ## The CLI is the only surface
 
