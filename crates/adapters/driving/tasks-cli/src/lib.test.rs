@@ -2358,7 +2358,7 @@ fn test_a_format_no_command_speaks_is_presentation_s_code_in_json() {
         envelope,
         serde_json::json!({
             "code": "presentation-unknown-format",
-            "args": {"value": "yaml"},
+            "args": {"known": "text or json", "value": "yaml"},
             "message": "the format yaml is not one of text or json",
         })
     );

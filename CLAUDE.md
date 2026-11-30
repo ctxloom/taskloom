@@ -343,10 +343,10 @@ push order, and `just dev::pins-check` (pre-commit) and `just
 dev::pins-reachable` (pre-push) refuse a path-based commit and a pin that is
 not on its remote. This replaces the former `.cargo/local-deps.toml` copy.
 
-The angzarr pins are one commit of one repository, 9ca641e of
+The angzarr pins are one commit of one repository, 2c99224 of
 github.com/angzarr-io/angzarr (main, the wire-versioning merge: ports, yaml, store-transfer, embedded and its
 router, angzarr-build). The generic substrate is rust-support's, every crate
-at one full commit, dcb930d: `coded-diagnostic`, `presentation`, `os`,
+at one full commit, 72bb67a: `coded-diagnostic`, `presentation`, `os`,
 `file-system`, `file-lock`, `cli-support`, `exit-code` and `duration-text`.
 They move together; the lock holds one of each.
 

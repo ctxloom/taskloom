@@ -224,8 +224,8 @@ struct Lines<'a> {
 impl Lines<'_> {
     fn write(&mut self, line: &Line<'_>, text: &str) -> Result<(), WatchError> {
         let written = match self.format {
-            Format::Json => presentation::write_json_line(self.out, line),
             Format::Text => writeln!(self.out, "{text}").and_then(|()| self.out.flush()),
+            _ => presentation::write_json_line(self.out, line),
         };
         written.map_err(|e| WatchError::Output {
             detail: e.to_string(),
@@ -401,8 +401,9 @@ fn report(
     err: &mut dyn Write,
 ) -> io::Result<()> {
     match settings.format {
-        Format::Json => presentation::write_json(err, &catalog.envelope(error)),
         Format::Text => writeln!(err, "{}: {}", settings.prog, catalog.message(error)),
+        // Format is non_exhaustive; JSON is the one other format here.
+        _ => presentation::write_json(err, &catalog.envelope(error)),
     }
 }
 
