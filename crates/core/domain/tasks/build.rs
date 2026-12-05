@@ -10,7 +10,7 @@ fn main() -> Result<(), angzarr_build::BuildError> {
             "ctxloom/tasks/v1/tasks.proto",
             "ctxloom/tasks/v1/schema.proto",
         ],
-        &["../../../../proto", tagma_proto::PROTO_INCLUDE],
+        &angzarr_build::Includes::embedded(&["../../../../proto", tagma_proto::PROTO_INCLUDE]),
         &[
             ("ctxloom.tasks.v1", "::tasks_proto::v1"),
             ("tagma.v1", "::tasks_proto::tagma::v1"),

@@ -8,6 +8,6 @@ fn main() -> Result<(), angzarr_build::BuildError> {
             "ctxloom/tasks/v1/tasks.proto",
             "ctxloom/tasks/v1/schema.proto",
         ],
-        &["../../../../proto", tagma_proto::PROTO_INCLUDE],
+        &angzarr_build::Includes::embedded(&["../../../../proto", tagma_proto::PROTO_INCLUDE]),
     )
 }
