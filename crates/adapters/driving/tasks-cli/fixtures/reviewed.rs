@@ -23,24 +23,27 @@ pub fn loadout() -> String {
                             &applied(
                                 &applied(
                                     &applied(
-                                        &applied(include_str!("go/loadout.yaml"), LOADOUT),
-                                        CONSOLIDATION,
+                                        &applied(
+                                            &applied(include_str!("go/loadout.yaml"), LOADOUT),
+                                            CONSOLIDATION,
+                                        ),
+                                        PURGE_BUILD_ONLY,
                                     ),
-                                    PURGE_BUILD_ONLY,
+                                    PLANS_AS_FILES,
                                 ),
-                                PLANS_AS_FILES,
+                                PARKING_FLAGS,
                             ),
-                            PARKING_FLAGS,
+                            REVIEW_TAG,
                         ),
-                        REVIEW_TAG,
+                        SCHEMA_INIT,
                     ),
-                    SCHEMA_INIT,
+                    TASK_NOTES,
                 ),
-                TASK_NOTES,
+                TASKLOOM_HOME,
             ),
-            TASKLOOM_HOME,
+            BLOCKED_STATUS,
         ),
-        BLOCKED_STATUS,
+        SESSION_BIND_RETIRED,
     )
 }
 
@@ -598,6 +601,63 @@ pub const LOADOUT: &[(&str, &str)] = &[
          will; ask first. Reading the rules (`taskloom schema`, `taskloom\n        \
          schema export`, `taskloom schema check`) needs no permission.\n\
          \n",
+    ),
+];
+
+/// The retired `ctxloom hook session-bind` (the owner's ruling, 2026-12-05,
+/// "fix it"), applied after the changes above: ctxloom records a session
+/// start's bind itself through `hook <engine> execute <event>`, so the
+/// loadout installs no SessionStart hook and its notes describe one hook;
+/// stamp-plan reads `CTXLOOM_SESSION` (the session's resource name), not
+/// the retired `CTXLOOM_SESSION_HARP`. Each `old` is the text above's
+/// result.
+pub const SESSION_BIND_RETIRED: &[(&str, &str)] = &[
+    (
+        concat!(
+            "    This bundle ships two ctxloom hooks:\n",
+            "\n",
+            "      1. SessionStart \u{2192} ctxloom hook session-bind\n",
+            "         Records the backend session_id \u{2194} harp mapping in\n",
+            "         the session's record so resume and the transcript capture can\n",
+            "         find the session.\n",
+            "\n",
+            "      2. PostFileEdit",
+        ),
+        concat!(
+            "    This bundle ships one ctxloom hook:\n",
+            "\n",
+            "      1. PostFileEdit",
+        ),
+    ),
+    (
+        concat!(
+            "hooks are safe to install before session harp-naming is active (stamp-plan\n",
+            "    no-ops when CTXLOOM_SESSION_HARP is unset).",
+        ),
+        concat!(
+            "hooks are safe to install before a session is named (stamp-plan\n",
+            "    no-ops when CTXLOOM_SESSION is unset).",
+        ),
+    ),
+    (
+        concat!(
+            "    session_start:\n",
+            "      # Fires once per backend session with the session id and transcript\n",
+            "      # path in the JSON payload. ctxloom hook session-bind reads those,\n",
+            "      # looks up CTXLOOM_SESSION_HARP from env, and records the mapping in\n",
+            "      # the session's record. This is the bind path \u{2014} resume and the\n",
+            "      # transcript capture rely on the resulting record.\n",
+            "      #\n",
+            "      # pre_tool_fallback: the bind is first-bind-wins idempotent, so on\n",
+            "      # agents without a session-start event it may fire on\n",
+            "      # PreToolUse instead \u{2014} the session binds at the first tool call.\n",
+            "      - command: ctxloom\n",
+            "        args: [hook, session-bind]\n",
+            "        type: command\n",
+            "        pre_tool_fallback: true\n",
+            "    post_file_edit:\n",
+        ),
+        "    post_file_edit:\n",
     ),
 ];
 

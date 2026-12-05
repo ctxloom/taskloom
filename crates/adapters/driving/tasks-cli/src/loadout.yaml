@@ -28,14 +28,9 @@ run:
     notes (`taskloom tasks note add <harp> <text>`).
 
   notes: |
-    This bundle ships two ctxloom hooks:
+    This bundle ships one ctxloom hook:
 
-      1. SessionStart → ctxloom hook session-bind
-         Records the backend session_id ↔ harp mapping in
-         the session's record so resume and the transcript capture can
-         find the session.
-
-      2. PostFileEdit → taskloom manage hook stamp-plan
+      1. PostFileEdit → taskloom manage hook stamp-plan
          Records the active session's harp name in a plan file's (`*.plan.md`)
          YAML frontmatter `sessions:` list; taskloom is the one writer of
          that key. Plans and sessions cross-reference automatically.
@@ -45,25 +40,11 @@ run:
     Then start a `ctxloom run` session (it delivers the hooks
     into its own session home), or run `ctxloom materialize --yes` to write
     them into the project's own engine files. The
-    hooks are safe to install before session harp-naming is active (stamp-plan
-    no-ops when CTXLOOM_SESSION_HARP is unset). Without ctxloom, put
+    hooks are safe to install before a session is named (stamp-plan
+    no-ops when CTXLOOM_SESSION is unset). Without ctxloom, put
     `taskloom` on PATH: the CLI needs no registering.
 
   hooks:
-    session_start:
-      # Fires once per backend session with the session id and transcript
-      # path in the JSON payload. ctxloom hook session-bind reads those,
-      # looks up CTXLOOM_SESSION_HARP from env, and records the mapping in
-      # the session's record. This is the bind path — resume and the
-      # transcript capture rely on the resulting record.
-      #
-      # pre_tool_fallback: the bind is first-bind-wins idempotent, so on
-      # agents without a session-start event it may fire on
-      # PreToolUse instead — the session binds at the first tool call.
-      - command: ctxloom
-        args: [hook, session-bind]
-        type: command
-        pre_tool_fallback: true
     post_file_edit:
       # No tool class: post_file_edit is already post_tool narrowed to the
       # file_edit class, which each engine maps to its own file-editing
