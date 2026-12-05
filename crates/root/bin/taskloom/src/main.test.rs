@@ -1165,11 +1165,38 @@ impl Jq {
     }
 }
 
+/// JSON shape follows the command's contract: a command whose request can
+/// name only one item answers an object; `tasks show`, which takes several
+/// ids, always answers an array, even for one.
+#[test]
+fn test_in_json_the_shape_follows_the_commands_contract_not_the_count() {
+    let jq = Jq::new("jq-shape-by-contract-harp");
+    let harp = jq.harp.as_str();
+
+    let one = jq.ok(&["tasks", "show", harp, "--format", "json"]);
+    let one = one.as_array().expect("show with one id answers an array");
+    assert_eq!(one.len(), 1);
+    assert_eq!(one[0]["harp_id"], harp);
+
+    let other = jq.ok(&["tasks", "add", "Second", "--format", "json"]);
+    assert!(other.is_object(), "add names one item: an object");
+    let other = other["harp_id"].as_str().expect("a harp id").to_string();
+    let two = jq.ok(&["tasks", "show", harp, &other, "--format", "json"]);
+    assert_eq!(two.as_array().map(Vec::len), Some(2));
+
+    let set = jq.ok(&[
+        "tasks", "set", harp, "--text", "Renamed", "--format", "json",
+    ]);
+    assert!(set.is_object(), "set names one item: an object");
+    let noted = jq.ok(&["tasks", "note", "add", harp, "A note", "--format", "json"]);
+    assert!(noted.is_object(), "note add names one item: an object");
+}
+
 #[test]
 fn test_in_json_a_deferred_task_carries_deferred_since_and_a_revived_one_does_not() {
     let jq = Jq::new("jq-deferred-since-harp");
     let harp = jq.harp.as_str();
-    let fresh = jq.ok(&["tasks", "show", harp, "--format", "json"]);
+    let fresh = &jq.ok(&["tasks", "show", harp, "--format", "json"])[0];
     assert!(fresh["deferred_since"].is_null(), "never deferred");
     let deferred = jq.ok(&[
         "tasks",
@@ -1184,7 +1211,7 @@ fn test_in_json_a_deferred_task_carries_deferred_since_and_a_revived_one_does_no
     ]);
     let since = deferred["deferred_since"].as_str().expect("deferred_since");
     assert!(since.starts_with("20") && since.ends_with('Z'), "{since}");
-    let shown = jq.ok(&["tasks", "show", harp, "--format", "json"]);
+    let shown = &jq.ok(&["tasks", "show", harp, "--format", "json"])[0];
     assert_eq!(
         shown["deferred_since"], since,
         "show writes the same instant"
@@ -1519,7 +1546,7 @@ fn test_in_json_each_read_writes_one_document_and_errors_an_envelope() {
     );
 
     assert_eq!(
-        jq.ok(&["tasks", "show", harp, "--format", "json"])["text"],
+        jq.ok(&["tasks", "show", harp, "--format", "json"])[0]["text"],
         "Ship it"
     );
     let twice = jq.ok(&["tasks", "show", harp, harp, "--format", "json"]);

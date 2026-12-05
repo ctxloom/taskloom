@@ -198,22 +198,19 @@ impl Render for Listed<'_> {
     }
 }
 
-/// The tasks `show` found: JSON one task with its project when one id was
-/// asked for, else an array of them (a group is a list, one value an
-/// object); text each task whole, a blank line between, each headed by its
-/// project when read across projects. A task names no plan: the plans'
-/// `governs:` link is found with `plans list --governs`.
+/// The tasks `show` found: JSON an array of them, each with its project,
+/// always, even for one id (the shape follows the command's contract, and
+/// `show` takes several ids; a command whose request can name only one item
+/// answers a bare object); text each task whole, a blank line between, each
+/// headed by its project when read across projects. A task names no plan: the
+/// plans' `governs:` link is found with `plans list --governs`.
 pub struct Detailed<'a> {
     pub details: &'a Details,
 }
 
 impl Render for Detailed<'_> {
     fn json(&self) -> impl Serialize + '_ {
-        let rows = &self.details.rows;
-        match rows.as_slice() {
-            [one] => OneOrMany::One(attributed(one)),
-            _ => OneOrMany::Many(rows.iter().map(attributed).collect()),
-        }
+        self.details.rows.iter().map(attributed).collect::<Vec<_>>()
     }
 
     fn text(&self, out: &mut dyn Write) -> io::Result<()> {
@@ -237,14 +234,6 @@ fn attributed(row: &Row) -> RowJson<'_, TaskJson<'_>> {
         TaskJson::of(&row.task).with_notes(&row.task.notes),
         &row.project,
     )
-}
-
-/// One value, or several.
-#[derive(Serialize)]
-#[serde(untagged)]
-enum OneOrMany<T> {
-    One(T),
-    Many(Vec<T>),
 }
 
 /// A summary: JSON the counts by status and each task In Progress with its

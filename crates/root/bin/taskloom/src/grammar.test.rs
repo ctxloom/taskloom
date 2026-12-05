@@ -62,7 +62,7 @@ fn add_task(env: &Env, text: &str) -> String {
 }
 
 fn shown(env: &Env, harp: &str) -> Value {
-    ok(env, &["tasks", "show", harp])
+    ok(env, &["tasks", "show", harp])[0].clone()
 }
 
 /// The keys the permits list gives `namespace`, or none if it lists none.

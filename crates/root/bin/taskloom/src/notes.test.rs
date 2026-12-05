@@ -78,9 +78,9 @@ fn test_notes_added_edited_and_removed_are_shown_with_who_and_when() {
     assert!(edited.ok, "{}", edited.stderr);
     jq.ok(&["tasks", "note", "remove", harp, "2", "--format", "json"]);
 
-    let shown = jq.ok(&["tasks", "show", harp, "--format", "json"]);
+    let shown = &jq.ok(&["tasks", "show", harp, "--format", "json"])[0];
     assert_eq!(
-        notes(&shown),
+        notes(shown),
         [note(1, "Checked it twice", "note-author-harp", EDITOR)]
     );
     let (created, edited) = (

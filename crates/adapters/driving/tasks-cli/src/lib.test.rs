@@ -1293,7 +1293,7 @@ fn test_show_in_json_carries_the_notes_and_a_listing_does_not() {
     let ran = run_on(&mut fake, false, &["tasks", "show", "swift-amber"]);
     let shown: serde_json::Value = serde_json::from_str(&ran.out).unwrap();
     assert_eq!(
-        shown["notes"][0],
+        shown[0]["notes"][0],
         serde_json::json!({
             "id": 1,
             "text": "Checked the lock file",
@@ -1303,14 +1303,14 @@ fn test_show_in_json_carries_the_notes_and_a_listing_does_not() {
             "edited_session": "brisk-heron",
         })
     );
-    assert_eq!(shown["project_id"], "jolly-mute-magma");
+    assert_eq!(shown[0]["project_id"], "jolly-mute-magma");
     let ran = run_on(&mut fake, false, &["tasks", "list"]);
     let listed: serde_json::Value = serde_json::from_str(&ran.out).unwrap();
     assert!(listed[0].get("notes").is_none(), "{listed}");
 }
 
 #[test]
-fn test_show_of_one_id_is_an_object_and_of_several_an_array() {
+fn test_show_answers_an_array_for_one_id_and_for_several() {
     let mut fake = Fake {
         details: details(
             Reach::Project(project()),
@@ -1320,8 +1320,9 @@ fn test_show_of_one_id_is_an_object_and_of_several_an_array() {
     };
     let ran = run_on(&mut fake, false, &["tasks", "show", "swift-amber"]);
     let json: serde_json::Value = serde_json::from_str(&ran.out).unwrap();
-    assert_eq!(json["harp_id"], "swift-amber");
-    assert_eq!(json["project_id"], "jolly-mute-magma");
+    assert_eq!(json.as_array().map(Vec::len), Some(1));
+    assert_eq!(json[0]["harp_id"], "swift-amber");
+    assert_eq!(json[0]["project_id"], "jolly-mute-magma");
     fake.details = details(
         Reach::Project(project()),
         vec![
