@@ -322,9 +322,19 @@ pub const CONSOLIDATION: &[(&str, &str)] = &[
         `--format json` is your surface"##,
     ),
     (
+        r##"            # A GROUP serializes as a LIST and a SINGLE value as an OBJECT, so
+            # one id is a bare object and several are an array. The shape
+            # follows what you ASKED FOR, not what was found."##,
+        r##"            # The shape follows the command's CONTRACT, not how many came
+            # back: a command that can name only ONE item (set, add, note
+            # add) answers a bare object; a command that can take or return
+            # SEVERAL (show, list, any query) ALWAYS answers an array, even
+            # when it holds one. `show` is variadic, so one id is `.[0]`."##,
+    ),
+    (
         r##"            taskloom show <harp> --json | jq -r '.text'
             taskloom show <harp-a> <harp-b> --json | jq -r '.[].text'"##,
-        r##"            taskloom tasks show <harp> --format json | jq -r '.text'
+        r##"            taskloom tasks show <harp> --format json | jq -r '.[0].text'
             taskloom tasks show <harp-a> <harp-b> --format json | jq -r '.[].text'"##,
     ),
     (
