@@ -13,7 +13,16 @@ use std::sync::OnceLock;
 
 use serde_json::Value;
 
-/// The `taskloom` binary, built once per test run.
+/// The binary the nextest setup script built for the whole run
+/// (scripts/nextest-build-binaries.sh names it in TASKLOOM_TEST_BINARY), when
+/// `named` is it and the file is there and in this test's profile directory.
+fn built_by_setup(named: Option<std::ffi::OsString>, profile_dir: &Path) -> Option<PathBuf> {
+    let path = PathBuf::from(named?);
+    (disk::exists(&path) && path.starts_with(profile_dir)).then_some(path)
+}
+
+/// The `taskloom` binary: the one the setup script built for the run, else
+/// built here, once per test process.
 fn binary() -> &'static Path {
     static BINARY: OnceLock<PathBuf> = OnceLock::new();
     BINARY.get_or_init(|| {
@@ -24,6 +33,9 @@ fn binary() -> &'static Path {
             .and_then(Path::parent)
             .expect("<target>/<profile>");
         let target_dir = profile_dir.parent().expect("<target>");
+        if let Some(path) = built_by_setup(std::env::var_os("TASKLOOM_TEST_BINARY"), profile_dir) {
+            return path;
+        }
         let mut build = Command::new(env!("CARGO"));
         build
             .args([
@@ -263,7 +275,10 @@ impl Env {
     fn output(&self, mut command: Command, vars: &[(&str, &str)]) -> Ran {
         let output = command
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("CTXLOOM_SESSION_HARP", self.session)
+            .env(
+                "CTXLOOM_SESSION",
+                format!("projects/p/sessions/{}", self.session),
+            )
             .envs(vars.iter().copied())
             .output()
             .expect("taskloom runs");
@@ -354,6 +369,28 @@ fn texts(tasks: &[Value], field: &str) -> Vec<String> {
         .iter()
         .map(|t| t[field].as_str().expect(field).to_string())
         .collect()
+}
+
+/// The setup script's binary is used, with no cargo, when it is named and is
+/// a file in this profile's directory; anything else is built for itself.
+#[test]
+fn test_the_binary_the_setup_script_named_is_used_instead_of_a_build() {
+    let temp = Temp::new();
+    let dir = temp.path().to_path_buf();
+    let profile = dir.join("debug");
+    disk::create_dir_all(profile.join("test-binaries")).unwrap();
+    let named = profile.join("test-binaries").join("taskloom");
+    disk::write(&named, b"").unwrap();
+
+    let used = built_by_setup(Some(named.clone().into_os_string()), &profile);
+    let unset = built_by_setup(None, &profile);
+    let missing = built_by_setup(Some(profile.join("absent").into_os_string()), &profile);
+    let other_profile = built_by_setup(Some(named.into_os_string()), &dir.join("release"));
+
+    assert_eq!(used, Some(profile.join("test-binaries").join("taskloom")));
+    assert_eq!(unset, None, "no variable: build for itself");
+    assert_eq!(missing, None, "a file that is not there");
+    assert_eq!(other_profile, None, "another profile's binary");
 }
 
 /// A first-sight race: the project is unseeded, so the 40 adds race to
@@ -575,7 +612,7 @@ fn test_a_task_added_is_listed_in_text_with_its_project() {
 
 // "" is never "not given": a value given empty is refused, in its
 // envelope, and nothing is written or pruned for it; one left out is the
-// default. An empty CTXLOOM_SESSION_HARP or CTXLOOM_PROJECT_ID is unset.
+// default. An empty CTXLOOM_SESSION or CTXLOOM_PROJECT_ID is unset.
 #[test]
 fn test_a_value_given_empty_is_refused_never_read_as_left_out() {
     let env = Env::new("empty-harp");
@@ -650,7 +687,7 @@ fn test_a_value_given_empty_is_refused_never_read_as_left_out() {
     assert_eq!(listed[0]["status"], "Done", "nothing moved: {listed}");
     assert_eq!(listed[0]["tags"], serde_json::json!([]), "nothing tagged");
 
-    let unset = [("CTXLOOM_SESSION_HARP", ""), ("CTXLOOM_PROJECT_ID", "")];
+    let unset = [("CTXLOOM_SESSION", ""), ("CTXLOOM_PROJECT_ID", "")];
     let added = env.run_with(&["tasks", "add", "x", "--format", "json"], &unset);
     assert!(added.ok, "{}", added.stderr);
     assert_eq!(added.json()["origin_session"], "", "{}", added.stdout);
@@ -1574,7 +1611,14 @@ fn test_in_json_each_read_writes_one_document_and_errors_an_envelope() {
         .collect();
     assert_eq!(
         names,
-        ["In Progress", "To Do", "Deferred", "Done", "Archived"]
+        [
+            "In Progress",
+            "To Do",
+            "Blocked",
+            "Deferred",
+            "Done",
+            "Archived"
+        ]
     );
 
     for args in [
@@ -1916,6 +1960,9 @@ fn test_a_store_this_build_made_opens_as_before() {
     assert_eq!(names, Vec::<String>::new(), "nothing to back up");
 }
 
+#[path = "blocked.test.rs"]
+mod blocked;
+
 #[path = "codes.test.rs"]
 mod codes;
 
@@ -1945,6 +1992,9 @@ mod project;
 
 #[path = "tags.test.rs"]
 mod tags;
+
+#[path = "task_import.test.rs"]
+mod task_import;
 
 #[path = "schema.test.rs"]
 mod schema;

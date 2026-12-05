@@ -186,7 +186,7 @@ impl<'a> Facts<'a> {
             origin_session: &state.origin_session,
             created_at: state.created_at,
             status_set_at: state.status_set_at,
-            deferred_since: state.deferred_since.filter(|_| !state.trigger.is_empty()),
+            deferred_since: crate::view::deferred_since_of(state),
             priority: None,
         }
     }

@@ -166,7 +166,7 @@
         "harp_id": "amber-crane",
         "removed": false,
         "text": "No session, custom status",
-        "status": "Blocked",
+        "status": "Waiting",
         "trigger": "",
         "origin_session": "",
         "tags": [],

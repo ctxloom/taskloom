@@ -271,11 +271,11 @@ fn test_each_group_has_exactly_its_ruled_verbs() {
     let children = |path: &[&str]| names(&page(path).long.stdout);
     #[cfg(feature = "purge")]
     let tasks_verbs = [
-        "add", "list", "show", "set", "tag", "note", "summary", "prune", "check", "watch",
+        "add", "list", "show", "set", "tag", "note", "summary", "prune", "check", "watch", "import",
     ];
     #[cfg(not(feature = "purge"))]
     let tasks_verbs = [
-        "add", "list", "show", "set", "tag", "note", "summary", "check", "watch",
+        "add", "list", "show", "set", "tag", "note", "summary", "check", "watch", "import",
     ];
     assert_eq!(children(&["tasks"]), set(&tasks_verbs));
     assert_eq!(children(&["tasks", "tag"]), set(&["add", "remove"]));
@@ -799,15 +799,13 @@ fn test_tagging_with_a_tag_no_permit_admits_exits_48_and_changes_nothing() {
     assert_eq!(shown(&env, &harp)["tags"], json!([]));
 }
 
-#[cfg(feature = "purge")]
 #[test]
 fn test_arguments_refused_before_anything_ran_exit_48() {
-    // Each is wrong on its face, whatever the store holds.
+    // Each is wrong on its face, whatever the store holds. Both flavours.
     let env = Env::new(SESSION);
     add_task(&env, "Seed");
     for args in [
         &["tasks", "list", "--limit", "0"][..],
-        &["tasks", "prune", "--older-than", "zzz"],
         &["tasks", "list", "--tag-query", "x/and"],
         &["tasks", "list", "--status", "@nonsense"],
         &["manage", "schema", "permits", "add", "*bad"],
@@ -817,6 +815,17 @@ fn test_arguments_refused_before_anything_ran_exit_48() {
     ] {
         refused(&env, args, 48);
     }
+}
+
+// The prune verb is compiled in only in the purge flavour; its bad argument is
+// refused there, and the plain flavour's refusal of the verb itself is
+// `test_the_default_build_has_no_prune_verb`'s.
+#[cfg(feature = "purge")]
+#[test]
+fn test_a_prune_argument_refused_before_anything_ran_exit_48() {
+    let env = Env::new(SESSION);
+    add_task(&env, "Seed");
+    refused(&env, &["tasks", "prune", "--older-than", "zzz"], 48);
 }
 
 #[test]
@@ -948,7 +957,14 @@ fn test_schema_statuses_list_names_the_defaults_in_display_order() {
         .collect();
     assert_eq!(
         names,
-        ["In Progress", "To Do", "Deferred", "Done", "Archived"]
+        [
+            "In Progress",
+            "To Do",
+            "Blocked",
+            "Deferred",
+            "Done",
+            "Archived"
+        ]
     );
 }
 

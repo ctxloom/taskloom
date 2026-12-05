@@ -76,6 +76,6 @@ pub(crate) fn loadout(asked: Option<Asked>, out: &mut dyn Write) -> Result<(), C
 fn format_name(format: Format) -> &'static str {
     match format {
         Format::Text => "text",
-        Format::Json => "json",
+        _ => "json",
     }
 }

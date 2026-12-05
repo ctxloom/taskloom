@@ -3,7 +3,7 @@
 use ports::Timestamp;
 use tasks::TaskState;
 
-use super::{is_terminal, text_hash, Note, Task};
+use super::{is_active, is_terminal, text_hash, Note, StatusInfo, Task, DEFAULT_STATUSES};
 
 #[test]
 fn test_done_and_archived_are_terminal_and_nothing_else_is() {
@@ -177,4 +177,43 @@ fn test_the_schemas_hide_facts_decide_what_is_shown() {
         spelled("tagma:x"),
     ];
     assert_eq!(shown.shown(&tags), [&tags[1], &tags[2]]);
+}
+
+#[test]
+fn test_blocked_is_a_default_status_after_to_do_that_requires_a_trigger_and_is_not_terminal() {
+    assert_eq!(
+        DEFAULT_STATUSES.as_slice(),
+        [
+            "In Progress",
+            "To Do",
+            "Blocked",
+            "Deferred",
+            "Done",
+            "Archived"
+        ]
+        .as_slice()
+    );
+    let blocked = StatusInfo::of("Blocked", 2);
+    assert!(blocked.requires_trigger);
+    assert!(!blocked.terminal);
+    assert!(is_active("Blocked"), "a blocked task is listed by default");
+    assert!(!is_active("Deferred"));
+    assert!(!StatusInfo::of("To Do", 1).requires_trigger);
+}
+
+#[test]
+fn test_a_blocked_task_reports_no_deferred_since_whatever_the_state_remembers() {
+    let at = Timestamp {
+        seconds: 1_700_000_000,
+        nanos: 0,
+    };
+    let state = TaskState {
+        harp_id: "swift-amber".to_string(),
+        text: "hello".to_string(),
+        status: "Blocked".to_string(),
+        trigger: "the vendor".to_string(),
+        deferred_since: Some(at),
+        ..TaskState::default()
+    };
+    assert_eq!(Task::of(&state).deferred_since, None);
 }

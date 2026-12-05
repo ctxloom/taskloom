@@ -613,6 +613,7 @@ fn test_a_task_moved_since_the_selection_is_not_pruned() {
         status: Some("In Progress".to_string()),
         trigger: None,
         defers: tasks::DEFERRED.to_string(),
+        blocks: "Blocked".to_string(),
         initial: tasks::TO_DO.to_string(),
     }
     .into();
@@ -922,6 +923,7 @@ fn test_a_prune_never_purges_a_task_minted_on_its_harp_since_it_read() {
                 tags: Vec::new(),
                 origin_session: None,
                 defers: tasks::DEFERRED.to_string(),
+                blocks: "Blocked".to_string(),
                 initial: tasks::TO_DO.to_string(),
             }
             .into();
@@ -969,6 +971,7 @@ fn removed<'a>(
         tags: Vec::new(),
         origin_session: None,
         defers: tasks::DEFERRED.to_string(),
+        blocks: "Blocked".to_string(),
         initial: tasks::TO_DO.to_string(),
     };
     let mut commands = vec![TaskCommand::from(add)];

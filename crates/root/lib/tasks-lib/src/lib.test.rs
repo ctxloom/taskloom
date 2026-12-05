@@ -161,6 +161,11 @@ impl Fs for Recording {
         self.inner.remove_file(path)
     }
 
+    fn remove_dir(&self, path: &Path) -> io::Result<()> {
+        self.record("remove_dir", path);
+        self.inner.remove_dir(path)
+    }
+
     fn remove_dir_all(&self, path: &Path) -> io::Result<()> {
         self.record("remove_dir_all", path);
         self.inner.remove_dir_all(path)

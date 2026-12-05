@@ -24,7 +24,7 @@ use tagma_core::Code;
 
 use crate::read::Scan;
 use crate::rules::{spelled_args, StoreRules, StoreRulesExt};
-use crate::view::is_terminal;
+use crate::view::{is_terminal, BLOCKS};
 use task_priority::placeholders;
 
 /// The subject of a violation in the schema rather than in a task, sorting
@@ -42,6 +42,9 @@ pub enum Finding {
         tags: String,
         args: String,
     },
+    /// A task in the status entered with a blocker that records none (the
+    /// status was set before a blocker was required).
+    NoBlocker { status: String },
     /// A formula's placeholder naming a value its target's enum does not
     /// declare.
     FormulaEnum {
@@ -64,6 +67,7 @@ impl Diagnostic for Finding {
     fn code(&self) -> &str {
         match self {
             Finding::Rule { .. } => code!("lint-rule"),
+            Finding::NoBlocker { .. } => code!("lint-no-blocker"),
             Finding::FormulaEnum { .. } => code!("lint-formula-enum"),
         }
     }
@@ -74,6 +78,7 @@ impl Diagnostic for Finding {
             Finding::Rule { rule, tags, args } => {
                 vec![("rule", s(rule)), ("tags", s(tags)), ("args", s(args))]
             }
+            Finding::NoBlocker { status } => vec![("status", s(status))],
             Finding::FormulaEnum {
                 facet,
                 target,
@@ -128,7 +133,12 @@ pub(crate) fn lint(scan: &Scan) -> (Vec<Violation>, usize) {
     for row in &scan.rows {
         let rules = scan.rules_of(&row.project.id);
         let closed = is_terminal(&row.task.status);
-        let findings = rule_findings(&rules, &row.task.tags, closed);
+        let mut findings = rule_findings(&rules, &row.task.tags, closed);
+        if row.task.status == BLOCKS && row.task.trigger.is_empty() {
+            findings.push(Finding::NoBlocker {
+                status: row.task.status.clone(),
+            });
+        }
         found.extend(findings.into_iter().map(|finding| Violation {
             project: Some(row.project.id.clone()),
             harp_id: row.task.harp_id.clone(),
@@ -235,6 +245,7 @@ pub(crate) fn samples() -> Vec<Finding> {
             tags: "area:cli, area:core".to_string(),
             args: "namespace=area, limit=1, keys=cli, keys=core".to_string(),
         },
+        Finding::NoBlocker { status: x() },
         Finding::FormulaEnum {
             facet: x(),
             target: x(),

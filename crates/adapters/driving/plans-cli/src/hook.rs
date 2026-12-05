@@ -1,7 +1,7 @@
 //! `taskloom manage hook stamp-plan`: ctxloom's post-file-edit hook. The
 //! payload (the engine's post-tool-use JSON, on stdin) names the file just
 //! edited, `tool_input.file_path` (`notebook_path` for a notebook); when
-//! that is a plan file, the session (CTXLOOM_SESSION_HARP) is written to
+//! that is a plan file, the session (CTXLOOM_SESSION's last segment) is written to
 //! its frontmatter `sessions:`, once. taskloom is the one writer of that
 //! key.
 //!

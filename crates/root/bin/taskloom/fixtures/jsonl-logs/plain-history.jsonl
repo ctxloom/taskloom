@@ -12,4 +12,4 @@
 {"op":"add","task":"swift-lark","text":"A task removed","ts":"2026-03-01T10:11:00Z"}
 {"op":"remove","task":"swift-lark","session":"calm-otter","ts":"2026-03-01T10:12:00Z"}
 {"op":"add","task":"pale-finch","text":"Archived work","status":"Archived","tags":["old"],"session":"calm-otter","ts":"2026-03-01T10:13:00+02:00"}
-{"op":"add","task":"amber-crane","text":"No session, custom status","status":"Blocked","ts":"2026-03-01T10:14:00Z"}
+{"op":"add","task":"amber-crane","text":"No session, custom status","status":"Waiting","ts":"2026-03-01T10:14:00Z"}

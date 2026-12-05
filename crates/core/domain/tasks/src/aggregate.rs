@@ -32,11 +32,11 @@ use angzarr_embedded_macros::{aggregate, applies, handles_cmd};
 use crate::refusal::refuse;
 use crate::{
     note_added, note_edited, note_removed, retagged, status_changed, task_added, task_removed,
-    text_edited, AddNote, AddTask, Blank, EditNote, EditText, HarpIdRequired, NoNote, NoTask,
-    NoteAdded, NoteEdited, NoteRemoved, RemoveNote, RemoveTask, Removed, Retag, Retagged,
-    SetStatus, StatusChanged, StatusRequired, StatusReserved, TagRequired, TaskAdded, TaskCommand,
-    TaskEvent, TaskExists, TaskRejection, TaskRemoved, TaskState, TextEdited, TextRequired,
-    TriggerRequired, TriggerWithStatus, Unresolved,
+    text_edited, AddNote, AddTask, Blank, BlockerRequired, EditNote, EditText, HarpIdRequired,
+    NoNote, NoTask, NoteAdded, NoteEdited, NoteRemoved, RemoveNote, RemoveTask, Removed, Retag,
+    Retagged, SetStatus, StatusChanged, StatusRequired, StatusReserved, TagRequired, TaskAdded,
+    TaskCommand, TaskEvent, TaskExists, TaskRejection, TaskRemoved, TaskState, TextEdited,
+    TextRequired, TriggerRequired, TriggerWithStatus, Unresolved,
 };
 
 /// The task aggregate: one task, folded from its stream.
@@ -74,7 +74,7 @@ impl TaskAggregate {
     /// add sent to another stream is refused before this runs): refused on
     /// a stream with history (the harp id is taken), recorded at
     /// `ctx.recorded_at()`.
-    #[handles_cmd(AddTask, rooted_by = harp_id, refuses(TaskExists, HarpIdRequired, TextRequired, Unresolved, Blank, StatusReserved, TriggerWithStatus, TriggerRequired))]
+    #[handles_cmd(AddTask, rooted_by = harp_id, refuses(TaskExists, HarpIdRequired, TextRequired, Unresolved, Blank, StatusReserved, TriggerWithStatus, TriggerRequired, BlockerRequired))]
     fn add_task(
         &self,
         cmd: AddTask,
@@ -86,7 +86,7 @@ impl TaskAggregate {
                 TaskRejection,
                 rejection,
                 Refuses<Self, AddTask>,
-                [TaskExists{harp_id} => TaskExists, HarpIdRequired => HarpIdRequired, TextRequired => TextRequired, Unresolved{field} => Unresolved, Blank{field} => Blank, StatusReserved{status} => StatusReserved, TriggerWithStatus{status, defers} => TriggerWithStatus, TriggerRequired => TriggerRequired]
+                [TaskExists{harp_id} => TaskExists, HarpIdRequired => HarpIdRequired, TextRequired => TextRequired, Unresolved{field} => Unresolved, Blank{field} => Blank, StatusReserved{status} => StatusReserved, TriggerWithStatus{status, defers} => TriggerWithStatus, TriggerRequired => TriggerRequired, BlockerRequired => BlockerRequired]
             )
         })
     }
@@ -103,7 +103,8 @@ impl TaskAggregate {
             StatusReserved,
             StatusRequired,
             TriggerWithStatus,
-            TriggerRequired
+            TriggerRequired,
+            BlockerRequired
         )
     )]
     fn set_status(
@@ -117,7 +118,7 @@ impl TaskAggregate {
                 TaskRejection,
                 rejection,
                 Refuses<Self, SetStatus>,
-                [NoTask => NoTask, Removed{harp_id} => Removed, Unresolved{field} => Unresolved, Blank{field} => Blank, StatusReserved{status} => StatusReserved, StatusRequired => StatusRequired, TriggerWithStatus{status, defers} => TriggerWithStatus, TriggerRequired => TriggerRequired]
+                [NoTask => NoTask, Removed{harp_id} => Removed, Unresolved{field} => Unresolved, Blank{field} => Blank, StatusReserved{status} => StatusReserved, StatusRequired => StatusRequired, TriggerWithStatus{status, defers} => TriggerWithStatus, TriggerRequired => TriggerRequired, BlockerRequired => BlockerRequired]
             )
         })
     }

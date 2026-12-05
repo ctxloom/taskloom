@@ -158,6 +158,7 @@ fn add_elsewhere(store: &MemoryStore, harp: &str) {
         tags: Vec::new(),
         origin_session: None,
         defers: tasks::DEFERRED.to_string(),
+        blocks: "Blocked".to_string(),
         initial: tasks::TO_DO.to_string(),
     }
     .into();

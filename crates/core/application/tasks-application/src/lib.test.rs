@@ -745,6 +745,7 @@ fn add_unchecked(service: &mut Configured, tag: &str) {
         tags: vec![parse(tag).unwrap().unwrap()],
         origin_session: None,
         defers: tasks::DEFERRED.to_string(),
+        blocks: "Blocked".to_string(),
         initial: tasks::TO_DO.to_string(),
     };
     let mut runner = kernel_runner::Runner {
@@ -1356,7 +1357,7 @@ fn with_every_status() -> Fake {
         ("Deferred", Some("the release")),
         ("Done", None),
         ("Archived", None),
-        ("Blocked", None),
+        ("Blocked", Some("the vendor")),
     ] {
         let task = NewTask {
             status: Some(status.to_string()),

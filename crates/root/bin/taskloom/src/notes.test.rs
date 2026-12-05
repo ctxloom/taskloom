@@ -73,7 +73,7 @@ fn test_notes_added_edited_and_removed_are_shown_with_who_and_when() {
             "--format",
             "json",
         ],
-        &[("CTXLOOM_SESSION_HARP", EDITOR)],
+        &[("CTXLOOM_SESSION", &format!("projects/p/sessions/{EDITOR}"))],
     );
     assert!(edited.ok, "{}", edited.stderr);
     jq.ok(&["tasks", "note", "remove", harp, "2", "--format", "json"]);

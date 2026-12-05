@@ -35,7 +35,7 @@ pub(crate) struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
-    /// The session a task is added in: none where CTXLOOM_SESSION_HARP is
+    /// The session a task is added in: none where CTXLOOM_SESSION is
     /// unset, or set empty, as an empty variable of the environment is
     /// unset.
     fn session(&self) -> Option<String> {
@@ -203,7 +203,7 @@ pub struct NoteAddArgs {
     request_id: Option<String>,
 }
 
-/// Add a note to the task, in the session (CTXLOOM_SESSION_HARP): text
+/// Add a note to the task, in the session (CTXLOOM_SESSION): text
 /// `<harp>\tnote <id>\t<headline>`, JSON the task with its notes.
 pub(crate) async fn note_add(
     args: NoteAddArgs,
@@ -240,7 +240,7 @@ pub struct NoteEditArgs {
     request_id: Option<String>,
 }
 
-/// Replace a note's text, recording the session (CTXLOOM_SESSION_HARP) as
+/// Replace a note's text, recording the session (CTXLOOM_SESSION) as
 /// its editor: text `<harp>\tnote <id>\t<headline>`, JSON the task with
 /// its notes.
 pub(crate) async fn note_edit(
@@ -455,7 +455,7 @@ impl ApplyArgs {
     /// `would_change` something is the success "would change" (17 under
     /// `--detailed-exitcode`); a preview that would change nothing, and a
     /// change made, are ok.
-    fn exit_after(self, would_change: bool) -> Exit {
+    pub(crate) fn exit_after(self, would_change: bool) -> Exit {
         match !self.applies() && would_change {
             true => Exit::WOULD_CHANGE,
             false => Exit::OK,

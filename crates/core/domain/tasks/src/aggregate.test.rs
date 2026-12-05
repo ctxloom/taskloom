@@ -225,6 +225,7 @@ fn add(text: &str) -> AddTask {
         tags: Vec::new(),
         origin_session: Some("calm-otter".to_string()),
         defers: DEFERRED.to_string(),
+        blocks: "Blocked".to_string(),
         initial: TO_DO.to_string(),
     }
 }
@@ -236,6 +237,7 @@ fn status(status: &str, trigger: &str) -> SetStatus {
         status: given(status),
         trigger: given(trigger),
         defers: DEFERRED.to_string(),
+        blocks: "Blocked".to_string(),
         initial: TO_DO.to_string(),
     }
 }
@@ -246,6 +248,7 @@ fn set(status: Option<&str>, trigger: Option<&str>) -> SetStatus {
         status: status.map(str::to_string),
         trigger: trigger.map(str::to_string),
         defers: DEFERRED.to_string(),
+        blocks: "Blocked".to_string(),
         initial: TO_DO.to_string(),
     }
 }
@@ -1264,6 +1267,7 @@ fn test_a_status_change_giving_neither_a_status_nor_a_trigger_is_refused() {
 fn add_parked(text: &str) -> AddTask {
     AddTask {
         defers: "Parked".to_string(),
+        blocks: "Obstructed".to_string(),
         initial: "Backlog".to_string(),
         ..add(text)
     }
@@ -1273,6 +1277,7 @@ fn add_parked(text: &str) -> AddTask {
 fn set_parked(status: Option<&str>, trigger: Option<&str>) -> SetStatus {
     SetStatus {
         defers: "Parked".to_string(),
+        blocks: "Obstructed".to_string(),
         initial: "Backlog".to_string(),
         ..set(status, trigger)
     }
@@ -1344,6 +1349,7 @@ fn test_a_command_without_its_statuses_is_refused() {
         (
             AddTask {
                 defers: String::new(),
+                blocks: String::new(),
                 ..add("Ship it")
             }
             .into(),
@@ -1360,6 +1366,7 @@ fn test_a_command_without_its_statuses_is_refused() {
         (
             SetStatus {
                 defers: String::new(),
+                blocks: String::new(),
                 ..status("Done", "")
             }
             .into(),
@@ -2186,4 +2193,146 @@ fn not_its_stream() -> String {
         key: String::new(),
     };
     refused.code().to_string()
+}
+
+// ---------------------------------------------------------------- Blocked
+//
+// `blocks` is a second status entered only with a trigger (the blocker),
+// the trigger riding the same field as a revive condition does.
+
+const BLOCKED: &str = "Blocked";
+
+#[test]
+fn test_blocking_without_a_blocker_is_refused_by_a_set_and_by_an_add() {
+    let mut task = Task::added("Ship it");
+    let refusal = task.refusal(status(BLOCKED, ""));
+    assert_eq!(said_of(&refusal), said(&TaskRejection::BlockerRequired));
+    assert_eq!(said_of(&refusal).0, code!("blocker-required"));
+    assert_eq!(task.state().status, TO_DO);
+
+    let refusal = Task::new().refusal(AddTask {
+        status: Some(BLOCKED.to_string()),
+        ..add("Ship it")
+    });
+    assert_eq!(said_of(&refusal), said(&TaskRejection::BlockerRequired));
+}
+
+#[test]
+fn test_blocking_with_a_blocker_records_it_and_the_status_to_return_to() {
+    let mut task = Task::added("Ship it");
+    let events = task.run(status(BLOCKED, " waiting on legal ")).unwrap();
+    assert_eq!(
+        events,
+        vec![TaskEvent::StatusChanged(StatusChanged {
+            status: BLOCKED.to_string(),
+            trigger: "waiting on legal".to_string(),
+            at: None,
+            deferred_since: None,
+            prior_status: TO_DO.to_string(),
+        })]
+    );
+    let events = Task::new()
+        .run(AddTask {
+            status: Some(BLOCKED.to_string()),
+            trigger: Some("waiting on legal".to_string()),
+            ..add("Ship it")
+        })
+        .unwrap();
+    let TaskEvent::TaskAdded(added) = &events[0] else {
+        panic!("{events:?}")
+    };
+    assert_eq!(added.status, BLOCKED);
+    assert_eq!(added.trigger, "waiting on legal");
+    assert_eq!(added.prior_status, TO_DO);
+}
+
+#[test]
+fn test_clearing_the_blocker_returns_to_the_status_blocked_from() {
+    let mut task = Task::added("Ship it");
+    task.run(status("In Progress", "")).unwrap();
+    task.run(status(BLOCKED, "waiting on legal")).unwrap();
+    task.run(set(None, Some(""))).unwrap();
+    assert_eq!(task.state().status, "In Progress");
+    assert_eq!(task.state().trigger, "");
+    assert_eq!(
+        task.run(set(Some(BLOCKED), Some(""))),
+        refused(TaskRejection::BlockerRequired),
+        "a clear beside Blocked names no blocker"
+    );
+}
+
+#[test]
+fn test_blocking_again_by_name_keeps_the_blocker_held() {
+    let mut task = Task::added("Ship it");
+    task.run(status(BLOCKED, "waiting on legal")).unwrap();
+    task.run(status(BLOCKED, "")).unwrap();
+    assert_eq!(task.state().trigger, "waiting on legal");
+}
+
+#[test]
+fn test_a_trigger_alone_replaces_the_blocker_of_a_blocked_task_and_defers_any_other() {
+    let mut task = Task::added("Ship it");
+    task.run(status(BLOCKED, "waiting on legal")).unwrap();
+    task.run(set(None, Some("the vendor"))).unwrap();
+    assert_eq!(task.state().status, BLOCKED);
+    assert_eq!(task.state().trigger, "the vendor");
+    assert_eq!(task.state().prior_status, TO_DO);
+
+    let mut other = Task::added("Revisit");
+    other.run(set(None, Some("the release"))).unwrap();
+    assert_eq!(other.state().status, DEFERRED);
+}
+
+#[test]
+fn test_moving_between_blocked_and_deferred_needs_a_trigger_given_and_keeps_the_return_status() {
+    let mut task = Task::added("Ship it");
+    task.run(status(BLOCKED, "waiting on legal")).unwrap();
+    assert_eq!(
+        task.run(status(DEFERRED, "")),
+        refused(TaskRejection::TriggerRequired),
+        "the blocker is not carried over as a revive condition"
+    );
+    task.run(status(DEFERRED, "the release")).unwrap();
+    assert_eq!(task.state().prior_status, TO_DO);
+    assert_eq!(
+        task.run(status(BLOCKED, "")),
+        refused(TaskRejection::BlockerRequired)
+    );
+    task.run(set(None, Some(""))).unwrap();
+    assert_eq!(task.state().status, TO_DO);
+}
+
+#[test]
+fn test_leaving_blocked_by_a_status_clears_the_blocker() {
+    let mut task = Task::added("Ship it");
+    task.run(status(BLOCKED, "waiting on legal")).unwrap();
+    task.run(status("Done", "")).unwrap();
+    assert_eq!(task.state().status, "Done");
+    assert_eq!(task.state().trigger, "");
+}
+
+#[test]
+fn test_a_command_naming_no_blocks_status_is_unresolved() {
+    let refusal = Task::new().refusal(AddTask {
+        blocks: String::new(),
+        ..add("Ship it")
+    });
+    assert_eq!(
+        said_of(&refusal),
+        said(&TaskRejection::Unresolved {
+            field: "blocks".to_string()
+        })
+    );
+}
+
+#[test]
+fn test_a_trigger_with_a_status_that_parks_nothing_is_still_refused_naming_defers() {
+    let mut task = Task::added("Ship it");
+    assert_eq!(
+        task.run(set(Some("Done"), Some("later"))),
+        refused(TaskRejection::TriggerWithStatus {
+            status: "Done".to_string(),
+            defers: DEFERRED.to_string(),
+        })
+    );
 }

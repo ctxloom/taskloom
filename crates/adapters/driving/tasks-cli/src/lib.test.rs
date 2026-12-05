@@ -7,14 +7,15 @@ use std::path::PathBuf;
 
 presentation::english_for!(&[crate::EN_US.1]);
 
+use crate::CliError;
 use coded_diagnostic::{code, Diagnostic, Report};
 use tasks_application::{
     AppError, Details, Finding, Hidden, ImportReport, ImportRequest, ImportService, LintReport,
-    ListQuery, Listing, NewNote, NewTask, Note, NoteEdit, NoteRemoval, PermitChange, PermitList,
-    PermitService, Permitted, PriorityNote, PriorityWarning, Project, ProjectImport, Reach, Row,
-    RuleFinding, SchemaService, SchemaSummary, Scope, ShowQuery, StatusChange, StatusInfo,
-    Statuses, Summary, TagChange, TagCount, TargetSummary, Task, TaskService, TextEdit, Violation,
-    Vocabulary, Written,
+    ListQuery, Listing, MergeRequest, MergeService, Merged, Merging, NewNote, NewTask, Note,
+    NoteEdit, NoteRemoval, Outcome, PermitChange, PermitList, PermitService, Permitted,
+    PriorityNote, PriorityWarning, Project, ProjectImport, Reach, Row, RuleFinding, SchemaService,
+    SchemaSummary, Scope, ShowQuery, StatusChange, StatusInfo, Statuses, Summary, TagChange,
+    TagCount, TargetSummary, Task, TaskService, TextEdit, Violation, Vocabulary, Written,
 };
 #[cfg(feature = "purge")]
 use tasks_application::{PruneRequest, PruneService, Pruning};
@@ -99,6 +100,8 @@ struct Fake {
     prunes: Vec<PruneRequest>,
     #[cfg(feature = "purge")]
     pruning: Option<Result<Pruning, AppError>>,
+    merges: Vec<MergeRequest>,
+    merging: Option<Result<Merging, AppError>>,
     permits: Vec<PermitChange>,
     revokes: Vec<PermitChange>,
     permitted: Option<Result<Permitted, AppError>>,
@@ -212,6 +215,13 @@ impl PruneService for Fake {
     async fn prune(&mut self, request: PruneRequest) -> Result<Pruning, AppError> {
         self.prunes.push(request);
         self.pruning.clone().expect("a prune answer scripted")
+    }
+}
+
+impl MergeService for Fake {
+    async fn merge(&mut self, request: MergeRequest) -> Result<Merging, AppError> {
+        self.merges.push(request);
+        self.merging.clone().expect("a merge answer scripted")
     }
 }
 
@@ -512,7 +522,7 @@ fn test_add_passes_a_flag_given_empty_on_as_given() {
     assert_eq!(added.tags, [""]);
 }
 
-// CTXLOOM_SESSION_HARP set empty is unset, as an empty variable of the
+// CTXLOOM_SESSION set empty is unset, as an empty variable of the
 // environment is: no session, never an empty one.
 #[test]
 fn test_add_in_an_empty_session_is_added_in_none() {
@@ -1504,7 +1514,7 @@ fn test_statuses_are_a_line_each_or_gos_array() {
     );
     assert_eq!(
         ran.out,
-        "0\tIn Progress\n1\tDeferred\trequires-trigger\n2\tDone\tterminal\n3\tBlocked\n"
+        "0\tIn Progress\n1\tDeferred\trequires-trigger\n2\tDone\tterminal\n3\tBlocked\trequires-trigger\n"
     );
     assert_eq!(ran.err, "", "no project: the defaults, nothing to say");
     let ran = run_on(&mut fake, false, &["manage", "schema", "statuses", "list"]);
@@ -2624,7 +2634,7 @@ fn test_a_format_no_command_speaks_is_presentation_s_code_in_json() {
         envelope,
         serde_json::json!({
             "code": "presentation-unknown-format",
-            "args": {"value": "yaml"},
+            "args": {"known": "text or json", "value": "yaml"},
             "message": "the format yaml is not one of text or json",
         })
     );
@@ -3900,4 +3910,166 @@ fn test_the_loadout_carries_the_area_question_for_the_init_interview() {
         .map(|l| l.trim().split(':').next().unwrap())
         .collect();
     assert_eq!(keys, ["setup_guidance", "questions"]);
+}
+
+// ------------------------------------------------------------ import
+
+fn merging(applied: bool, tasks: &[(&str, Outcome, usize)]) -> Merging {
+    Merging {
+        source: Project {
+            id: "brisk-tall-oak".to_string(),
+            root: None,
+            store: PathBuf::from("/home/.ctxloom/projects/brisk-tall-oak/state.db"),
+        },
+        target: Some(Project {
+            id: "jolly-mute-magma".to_string(),
+            root: Some("/work/tree".to_string()),
+            store: PathBuf::from("/home/.ctxloom/projects/jolly-mute-magma/state.db"),
+        }),
+        applied,
+        tasks: tasks
+            .iter()
+            .map(|(harp, outcome, events)| Merged {
+                harp_id: harp.to_string(),
+                outcome: *outcome,
+                events: *events,
+                differs: match outcome {
+                    Outcome::Conflict => vec!["status", "text"],
+                    _ => Vec::new(),
+                },
+            })
+            .collect(),
+        dead_letters: Vec::new(),
+    }
+}
+
+#[test]
+fn test_import_asks_for_a_report_unless_yes_and_a_dry_run_beats_yes() {
+    let mut fake = Fake {
+        merging: Some(Ok(merging(false, &[("swift-amber", Outcome::Added, 2)]))),
+        ..Fake::default()
+    };
+    let ran = run_on(
+        &mut fake,
+        false,
+        &["--project", "pinned", "tasks", "import", "brisk-tall-oak"],
+    );
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(
+        fake.merges,
+        [MergeRequest {
+            project: Some("pinned".to_string()),
+            source: "brisk-tall-oak".to_string(),
+            apply: false,
+        }]
+    );
+    assert!(
+        ran.err
+            .contains("taskloom tasks import brisk-tall-oak --yes"),
+        "{}",
+        ran.err
+    );
+    let doc: serde_json::Value = serde_json::from_str(&ran.out).unwrap();
+    assert_eq!(doc["applied"], false);
+    assert_eq!(doc["tasks_added"], 1);
+    assert_eq!(doc["events_applied"], 2);
+    assert_eq!(doc["tasks"][0]["outcome"], "added");
+
+    run_on(
+        &mut fake,
+        false,
+        &["tasks", "import", "brisk-tall-oak", "--yes"],
+    );
+    run_on(
+        &mut fake,
+        false,
+        &["tasks", "import", "brisk-tall-oak", "--yes", "--dry-run"],
+    );
+    let applies: Vec<bool> = fake.merges.iter().map(|m| m.apply).collect();
+    assert_eq!(applies, [false, true, false]);
+}
+
+#[test]
+fn test_import_under_detailed_exitcode_is_17_when_a_report_would_change_and_16_when_not() {
+    let mut fake = Fake {
+        merging: Some(Ok(merging(false, &[("swift-amber", Outcome::Added, 1)]))),
+        ..Fake::default()
+    };
+    let ran = run_on(
+        &mut fake,
+        false,
+        &["--detailed-exitcode", "tasks", "import", "brisk-tall-oak"],
+    );
+    assert_eq!(ran.code, 17, "{}", ran.err);
+    fake.merging = Some(Ok(merging(false, &[("swift-amber", Outcome::Already, 0)])));
+    let ran = run_on(
+        &mut fake,
+        false,
+        &["--detailed-exitcode", "tasks", "import", "brisk-tall-oak"],
+    );
+    assert_eq!(ran.code, 16, "{}", ran.err);
+}
+
+#[test]
+fn test_import_with_a_conflict_prints_the_report_then_is_refused_48() {
+    let mut fake = Fake {
+        merging: Some(Ok(merging(
+            true,
+            &[
+                ("swift-amber", Outcome::Conflict, 0),
+                ("calm-otter", Outcome::Added, 1),
+            ],
+        ))),
+        ..Fake::default()
+    };
+    let ran = run_on(
+        &mut fake,
+        false,
+        &["tasks", "import", "brisk-tall-oak", "--yes"],
+    );
+    assert_eq!(ran.code, 48, "{}", ran.err);
+    let doc: serde_json::Value = serde_json::from_str(&ran.out).unwrap();
+    assert_eq!(doc["tasks_conflicting"], 1);
+    assert_eq!(
+        doc["tasks"][0]["differs"],
+        serde_json::json!(["status", "text"])
+    );
+    let envelope: serde_json::Value =
+        serde_json::from_str(&ran.err[ran.err.find('{').unwrap()..]).unwrap();
+    assert_eq!(
+        envelope["code"],
+        CliError::ImportConflicts { count: 1 }.code()
+    );
+    assert_eq!(envelope["args"]["count"], 1);
+}
+
+#[test]
+fn test_import_in_text_says_the_counts_and_each_task_but_the_ones_already_there() {
+    let mut fake = Fake {
+        merging: Some(Ok(merging(
+            true,
+            &[
+                ("swift-amber", Outcome::Added, 2),
+                ("calm-otter", Outcome::Already, 0),
+                ("brisk-owl", Outcome::Ahead, 0),
+            ],
+        ))),
+        ..Fake::default()
+    };
+    let ran = run_on(
+        &mut fake,
+        true,
+        &["tasks", "import", "brisk-tall-oak", "--yes"],
+    );
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert!(
+        ran.out.starts_with(
+            "Imported from brisk-tall-oak: 1 added, 0 extended, 1 already there, 1 ahead"
+        ),
+        "{}",
+        ran.out
+    );
+    assert!(ran.out.contains("swift-amber  added"), "{}", ran.out);
+    assert!(ran.out.contains("brisk-owl"), "{}", ran.out);
+    assert!(!ran.out.contains("calm-otter"), "{}", ran.out);
 }

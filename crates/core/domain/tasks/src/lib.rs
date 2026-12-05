@@ -346,7 +346,7 @@ struct Added {
 /// status, `defers` with no trigger, or a trigger with another status.
 fn added(add: &AddTask) -> Result<Added, TaskRejection> {
     let text = required_text(&add.text)?;
-    let statuses = statuses(&add.defers, &add.initial)?;
+    let statuses = statuses(&add.defers, &add.blocks, &add.initial)?;
     let status = valid_status(add.status.as_deref())?;
     let trigger = present(add.trigger.as_deref(), "trigger")?;
     let origin_session = present(add.origin_session.as_deref(), "origin_session")?;
@@ -355,19 +355,19 @@ fn added(add: &AddTask) -> Result<Added, TaskRejection> {
         (None, None) => statuses.initial.to_string(),
         (Some(status), _) => status,
     };
-    let deferred = status == statuses.defers;
-    if trigger.is_some() && !deferred {
+    let parked = statuses.parks(&status);
+    if trigger.is_some() && !parked {
         return Err(statuses.trigger_with(status));
     }
-    if deferred && trigger.is_none() {
-        return Err(TaskRejection::TriggerRequired);
+    if parked && trigger.is_none() {
+        return Err(statuses.required(&status));
     }
     Ok(Added {
         text,
         status,
         trigger: trigger.unwrap_or_default(),
         origin_session: origin_session.unwrap_or_default(),
-        prior_status: match deferred {
+        prior_status: match parked {
             true => statuses.initial.to_string(),
             false => String::new(),
         },
@@ -375,14 +375,30 @@ fn added(add: &AddTask) -> Result<Added, TaskRejection> {
 }
 
 /// The statuses a command carries, which rule what it does: `defers`, the
-/// status a trigger defers a task to, the one that needs a trigger; and
-/// `initial`, a task's status when none is given.
+/// status a trigger defers a task to, which needs a trigger; `blocks`, the
+/// status entered with a blocker, which needs one too; and `initial`, a
+/// task's status when none is given.
 struct Statuses<'a> {
     defers: &'a str,
+    blocks: &'a str,
     initial: &'a str,
 }
 
 impl Statuses<'_> {
+    /// Whether `status` is one a task holds a trigger exactly while in:
+    /// `defers` or `blocks`.
+    fn parks(&self, status: &str) -> bool {
+        status == self.defers || status == self.blocks
+    }
+
+    /// The refusal of entering `status`, a parking one, with no trigger.
+    fn required(&self, status: &str) -> TaskRejection {
+        match status == self.blocks {
+            true => TaskRejection::BlockerRequired,
+            false => TaskRejection::TriggerRequired,
+        }
+    }
+
     /// The refusal of a trigger given with `status`, which is not `defers`.
     fn trigger_with(&self, status: String) -> TaskRejection {
         TaskRejection::TriggerWithStatus {
@@ -394,7 +410,11 @@ impl Statuses<'_> {
 
 /// A command's `defers` and `initial`, trimmed: refused when either is
 /// empty, since decide names no status to fall back on.
-fn statuses<'a>(defers: &'a str, initial: &'a str) -> Result<Statuses<'a>, TaskRejection> {
+fn statuses<'a>(
+    defers: &'a str,
+    blocks: &'a str,
+    initial: &'a str,
+) -> Result<Statuses<'a>, TaskRejection> {
     let resolved = |status: &'a str, field: &str| match status.trim() {
         "" => Err(TaskRejection::Unresolved {
             field: field.to_string(),
@@ -403,6 +423,7 @@ fn statuses<'a>(defers: &'a str, initial: &'a str) -> Result<Statuses<'a>, TaskR
     };
     Ok(Statuses {
         defers: resolved(defers, "defers")?,
+        blocks: resolved(blocks, "blocks")?,
         initial: resolved(initial, "initial")?,
     })
 }
@@ -430,7 +451,7 @@ struct Change<'a> {
 /// trigger, with a reserved status, a trigger with a status other than
 /// `defers`, or a clearing with `defers`.
 fn changed(set: &SetStatus) -> Result<Change<'_>, TaskRejection> {
-    let statuses = statuses(&set.defers, &set.initial)?;
+    let statuses = statuses(&set.defers, &set.blocks, &set.initial)?;
     let status = valid_status(set.status.as_deref())?;
     let trigger = match set.trigger.as_deref() {
         None => Trigger::Kept,
@@ -439,11 +460,11 @@ fn changed(set: &SetStatus) -> Result<Change<'_>, TaskRejection> {
     };
     match (&status, &trigger) {
         (None, Trigger::Kept) => return Err(TaskRejection::StatusRequired),
-        (Some(status), Trigger::Set(_)) if status != statuses.defers => {
+        (Some(status), Trigger::Set(_)) if !statuses.parks(status) => {
             return Err(statuses.trigger_with(status.clone()))
         }
-        (Some(status), Trigger::Cleared) if status == statuses.defers => {
-            return Err(TaskRejection::TriggerRequired)
+        (Some(status), Trigger::Cleared) if statuses.parks(status) => {
+            return Err(statuses.required(status))
         }
         _ => {}
     }
@@ -465,33 +486,41 @@ struct Moved {
 /// (a trigger cleared that the task does not hold). Refused when it defers
 /// the task with no trigger, given or held.
 fn moved(held: &TaskState, change: &Change<'_>) -> Result<Option<Moved>, TaskRejection> {
-    let defers = change.statuses.defers;
-    let was_deferred = held.status == defers;
-    // The status a task deferred now returns to: the one it was deferred
-    // from, kept while it stays deferred.
-    let to_return_to = || match was_deferred {
+    let statuses = &change.statuses;
+    let was_parked = statuses.parks(&held.status);
+    // The status a task parked now returns to: the one it was parked
+    // from, kept while it stays parked (in either parking status).
+    let to_return_to = || match was_parked {
         true => held.prior_status.clone(),
         false => held.status.clone(),
     };
-    let deferring = |trigger: String| Moved {
-        status: defers.to_string(),
+    let parking = |status: &str, trigger: String| Moved {
+        status: status.to_string(),
         trigger,
         prior_status: to_return_to(),
     };
     let after = match (&change.status, &change.trigger) {
-        (_, Trigger::Set(trigger)) => deferring(trigger.clone()),
+        // A trigger alone on a parked task replaces the one held and keeps
+        // the status; on any other task it defers it.
+        (None, Trigger::Set(trigger)) if was_parked => parking(&held.status, trigger.clone()),
+        (None, Trigger::Set(trigger)) => parking(statuses.defers, trigger.clone()),
+        (Some(status), Trigger::Set(trigger)) => parking(status, trigger.clone()),
         (None, Trigger::Cleared) if held.trigger.is_empty() => return Ok(None),
-        // A task holds a trigger only while it is Deferred, so clearing
-        // one it holds returns it to the status it was deferred from.
+        // A task holds a trigger only while parked, so clearing one it
+        // holds returns it to the status it was parked from.
         (status, Trigger::Cleared) => Moved {
             status: status.clone().unwrap_or_else(|| held.prior_status.clone()),
             trigger: String::new(),
             prior_status: String::new(),
         },
-        (Some(status), Trigger::Kept) if status == defers => match held.trigger.as_str() {
-            "" => return Err(TaskRejection::TriggerRequired),
-            trigger => deferring(trigger.to_string()),
-        },
+        // The trigger held belongs to the status that was entered with it:
+        // it is kept for the same status, never carried to the other.
+        (Some(status), Trigger::Kept) if statuses.parks(status) => {
+            match held.status == *status && !held.trigger.is_empty() {
+                true => parking(status, held.trigger.clone()),
+                false => return Err(statuses.required(status)),
+            }
+        }
         (Some(status), Trigger::Kept) => Moved {
             status: status.clone(),
             trigger: String::new(),

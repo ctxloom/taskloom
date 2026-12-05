@@ -6,6 +6,8 @@ gave-up = gave up after { $attempts } attempts: { $error }
 harps-exhausted = no free task id after { $attempts } tries
 vanished = task { $harp_id } was written but cannot be read back
 no-project = there is no project here yet, so no task to change
+import-no-source = no project store is named { $source }: give the id of a project that has tasks, or the path to its state.db
+import-same-project = { $project } is this project: there is nothing to import from it
 no-jsonl-log = Go taskloom has no task log for project { $project }
 unknown-status-class = { $status } is no status class (the classes are { $classes }): '@' is reserved for them, so no status starts with it
 unknown-sort = { $sort } is no sort: the only one is priority
@@ -45,6 +47,7 @@ tag-query-unknown-virtual = { $scope ->
    *[query] the tag query { $query } has the atom { $atom }, which is
 } not a virtual tag: { $name } is not one of the names the taskloom namespace holds ({ $valid })
 lint-rule = { $tags }: { $rule } ({ $args })
+lint-no-blocker = a { $status } task records no blocker: what it is waiting on
 lint-formula-enum = { $facet } on { $target } references the placeholder { $placeholder }, but { $value } is not one of { $reference }'s declared enum values: { $members }
 prune-no-status = a prune needs at least one status to select by: an empty status set is never read as every status
 prune-age-required = a prune needs an age: an offset like 30d, or a date like 2026-01-01

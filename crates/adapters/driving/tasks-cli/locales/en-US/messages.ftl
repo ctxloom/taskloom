@@ -3,6 +3,7 @@
 # variables are its args.
 
 output = cannot write the output: { $ext_err_txt }
+import-conflicts = { $count } task(s) changed in both projects were left as they are in this one; the rest was imported (listed above)
 import-incomplete = not everything was imported: { $stopped } projects stopped, { $lost } records not imported
 usage = { $ext_err_txt }
 project = project { $root } ({ $id })

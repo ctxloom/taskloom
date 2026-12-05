@@ -3,7 +3,9 @@
 # (gates/gates.just). No git hook runs mutation; `mutants-push` and
 # `mutants-staged` judge a change's diff by hand, and this pass catches what
 # has drifted under them. Set up as ci.yml's
-# linux job is, plus cargo-mutants.
+# linux job is, plus cherenkov (on PATH, with gdb 14 or later), from the shared
+# setup-cherenkov action; with no cherenkov the pass FAILS on
+# `_require-cherenkov`, closed, never a pass.
 #
 # Every action is pinned to a commit, its release in the comment; every tool
 # to a version.
@@ -21,7 +23,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: never
-  TOOLS: just@1.40.0,cargo-mutants@26.2.0
+  TOOLS: just@1.40.0
   PROTOC_VERSION: "21.12"
 
 jobs:
@@ -44,7 +46,10 @@ jobs:
         with:
           tool: ${{ env.TOOLS }}
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-      - run: just mutants-all
+      - uses: ctxloom/ci/.github/actions/setup-versionator@794a6b416ea5e5bbf3ee8d04fbbaf06f3fb6ef03 # main 2026-11-29
+      - uses: ctxloom/ci/.github/actions/setup-cherenkov@794a6b416ea5e5bbf3ee8d04fbbaf06f3fb6ef03 # main 2026-11-29
+      # A mutation run is of the plain flavour; the local default is purge.
+      - run: TASKLOOM_FLAVOUR=plain just mutants-all
       - name: The gate's log and surviving mutants
         if: always()
         run: |

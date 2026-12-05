@@ -118,6 +118,7 @@ fn add(store: &MemoryStore, harp: &str, id: u8) {
         tags: Vec::new(),
         origin_session: None,
         defers: tasks::DEFERRED.to_string(),
+        blocks: "Blocked".to_string(),
         initial: tasks::TO_DO.to_string(),
     };
     commit(store, harp, add.into(), id);

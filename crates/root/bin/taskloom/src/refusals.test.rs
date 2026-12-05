@@ -19,6 +19,7 @@ struct Golden {
     message: &'static str,
 }
 
+#[allow(clippy::too_many_lines, reason = "a table of one row a refusal")]
 fn goldens() -> Vec<Golden> {
     let none = || json!({});
     vec![
@@ -35,6 +36,13 @@ fn goldens() -> Vec<Golden> {
             code: "tasks-trigger-required",
             envelope_args: none(),
             message: "a Deferred task needs a trigger: the condition that should revive it",
+        },
+        Golden {
+            args: &["tasks", "set", "{harp}", "--status", "Blocked"],
+            exit: 48,
+            code: "tasks-blocker-required",
+            envelope_args: none(),
+            message: "a Blocked task needs a blocker: what it is waiting on",
         },
         Golden {
             args: &["tasks", "add", "x", "--status", "@open"],
@@ -98,6 +106,13 @@ fn goldens() -> Vec<Golden> {
             code: "tasks-schema-tag-required",
             envelope_args: none(),
             message: "a schema declaration needs at least one tag to add or remove",
+        },
+        Golden {
+            args: &["tasks", "import", "no-such-project"],
+            exit: 48,
+            code: "tasks-application-import-no-source",
+            envelope_args: json!({"source": "no-such-project"}),
+            message: "no project store is named no-such-project: give the id of a project that has tasks, or the path to its state.db",
         },
         Golden {
             args: &["manage", "schema", "declare", "--add", "area:cli", "--yes"],

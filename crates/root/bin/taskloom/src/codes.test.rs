@@ -25,6 +25,10 @@ pub fn text_required() -> String {
     of(&TaskRejection::TextRequired)
 }
 
+pub fn blocker_required() -> String {
+    of(&TaskRejection::BlockerRequired)
+}
+
 pub fn trigger_required() -> String {
     of(&TaskRejection::TriggerRequired)
 }
@@ -141,6 +145,18 @@ pub fn unknown_status_class() -> String {
 }
 
 // ------------------------------------------------------------ the frontends
+
+pub fn task_import_conflicts() -> String {
+    of(&tasks_cli::CliError::ImportConflicts { count: 0 })
+}
+
+pub fn task_import_no_source() -> String {
+    of(&AppError::ImportNoSource { source: none() })
+}
+
+pub fn task_import_same_project() -> String {
+    of(&AppError::ImportSameProject { project: none() })
+}
 
 pub fn import_incomplete() -> String {
     of(&tasks_cli::CliError::Incomplete {

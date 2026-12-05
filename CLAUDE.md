@@ -60,7 +60,11 @@ tasks-application is the example:
   `prune.rs` (`Pruner`), `permit.rs` (`Permitting`), `watch.rs`
   (`Watching`: the identity, the change token and a read of the task
   streams from per-stream positions), `schema.rs`
-  (the schema stream and its reads), and `import.rs` (`Importer`, a
+  (the schema stream and its reads), `merge.rs` (`MergeService`, `tasks
+  import`: one project's task streams judged page by page against another's
+  by the folded task each page leaves, then the new pages replayed as
+  commands at their recorded instants under ids derived from the source;
+  `docs/plans/task-import.md`), and `import.rs` (`Importer`, a
   service of its own: only it holds the JSONL logs). A unit borrows its
   ports from the service for one call; its `impl` names only the bounds
   it needs.
@@ -340,10 +344,10 @@ push order, and `just dev::pins-check` (pre-commit) and `just
 dev::pins-reachable` (pre-push) refuse a path-based commit and a pin that is
 not on its remote. This replaces the former `.cargo/local-deps.toml` copy.
 
-The angzarr pins are one commit of one repository, 1d999d0 of
+The angzarr pins are one commit of one repository, 2c99224 of
 github.com/angzarr-io/angzarr (main, the wire-versioning merge: ports, yaml, store-transfer, embedded and its
 router, angzarr-build). The generic substrate is rust-support's, every crate
-at one full commit, dcb930d: `coded-diagnostic`, `presentation`, `os`,
+at one full commit, 72bb67a: `coded-diagnostic`, `presentation`, `os`,
 `file-system`, `file-lock`, `cli-support`, `exit-code` and `duration-text`.
 They move together; the lock holds one of each.
 
@@ -465,15 +469,43 @@ tombstone (the list projection, the watch) and the vocabulary (`PruneRefusal`,
 the prune notices and their catalog messages, which every flavour's one
 catalog holds: coded-diagnostic builds a catalog from one text per crate).
 
-`TASKLOOM_FLAVOUR=purge just <build|lint|test|test-pkg|install>` runs a gate
-in the purge flavour (`--features purge`, and `feature_rules` for the test
-run); the default is `plain`. CI runs every suite in both (`.github/
+THE LOCAL DEFAULT IS `purge` (owner ruling 2026-11-27): `just
+<build|lint|test|test-pkg>` build and test `--features purge` (and
+`feature_rules` for the test run); `TASKLOOM_FLAVOUR=plain just <...>` runs a
+gate in the plain flavour, which locally is for a diff that touches the
+purge/plain split (build-flavours: tests are built with purge by default and
+the plain flavour is tested on the purge diff). CI runs every suite in both (`.github/
 workflows/ci.yml`). The binary's acceptance tests build the binary they run
 with the flavour's feature (`main.test.rs`'s `binary()`), and
 `test_the_default_build_has_no_prune_verb` holds the default build to having
-none. Mutation runs are of the default flavour (gates.just refuses a feature
-rule there). There is no release machinery in this repository: `just
-install` installs the flavour asked for.
+none. Mutation runs are of the plain flavour (gates.just refuses a feature
+rule there), so they need `TASKLOOM_FLAVOUR=plain`. There is no release
+machinery in this repository: `just install` installs the flavour asked for,
+purge by default, as plain `taskloom` (no suffix).
+
+## The version is VERSION's, stamped by versionator
+
+`VERSION` (no prefix) and `.versionator.yaml` (prefix `v`,
+`dirty.ignoreUntracked: true`, `updates:` keeping the binary's
+`crates/root/bin/taskloom/Cargo.toml` `package.version` in step) hold it;
+`just show-version`, `set-version <v>`, `bump-patch|minor|major` and `bump`
+change it. The binary's `build.rs` runs versionator (v0.3.0 or newer: `go
+install github.com/benjaminabbitt/versionator@v0.3.0`) and passes the stamp to
+rustc as `TASKLOOM_VERSION_STAMP`, so THE BUILD NEEDS VERSIONATOR ON PATH. The
+stamp is the ctxloom family's one pattern (owner ruling 2026-11-27, a copy of
+ctxloom's `stamp.rs`, `build.rs` and `unstamped.rs`), three forms: `v0.1.0`
+for a TAGGED release (HEAD is the tag `v<VERSION>`, the tree clean);
+`v0.1.0-<ShortHash>` for an untagged clean tree; `v0.1.0-<ShortHash>-
+<YYYYMMDDTHHMMSS>` (the build's UTC time) for a tree with a TRACKED change (an
+untracked file is no change). No `-dirty` word. versionator names no tag, so
+`build.rs` also asks `git tag --points-at HEAD`. `taskloom --version` and
+`taskloom manage version` (text and json) say the stamp, and the binary
+refuses to start with one not of the shape (`taskloom-unstamped`, exit 32).
+Anything that compares versions reads the `MAJOR.MINOR.PATCH[-pre]` alone, not
+the hash or the time (ctxloom's `run_ports::newer`, its probe of this binary).
+CI installs versionator (ctxloom/ci's `setup-versionator`); the mutation
+run is made in a throwaway worktree that keeps `.git`, so a mutant's build
+can stamp.
 
 ## This repository's tasks are in the Rust taskloom
 
@@ -522,33 +554,46 @@ weaken a gate to get through.
    workspace.
 6. **mutants** (no hook; by hand and in scheduled CI): `just mutants-push`
    mutation-tests what each ref given on stdin, as git's pre-push refs,
-   adds (`cargo mutants --in-diff` over the diff from the
+   adds with Cherenkov (debugger-driven mutation testing,
+   `~/.cargo/bin/cherenkov`, gdb 14 or later; owner ruling 2026-11-27, the
+   shape angzarr's gate has) over the non-test `.rs` files changed from the
    remote's tip of that ref, or for a new branch from its merge base with
-   the default branch, to the commit pushed), holding new logic to its
+   the default branch, to the commit pushed, holding new logic to its
    tier: every
    hand-written tier (domain, read models, ports, application and adapters)
    90% or more; the composition root is listed but not held (the justfile's
    `mutation_thresholds` has every tier); the generated wire code is
    excluded (`.cargo/mutants.toml`). Each mutant runs only its own crate's
-   tests (`test_workspace = false`), under `cargo test`: a dependent's
-   tests, the binary's acceptance tests included, kill nothing, so a crate
-   kills its own mutants. A mutant judged equivalent or untestable gets
+   tests (`--test-workspace false`, under libtest's `cargo test` in the
+   debugger): a dependent's tests, the binary's acceptance tests included,
+   kill nothing, so a crate kills its own mutants. The run is scoped BY
+   FILE, a `-f` for each changed file, never `--in-diff` (seen to mutate
+   files outside its diff): `_cherenkov-judge` converts Cherenkov's events
+   with `gates/cherenkov-outcomes.sh` (killed is caught, timeout counts
+   killed; survived, `not-called` and `not-reached` are missed; unviable and
+   `unsupported` count neither way, the latter listed and said) and FAILS,
+   never passes, on a mutant judged outside the changed files (exit 5), an
+   `error` or unknown verdict (1), a tree changed beyond `target/` (7), a
+   changed file planned by `cherenkov plan` but not by the run (8, not
+   built), a red baseline (4), a Cherenkov that fails before a verdict (1) or
+   one missing from PATH. `*.test.rs` is excluded by `.cargo/mutants.toml`;
+   its conversion's self-test is `scripts/cherenkov-outcomes.selftest.sh`. A mutant judged equivalent or untestable gets
    `#[cfg_attr(test, mutants::skip)]` on its function, with `mutants` a
    dev-dependency (`mutants.workspace = true`, so nothing new is linked)
    and a one-line comment above it saying why; never an exclude in
-   `.cargo/mutants.toml` or a lowered threshold. cargo mutants runs in a
+   `.cargo/mutants.toml` or a lowered threshold. Cherenkov runs in a
    session of its own (`setsid`), and whatever it leaves running (a
    process a test spawned whose stop a mutant broke) is killed and named
-   in the gate's log; the verdict does not change. The last run's mutants.out (each
-   mutant's log, outcomes.json) is kept in target/logs/mutants-push/. Red
+   in the gate's log; the verdict does not change. The last run's events and converted mutants.out (outcomes.json,
+   missed.txt) are kept in target/logs/mutants-push/. Red
    tests fail it on every branch (no mutant can be judged against failing
    tests), as does a run that found mutants and tested fewer, and a run
    that found mutants and judged none of them at all (every one unviable):
    a mutation run that judged nothing has shown nothing. A tier all
    unviable beside one that judged passes, its row saying "none judged"
    (ctxloom rulings 120, 124: the whole run's rule). The verdict is
-   `_mutants-verdict` in `gates/gates.just`, inline jq over cargo-mutants'
-   `outcomes.json` (`outcomes[]`, `total_mutants`) and its exit code, no
+   `_mutants-verdict` in `gates/gates.just`, inline jq over the converted
+   `outcomes.json` (cargo-mutants' shape) (`outcomes[]`, `total_mutants`) and its exit code, no
    log read; its self-test is `scripts/mutants-verdict.selftest.sh` (`just
    selftest`). No feature rule reaches a mutation run: every mutation
    recipe refuses a non-empty `feature_rules`, and a crate whose tests need
@@ -558,8 +603,8 @@ weaken a gate to get through.
    hand, before committing, and `just mutants-all` over the whole workspace
    at HEAD (the full pass; weekly in CI, `.github/workflows/mutation.yml`).
    `just mutants-purge BASE` is the purge flavour's own mutation run (owner's
-   ruling, 2026-11-27: not a step of any gate, CI or the close-out): `cargo
-   mutants --features purge --in-diff` over BASE..HEAD, limited to the files
-   `scripts/purge-files.sh` lists (non-test files with `cfg(feature =
+   ruling, 2026-11-27: not a step of any gate, CI or the close-out): Cherenkov
+   with `--features=purge` over the files of BASE..HEAD that
+   `scripts/purge-files.sh` lists, in HEAD's tree checked out alone (non-test files with `cfg(feature =
    "purge")` and the modules they gate), judged by `_mutants-verdict` as the
-   rest; `just mutants-purge BASE --list` lists the mutants only.
+   rest (it takes no extra argument now: `cherenkov plan` lists mutants).

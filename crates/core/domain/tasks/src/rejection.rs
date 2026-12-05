@@ -22,6 +22,8 @@ pub enum TaskRejection {
     StatusReserved { status: String },
     /// Deferred without a revive trigger, given or already held.
     TriggerRequired,
+    /// Blocked without a blocker, given or already held.
+    BlockerRequired,
     /// A retag with no tag once trimmed.
     TagRequired,
     /// A field given blank (`field` names it as the wire does: `status`,
@@ -59,6 +61,7 @@ impl Diagnostic for TaskRejection {
             TaskRejection::StatusRequired => code!("status-required"),
             TaskRejection::StatusReserved { .. } => code!("status-reserved"),
             TaskRejection::TriggerRequired => code!("trigger-required"),
+            TaskRejection::BlockerRequired => code!("blocker-required"),
             TaskRejection::TagRequired => code!("tag-required"),
             TaskRejection::Blank { .. } => code!("blank"),
             TaskRejection::TriggerWithStatus { .. } => code!("trigger-with-status"),
@@ -109,6 +112,7 @@ pub fn diagnostic_samples() -> Vec<Box<dyn Diagnostic>> {
             status: "@open".to_string(),
         }),
         Box::new(TaskRejection::TriggerRequired),
+        Box::new(TaskRejection::BlockerRequired),
         Box::new(TaskRejection::TagRequired),
         Box::new(TaskRejection::Blank {
             field: "trigger".to_string(),

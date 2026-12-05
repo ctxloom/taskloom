@@ -187,7 +187,7 @@ pub struct LinkArgs {
 pub struct Settings {
     /// Text, or JSON (one document).
     pub format: Format,
-    /// CTXLOOM_SESSION_HARP: the session the stamp-plan hook records.
+    /// CTXLOOM_SESSION's harp: the session the stamp-plan hook records.
     pub session: String,
     /// The program's name: every diagnostic's prefix.
     pub prog: &'static str,
@@ -222,8 +222,9 @@ fn report(
     err: &mut dyn Write,
 ) -> io::Result<()> {
     match settings.format {
-        Format::Json => presentation::write_json(err, &catalog.envelope(error)),
         Format::Text => writeln!(err, "{}: {}", settings.prog, catalog.message(error)),
+        // Format is non_exhaustive; JSON is the one other format here.
+        _ => presentation::write_json(err, &catalog.envelope(error)),
     }
 }
 

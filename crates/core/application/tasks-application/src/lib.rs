@@ -35,6 +35,7 @@ mod error;
 mod import;
 mod lint;
 mod lists;
+mod merge;
 mod permit;
 mod priority;
 mod project;
@@ -105,6 +106,7 @@ pub use import::{
     ImportReport, ImportRequest, ImportService, Importer, Lost, NoJsonlLog, ProjectImport, Why,
 };
 pub use lint::{Finding, LintReport, Violation};
+pub use merge::{is_path, page_command_id, MergeRequest, MergeService, Merged, Merging, Outcome};
 pub use permit::{PermitChange, PermitList, PermitService, Permitted};
 pub use ports::Timestamp;
 pub use ports::{NamespacePermit, Project, TagPermits};

@@ -107,6 +107,7 @@ impl Admitted {
             tags: Vec::new(),
             origin_session,
             defers: view::DEFERS.to_string(),
+            blocks: view::BLOCKS.to_string(),
             initial: view::INITIAL.to_string(),
         };
         tasks::check(&template.clone().into()).map_err(|r| rejected(&r))?;

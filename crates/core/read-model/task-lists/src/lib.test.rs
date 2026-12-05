@@ -125,6 +125,7 @@ fn add(harp: &str, text: &str) -> AddTask {
         tags: Vec::new(),
         origin_session: None,
         defers: tasks::DEFERRED.to_string(),
+        blocks: "Blocked".to_string(),
         initial: tasks::TO_DO.to_string(),
     }
 }
@@ -135,6 +136,7 @@ fn status(status: &str, trigger: &str) -> SetStatus {
         status: given(status),
         trigger: given(trigger),
         defers: tasks::DEFERRED.to_string(),
+        blocks: "Blocked".to_string(),
         initial: tasks::TO_DO.to_string(),
     }
 }

@@ -286,3 +286,25 @@ fn test_each_finding_names_its_args() {
         ]
     );
 }
+
+#[test]
+fn test_a_blocked_task_with_no_blocker_is_a_finding_and_one_with_a_blocker_is_not() {
+    let mut bare = row("p", "bare-task", &[]);
+    bare.task.status = "Blocked".to_string();
+    let mut held = row("p", "held-task", &[]);
+    held.task.status = "Blocked".to_string();
+    held.task.trigger = "waiting on legal".to_string();
+    let (found, _) = lint(&scan(&[bare, held], &schema(&[])));
+    assert_eq!(
+        found
+            .iter()
+            .map(|v| (v.harp_id.as_str(), &v.finding))
+            .collect::<Vec<_>>(),
+        [(
+            "bare-task",
+            &Finding::NoBlocker {
+                status: "Blocked".to_string()
+            }
+        )]
+    );
+}

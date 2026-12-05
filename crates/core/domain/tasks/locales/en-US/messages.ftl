@@ -10,6 +10,7 @@ text-required = a task needs text
 status-required = a status change needs a status, a trigger, or the trigger cleared
 status-reserved = the status { $status } is not allowed: '@' is reserved for status classes
 trigger-required = a Deferred task needs a trigger: the condition that should revive it
+blocker-required = a Blocked task needs a blocker: what it is waiting on
 tag-required = a retag needs at least one tag
 blank = the { $field } given is blank: give one, or leave it out
 trigger-with-status = a trigger defers the task to { $defers }, so it cannot be given with the status { $status }: give the trigger alone, or the status alone

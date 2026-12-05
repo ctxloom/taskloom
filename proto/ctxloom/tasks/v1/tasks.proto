@@ -76,7 +76,8 @@ message Note {
 // A command that can defer a task carries the statuses that rule it, which
 // the application resolves from the configured taxonomy, so the domain
 // names none: `defers`, the status a trigger defers a task to, the one
-// that needs a trigger; and `initial`, the status a task gets when none is
+// that needs a trigger; `blocks`, the status entered with a blocker, which
+// needs one too; and `initial`, the status a task gets when none is
 // given (and returns to, cleared of the trigger it was added Deferred
 // with). Both are required (refused empty: TaskRejection::Unresolved).
 
@@ -95,6 +96,7 @@ message AddTask {
     refuses: "ctxloom.tasks.v1.StatusReserved"
     refuses: "ctxloom.tasks.v1.TriggerWithStatus"
     refuses: "ctxloom.tasks.v1.TriggerRequired"
+    refuses: "ctxloom.tasks.v1.BlockerRequired"
   };
 
   string harp_id = 1;
@@ -110,6 +112,9 @@ message AddTask {
   optional string origin_session = 6;
   string defers = 7;
   string initial = 8;
+  // The status entered with a blocker, which like `defers` needs a trigger
+  // (the blocker); given with it, a trigger is valid. Required.
+  string blocks = 9;
 }
 
 // Change the task's status, its trigger, or both; at least one is given.
@@ -142,6 +147,7 @@ message SetStatus {
     refuses: "ctxloom.tasks.v1.StatusRequired"
     refuses: "ctxloom.tasks.v1.TriggerWithStatus"
     refuses: "ctxloom.tasks.v1.TriggerRequired"
+    refuses: "ctxloom.tasks.v1.BlockerRequired"
   };
 
   // Given, never blank.
@@ -149,6 +155,10 @@ message SetStatus {
   optional string trigger = 2;
   string defers = 3;
   string initial = 4;
+  // As AddTask.blocks. A trigger alone on a task in `defers` or `blocks`
+  // replaces the one held and keeps the status; moving between the two
+  // needs a trigger given.
+  string blocks = 5;
 }
 
 // Replace the task's text whole.
@@ -427,6 +437,11 @@ message StatusReserved {
 // Deferred without a revive trigger, given or already held: the task's
 // state decides it, so a precondition.
 message TriggerRequired {
+  option (io.angzarr.v1.refusal_status) = REFUSAL_STATUS_FAILED_PRECONDITION;
+}
+
+// Blocked (the `blocks` status) without a blocker, given or already held.
+message BlockerRequired {
   option (io.angzarr.v1.refusal_status) = REFUSAL_STATUS_FAILED_PRECONDITION;
 }
 
