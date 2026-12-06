@@ -382,9 +382,7 @@ pub fn parse<P: Parser>(
                 Exit::OK
             }
             _ => {
-                let usage = CliError::Usage {
-                    detail: e.render().to_string(),
-                };
+                let usage = CliError::usage(&e, PROG);
                 let output = Output::new(PROG, asked_format(&args, context), catalog);
                 let _ = report(usage, &output, out, err);
                 usage_exit(&e)
@@ -631,9 +629,7 @@ fn report(
     err: &mut dyn Write,
 ) -> io::Result<()> {
     match (output.format(), &error) {
-        (Format::Text, CliError::Usage { .. }) => {
-            write!(err, "{}", output.catalog().message(&error))
-        }
+        (Format::Text, CliError::Usage { words, .. }) => write!(err, "{words}"),
         _ => output.failed(&Failure::of(error), out, err),
     }
 }

@@ -170,7 +170,11 @@ pub fn lint_violations() -> String {
 }
 
 pub fn usage() -> String {
-    of(&tasks_cli::CliError::Usage { detail: none() })
+    of(&tasks_cli::CliError::Usage {
+        argument: none(),
+        usage: none(),
+        words: none(),
+    })
 }
 
 pub fn watch_no_project() -> String {

@@ -2317,6 +2317,15 @@ fn test_an_unknown_command_is_a_usage_error_exiting_48() {
     assert!(ran.said().contains("frobnicate"), "{}", ran.said());
 }
 
+#[test]
+fn test_a_usage_error_in_text_is_clap_s_own_words_with_its_usage_block() {
+    let ran = run_on(&mut Fake::default(), true, &["tasks", "list", "--nope"]);
+    assert_eq!(ran.code, 48);
+    assert_eq!(ran.out, "");
+    assert!(ran.said().contains("--nope"), "{}", ran.said());
+    assert!(ran.said().contains("Usage:"), "{}", ran.said());
+}
+
 // ------------------------------------------------------------ output
 
 /// A writer that refuses everything.
@@ -2462,9 +2471,43 @@ fn test_a_usage_error_in_json_is_an_envelope() {
         assert_eq!(ran.err, "", "{args:?}");
         let error = ran.error();
         assert_eq!(error["code"], code!("usage"), "{args:?}");
-        assert_eq!(
-            error["message"], error["ext"]["args"]["ext_err_txt"],
-            "{args:?}"
+    }
+}
+
+/// Clap's own prose, which a consumer of the envelope must never have to
+/// read: its usage block and its pointer to `--help`.
+const CLAP_USAGE_MARKERS: [&str; 3] = ["Usage:", "For more information", "--help"];
+
+#[test]
+fn test_a_usage_error_in_json_is_a_coded_line_naming_the_argument_with_no_usage_block() {
+    for (args, bad) in [
+        (
+            &["--format", "json", "tasks", "list", "--nope"][..],
+            "--nope",
+        ),
+        (&["--format", "json", "frobnicate"][..], "frobnicate"),
+    ] {
+        let ran = run_on(&mut Fake::default(), true, args);
+        assert_eq!(ran.code, 48, "{args:?}");
+        let error = ran.error();
+        assert_eq!(error["code"], code!("usage"), "{args:?}");
+        let message = error["message"].as_str().expect("a message");
+        for marker in CLAP_USAGE_MARKERS {
+            assert!(
+                !message.contains(marker),
+                "{args:?}: the message holds clap's `{marker}`: {message}"
+            );
+        }
+        assert!(!message.starts_with("error: "), "{args:?}: {message}");
+        // The bad argument is an arg of its own, and the expected usage
+        // another, so a consumer reads them rather than a terminal screen.
+        let named = &error["ext"]["args"];
+        assert_eq!(named["argument"], bad, "{args:?}: {named}");
+        let usage = named["usage"].as_str().unwrap_or_default();
+        assert!(usage.contains("taskloom"), "{args:?}: usage arg is {named}");
+        assert!(
+            named.get("ext_err_txt").is_none(),
+            "{args:?}: clap's whole text is still an arg: {named}"
         );
     }
 }

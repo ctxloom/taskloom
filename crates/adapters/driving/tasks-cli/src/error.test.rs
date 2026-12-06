@@ -112,13 +112,26 @@ fn test_each_diagnostic_renders_its_catalog_message_and_displays_as_its_key() {
 }
 
 #[test]
-fn test_a_usage_error_is_clap_s_words() {
+fn test_a_usage_error_carries_clap_s_words_but_says_the_argument_and_usage() {
     let error = CliError::Usage {
-        detail: "error: no\n".to_string(),
+        argument: "--nope".to_string(),
+        usage: "taskloom tasks list".to_string(),
+        words: "error: no\n".to_string(),
     };
-    assert!(matches!(error, CliError::Usage { .. }), "{error:?}");
-    assert_eq!(error.english(), "error: no\n");
-    assert!(matches!(&error.args()[..], [("ext_err_txt", Arg::Str(d))] if d == "error: no\n"));
+    assert!(
+        matches!(&error, CliError::Usage { words, .. } if words == "error: no\n"),
+        "{error:?}"
+    );
+    assert_eq!(
+        error.english(),
+        "the command line is wrong at \"--nope\", which expects taskloom tasks list"
+    );
+    assert!(
+        matches!(&error.args()[..], [("argument", Arg::Str(a)), ("usage", Arg::Str(u))]
+            if a == "--nope" && u == "taskloom tasks list"),
+        "{:?}",
+        error.args()
+    );
 }
 
 #[test]
@@ -171,7 +184,9 @@ fn test_each_error_ends_the_command_by_its_class() {
         (CliError::LintCheckedNothing, 48),
         (
             CliError::Usage {
-                detail: "bad".into(),
+                argument: "bad".into(),
+                usage: "taskloom".into(),
+                words: "bad".into(),
             },
             48,
         ),
