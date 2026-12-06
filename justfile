@@ -10,7 +10,7 @@ TOP := `git rev-parse --show-toplevel`
 
 import 'gates/gates.just'
 
-# Cross-project dependency automation (dev::local, repin, land, pins-check): the
+# Cross-project dependency checks (dev::doctor, land, pins-check, pins-reachable): the
 # shared dev module of rust-support's tools/dev, linked as .dev (gitignored;
 # `tools/dev/install.sh` in a rust-support checkout). Optional: absent in a clone
 # or CI without the sibling.

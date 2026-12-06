@@ -362,25 +362,26 @@ angzarr-build, the markup domain layer generator, with angzarr-codegen;
 github.com/angzarr-io/angzarr) and tagma are git
 dependencies pinned by full commit in Cargo.toml, so a fresh clone builds
 with no sibling checkouts. To change a backend and this workspace together,
-use the shared dev module (rust-support's `tools/dev`; its README is the
-reference): link it once per clone (`tools/dev/install.sh <this checkout>`:
-`.dev`, gitignored; the justfile's `mod? dev '.dev'` is optional) and run `just
-dev::local`: a gitignored `.cargo/config.toml` `[patch]` onto the sibling
+use `cargo local-pins` (a separate tool): it writes the gitignored
+`.cargo/local-pins.toml` (`[patch."<url>"]` path entries) onto the sibling
 checkouts' working trees, found through `~/.config/angzarr-dev/repos.toml`
 (tagma's checkout is `~/workspace/kvtag`,
 so both are registered there) or the usual places. CI, a fresh clone and the
-pre-commit gates never read it. `just dev::local-off` undoes it and restores
+pre-commit gates never read it. `cargo local-pins clear` removes it and restores
 Cargo.lock, which cargo rewrites while the patch is on: never commit it that
-way. `just dev::doctor` says what was found; `just dev::repin` moves the pins
-to the siblings' HEADs, `just dev::land` prints (and with `--go` performs) the
-push order, and `just dev::pins-check` (pre-commit) and `just
-dev::pins-reachable` (pre-push) refuse a path-based commit and a pin that is
-not on its remote. This replaces the former `.cargo/local-deps.toml` copy.
+way. `cargo local-pins repin` moves the pins (every manifest's rev and
+Cargo.lock) to the siblings' HEADs. The shared dev module (rust-support's
+`tools/dev`; its README is the reference; link it once per clone with
+`tools/dev/install.sh <this checkout>`: `.dev`, gitignored; the justfile's
+`mod? dev '.dev'` is optional) does the rest: `just dev::doctor` says what was
+found, `just dev::land` prints (and with `--go` performs) the push order, and
+`just dev::pins-check` (pre-commit) and `just dev::pins-reachable` (pre-push)
+refuse a path-based commit and a pin that is not on its remote.
 
-The angzarr pins are one commit of one repository, 2c99224 of
-github.com/angzarr-io/angzarr (main, the wire-versioning merge: ports, yaml, store-transfer, embedded and its
+The angzarr pins are one commit of one repository, 11b8e8e of
+github.com/angzarr-io/angzarr (main: ports, yaml, store-transfer, embedded and its
 router, angzarr-build). The generic substrate is rust-support's, every crate
-at one full commit, 72bb67a: `coded-diagnostic`, `presentation`, `os`,
+at one full commit, 7d3413a: `coded-diagnostic`, `presentation`, `os`,
 `file-system`, `file-lock`, `cli-support`, `exit-code` and `duration-text`.
 They move together; the lock holds one of each.
 
