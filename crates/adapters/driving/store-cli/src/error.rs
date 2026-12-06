@@ -1,5 +1,4 @@
-//! Why a store command did not complete, and the note an export ends
-//! with.
+//! Why a store command did not complete.
 
 use std::fmt;
 
@@ -59,33 +58,6 @@ impl Diagnostic for CliError {
     }
 }
 
-/// What an export wrote, said on stderr once it is done, so stdout holds
-/// the file alone.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Exported {
-    pub records: u64,
-    pub streams: u64,
-}
-
-impl fmt::Display for Exported {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        coded_diagnostic::display(self, f)
-    }
-}
-
-impl Diagnostic for Exported {
-    fn code(&self) -> &str {
-        code!("exported")
-    }
-
-    fn args(&self) -> Vec<(&str, Arg)> {
-        vec![
-            ("records", self.records.into()),
-            ("streams", self.streams.into()),
-        ]
-    }
-}
-
 /// This crate's en-US messages, its name first: what an edge's catalog
 /// embeds to render its diagnostics.
 pub const EN_US: (&str, &str) = (
@@ -97,15 +69,9 @@ pub const EN_US: (&str, &str) = (
 /// for the catalog test.
 #[cfg(any(test, feature = "test-support"))]
 pub fn diagnostic_samples() -> Vec<Box<dyn Diagnostic>> {
-    vec![
-        Box::new(CliError::Output {
-            detail: "broken pipe".to_string(),
-        }),
-        Box::new(Exported {
-            records: 6171,
-            streams: 412,
-        }),
-    ]
+    vec![Box::new(CliError::Output {
+        detail: "broken pipe".to_string(),
+    })]
 }
 
 #[cfg(test)]

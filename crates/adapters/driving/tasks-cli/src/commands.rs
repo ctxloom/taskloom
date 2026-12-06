@@ -5,7 +5,6 @@ use std::io::{self, Write};
 
 use clap::Args;
 use cli_output::Output;
-use presentation::Render;
 use tasks_application::{
     Declaration, ListQuery, Listing, NewNote, NewTask, NoteEdit, NoteRemoval, PermitChange,
     PermitService, Reach, SchemaInit, SchemaService, Scope, ShowQuery, TagChange, TaskService,
@@ -630,15 +629,15 @@ pub(crate) async fn schema(
                 .map(|()| Exit::OK)
                 .map_err(output_failed)
         }
-        // Printed in its own format, tagma's syntax, whatever is asked,
-        // as `loadout` is in yaml: it is what tagma reads back.
+        // Text is tagma's syntax, one tag a line; json is that text as the
+        // value of one envelope: what tagma reads back once unwrapped.
         SchemaCommand::Export => {
             let tags = service
                 .schema_export(ctx.project)
                 .await
                 .map_err(CliError::App)?;
-            Exported(&tags)
-                .text(out)
+            output
+                .answer(out, &Exported(&tags))
                 .map(|()| Exit::OK)
                 .map_err(output_failed)
         }

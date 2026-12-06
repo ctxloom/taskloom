@@ -2607,6 +2607,7 @@ version = "0.1.0"
 dependencies = [
  "angzarr-store-transfer",
  "clap",
+ "cli-output",
  "cli-support",
  "coded-diagnostic",
  "fluent-syntax",
@@ -2614,6 +2615,7 @@ dependencies = [
  "project-application",
  "prost",
  "prost-types",
+ "serde",
  "serde_json",
  "tasks-application",
  "tokio",

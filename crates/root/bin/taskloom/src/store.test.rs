@@ -209,3 +209,73 @@ fn test_each_line_of_a_fold_digest_is_an_envelope_whose_value_is_the_stream() {
         assert!(stream.get("head").is_some(), "{stream}");
     }
 }
+
+/// Under `--format text` the export is for a person, never JSONL: a line a
+/// record, in words, the header first and the end last, and nothing on
+/// stderr (the end line says what the old note did).
+#[test]
+fn test_store_export_in_text_is_a_human_line_a_record_and_not_json() {
+    let env = Env::new("inept-sixth-stick");
+    seeded(&env);
+    let ran = env.run(&["manage", "store", "export", "--format", "text"]);
+    assert!(ran.ok, "{}", ran.said());
+    assert_eq!(ran.stderr, "", "no summary on stderr");
+    let lines: Vec<&str> = ran.stdout.lines().collect();
+    assert!(lines.len() > 2, "{lines:?}");
+    for line in &lines {
+        assert!(
+            serde_json::from_str::<Value>(line).is_err(),
+            "a JSON line under text: {line}"
+        );
+    }
+    assert!(
+        lines[0].starts_with("header: angzarr-store-jsonl"),
+        "{}",
+        lines[0]
+    );
+    let end = lines.last().unwrap();
+    assert!(
+        end.starts_with("end: ") && end.contains(" records over ") && end.contains(" streams"),
+        "{end}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("page: tasks/") && l.contains("TaskAdded")),
+        "a page names its stream and its event: {lines:?}"
+    );
+}
+
+/// Under `--format text` the digest is a human line a stream: its place and
+/// its head, not its JSON.
+#[test]
+fn test_store_fold_digest_in_text_is_a_human_line_a_stream_and_not_json() {
+    let env = Env::new("inept-sixth-stick");
+    seeded(&env);
+    let ran = env.run(&["manage", "store", "fold-digest", "--format", "text"]);
+    assert!(ran.ok, "{}", ran.said());
+    assert_eq!(ran.stderr, "");
+    let lines: Vec<&str> = ran.stdout.lines().collect();
+    assert!(!lines.is_empty());
+    for line in &lines {
+        assert!(
+            serde_json::from_str::<Value>(line).is_err(),
+            "a JSON line under text: {line}"
+        );
+        assert!(
+            line.starts_with("tasks/") || line.starts_with("schema/"),
+            "{line}"
+        );
+        assert!(line.contains(" head "), "{line}");
+    }
+}
+
+/// The summary the export used to say on stderr is dropped, in json too.
+#[test]
+fn test_store_export_in_json_says_nothing_on_stderr() {
+    let env = Env::new("inept-sixth-stick");
+    seeded(&env);
+    let ran = env.run(&["manage", "store", "export", "--format", "json"]);
+    assert!(ran.ok, "{}", ran.said());
+    assert_eq!(ran.stderr, "");
+}

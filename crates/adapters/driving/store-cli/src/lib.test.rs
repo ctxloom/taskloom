@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use clap::Parser;
 use coded_diagnostic::{Diagnostic, Report};
-use presentation::Catalog;
+use presentation::{Catalog, Format};
 use project_application::{Change, Exported, ProjectAdmin, Projects, StoreExport, Survey};
 use prost::Message;
 use tasks_application::{AppError, DigestService, Folded};
@@ -163,10 +163,15 @@ impl World {
     }
 
     fn run(&mut self, args: &[&str], project: Option<&str>) -> Ran {
+        self.run_in(Format::Json, args, project)
+    }
+
+    fn run_in(&mut self, format: Format, args: &[&str], project: Option<&str>) -> Ran {
         let sets: [&[u8]; 1] = [b""];
         let settings = Settings {
             project,
             descriptors: &sets[..0],
+            format,
             prog: "taskloom",
         };
         let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -199,28 +204,50 @@ fn test_the_group_parses_export_and_fold_digest() {
     assert_eq!(parse(&["store", "fold-digest"]), Command::FoldDigest);
 }
 
+/// The envelopes on `out`, one a line.
+fn envelopes(out: &str) -> Vec<serde_json::Value> {
+    out.lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
 #[test]
-fn test_export_writes_the_file_to_stdout_and_its_note_to_stderr() {
+fn test_export_says_each_record_as_an_envelope_and_nothing_on_stderr() {
     let mut world = World::new();
-    world.projects = Projects::new(
-        Fake { pinned: Vec::new() },
-        FakeExport {
-            answer: Ok(Some(Exported {
-                records: 5,
-                streams: 2,
-            })),
-            given: Vec::new(),
-        },
-    );
     let ran = world.run(&["store", "export"], Some("jolly-mute-magma"));
     assert_eq!(ran.code, 0, "{}", ran.err);
-    assert_eq!(ran.out, "{\"header\":{}}\n{\"end\":{}}\n", "the file alone");
-    assert_eq!(ran.err, "taskloom: exported 5 records over 2 streams\n");
+    let lines = envelopes(&ran.out);
+    assert_eq!(lines.len(), 2, "a line a record: {}", ran.out);
+    for line in &lines {
+        assert_eq!(line["tidemark"], 1);
+        assert_eq!(line["source"], "taskloom");
+        assert_eq!(line["type"], "taskloom.cli.v1.StoreRecord");
+        assert_eq!(line["error"], serde_json::Value::Null);
+    }
+    assert_eq!(lines[0]["value"], serde_json::json!({"header": {}}));
+    assert_eq!(lines[1]["value"], serde_json::json!({"end": {}}));
+    assert_eq!(ran.err, "", "no summary: the end record says it");
     assert_eq!(
         world.projects.admin().pinned,
         [Some("jolly-mute-magma".to_string())]
     );
     assert_eq!(world.projects.checks().given, [0], "the descriptors given");
+}
+
+#[test]
+fn test_export_in_text_is_a_human_line_a_record() {
+    let mut world = World::new();
+    let ran = world.run_in(Format::Text, &["store", "export"], None);
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.out.lines().count(), 2, "{}", ran.out);
+    assert!(ran.out.lines().all(|l| !l.starts_with('{')), "{}", ran.out);
+    assert!(ran.out.starts_with("header: "), "{}", ran.out);
+    assert!(
+        ran.out.ends_with("end: 0 records over 0 streams\n"),
+        "{}",
+        ran.out
+    );
+    assert_eq!(ran.err, "");
 }
 
 #[test]
@@ -248,17 +275,29 @@ fn test_fold_digest_writes_every_streams_line_in_the_stores_order() {
     world.tasks.folded = Ok(vec![folded(1, "one"), folded(2, "two")]);
     let ran = world.run(&["store", "fold-digest"], Some("jolly-mute-magma"));
     assert_eq!(ran.code, 0, "{}", ran.err);
-    let lines: Vec<serde_json::Value> = ran
-        .out
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect();
+    let lines = envelopes(&ran.out);
     assert_eq!(lines.len(), 2, "one line per stream");
-    assert_eq!(lines[0]["state"]["externalId"], "one");
-    assert_eq!(lines[1]["state"]["externalId"], "two");
-    assert_eq!(lines[1]["head"], "2");
+    for line in &lines {
+        assert_eq!(line["type"], "taskloom.cli.v1.FoldDigest");
+        assert_eq!(line["error"], serde_json::Value::Null);
+    }
+    assert_eq!(lines[0]["value"]["state"]["externalId"], "one");
+    assert_eq!(lines[1]["value"]["state"]["externalId"], "two");
+    assert_eq!(lines[1]["value"]["head"], "2");
     assert_eq!(ran.err, "");
     assert_eq!(world.tasks.pins, [Some("jolly-mute-magma".to_string())]);
+}
+
+#[test]
+fn test_fold_digest_in_text_is_a_human_line_a_stream() {
+    let mut world = World::new();
+    let ran = world.run_in(Format::Text, &["store", "fold-digest"], None);
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(
+        ran.out,
+        "tasks/AQEBAQEBAQEBAQEBAQEBAQ== head 1, with state\n"
+    );
+    assert_eq!(ran.err, "");
 }
 
 #[test]
@@ -286,11 +325,14 @@ fn test_fold_digest_orders_the_streams_as_the_store_does_whichever_aggregate_fol
     world.tasks.folded = Ok(vec![folded(2, "task-2"), folded(1, "task-1"), schema]);
     let ran = world.run(&["store", "fold-digest"], None);
     assert_eq!(ran.code, 0, "{}", ran.err);
-    let ids: Vec<String> = ran
-        .out
-        .lines()
-        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
-        .map(|v| v["state"]["externalId"].as_str().unwrap().to_string())
+    let ids: Vec<String> = envelopes(&ran.out)
+        .iter()
+        .map(|v| {
+            v["value"]["state"]["externalId"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
         .collect();
     assert_eq!(ids, ["schema", "task-1", "task-2"], "by domain, then root");
 }
