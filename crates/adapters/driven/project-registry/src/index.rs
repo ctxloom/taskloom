@@ -1,28 +1,35 @@
 //! The home registry, `~/.ctxloom/projects/index.yaml`: every project id
-//! and the path it was registered for, in schema version 1. It is read
-//! through angzarr-yaml, the one reader of every Rust config (the owner's
-//! ruling, 2026-10-31): its versioned loader, the kind `project-registry`
-//! stamped `schema_version` at [`SCHEMA_VERSION`] with no older version,
-//! as Go's schemaver versions it, and its strict decode. A registry with
-//! no stamp is current, as the config-versioning rule reads a kind with no
-//! older version (Go's schemaver refuses it). A file shared by
-//! Go's and Rust's binaries is strict for all (the same ruling): a key
-//! this version does not know, or a version it does not read, is refused,
-//! never kept, so the writers change the schema in lockstep. Changes are
-//! made under an exclusive lock on
-//! `index.yaml.lock`, the registry's lock file (taken through file-lock,
-//! as every ctxloom lock is), and written by rename, so a reader never
-//! sees half a file.
+//! and the path it was registered for, a tidemark-versioned file
+//! (`schema_version`, at [`SCHEMA_VERSION`]) in tidemark's YAML form
+//! (`tidemark-yaml`). Taskloom owns it: every write to it is taskloom's,
+//! and ctxloom changes it through taskloom's verbs.
+//!
+//! - A read migrates in memory and never writes. A file with no stamp is
+//!   version 0 (tidemark's rule); the step 0 -> 1 is the stamp alone, the
+//!   entries being the same. A newer version is refused, typed
+//!   (`tidemark-files-migrate`).
+//! - A write puts the file at the current version, lossless: what it does
+//!   not change keeps its bytes (comments, layout), and a file that was
+//!   carried up a version is first copied to `index.yaml.pre-<version>`.
+//!   A file that is not there is made through the form's create path.
+//! - Strict for every writer: a key this version does not know is refused,
+//!   never kept.
+//!
+//! Changes are made under an exclusive lock on `index.yaml.lock`, the
+//! registry's lock file (taken through file-lock, as every ctxloom lock is),
+//! and written by rename, so a reader never sees half a file.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use coded_diagnostic::Report;
 use file_system::{Fs, Perms};
 
-use angzarr_yaml::versioned::{LoadError, Loader, Migrations};
-use angzarr_yaml::Value;
 use os::Mode;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use tidemark::{Registry, UNSTAMPED};
+use tidemark_files::{FilesError, Layout, Opened};
+use tidemark_yaml::Yaml;
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 
@@ -35,35 +42,61 @@ use crate::RegistryError;
 /// profile's ACL holds them.
 const PRIVATE_DIR: Mode = Mode::from_bits(0o700);
 
-/// The schema version this registry reads and writes, and the only one:
-/// there is no older version to migrate.
+/// The schema version this registry writes: version 1 stamps the file.
+/// Version 0, a file with no stamp, is read and migrated in memory.
 pub const SCHEMA_VERSION: u32 = 1;
 
-/// The document kind the registry is, as the reader names it.
-pub const KIND: &str = "project-registry";
+/// Where the stamp is: the root key the version is kept under.
+const STAMP_KEY: &str = "schema_version";
 
 /// One project: its id and the path it was registered for.
-#[derive(Clone, PartialEq, Debug, Deserialize)]
+#[derive(Clone, PartialEq, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Entry {
     pub project_id: String,
     pub path: String,
     /// RFC 3339, as written.
     pub created_at: String,
-    /// RFC 3339, as written; empty when it was not.
-    #[serde(default)]
+    /// RFC 3339, as written; empty (and left out of the file) when it was
+    /// not.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub last_seen_at: String,
 }
 
-#[derive(Clone, PartialEq, Debug, Default, Deserialize)]
+/// The registry at version 0: no stamp.
+#[derive(Clone, PartialEq, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Unstamped {
+    #[serde(default)]
+    projects: Vec<Entry>,
+}
+
+/// The registry at the current version.
+#[derive(Clone, PartialEq, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Index {
-    /// The stamp; a registry with none is current (the config-versioning
-    /// rule: there is no older version for it to be).
-    #[serde(default = "current")]
     pub schema_version: u32,
     #[serde(default)]
     pub projects: Vec<Entry>,
+}
+
+impl Default for Index {
+    fn default() -> Index {
+        Index {
+            schema_version: SCHEMA_VERSION,
+            projects: Vec::new(),
+        }
+    }
+}
+
+/// Version 0 to 1: the stamp, and nothing else.
+impl From<Unstamped> for Index {
+    fn from(old: Unstamped) -> Index {
+        Index {
+            schema_version: SCHEMA_VERSION,
+            projects: old.projects,
+        }
+    }
 }
 
 impl Index {
@@ -109,49 +142,72 @@ pub fn path(data_dir: &Path) -> PathBuf {
     data_dir.join("projects").join("index.yaml")
 }
 
-/// The stamp of a registry with none: this version.
-// Equivalent: `1`, its one mutant, is SCHEMA_VERSION, the only version.
-#[cfg_attr(test, mutants::skip)]
-fn current() -> u32 {
-    SCHEMA_VERSION
-}
-
-/// The registry at `path` on `fs`; empty if there is none.
-pub fn load(fs: &dyn Fs, path: &Path) -> Result<Index, RegistryError> {
-    let text = match fs.read_to_string(path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Index::default()),
-        Err(e) => return Err(RegistryError::io(path, e)),
-    };
-    if text.trim().is_empty() {
-        return Ok(Index::default());
-    }
-    load_text(&path.display().to_string(), &text).map_err(RegistryError::Load)
-}
-
-/// `text`, the registry at `source`, as the reader reads it.
-pub(crate) fn load_text(source: &str, text: &str) -> Result<Index, LoadError> {
-    loader().load_into(Some(source), text)
-}
-
-/// The registry's reader: angzarr-yaml's versioned loader for [`KIND`],
-/// at [`SCHEMA_VERSION`] with no older version to migrate.
-fn loader() -> Loader {
-    Migrations::new(KIND, SCHEMA_VERSION)
+/// The registry's versions, version 0 (no stamp) to [`SCHEMA_VERSION`].
+fn registry() -> Registry<Index> {
+    Registry::builder(UNSTAMPED, SCHEMA_VERSION)
+        .forward::<Unstamped, Index>(UNSTAMPED)
         .build()
-        .expect("a kind with no steps is a whole chain")
+        .expect("the one step lines up with the versions")
 }
 
-/// Write `index` to `path` on `fs`, whole, by rename, its directory (and
-/// each one above it that is missing) made its owner's alone.
+/// The registry file's layout: YAML, the stamp under `schema_version`, each
+/// version's type.
+fn layout() -> Layout<Yaml> {
+    Layout::new(Yaml::default())
+        .root_key(STAMP_KEY)
+        .at::<Unstamped>(UNSTAMPED)
+        .at::<Index>(SCHEMA_VERSION)
+}
+
+fn load_error(error: FilesError) -> RegistryError {
+    RegistryError::Load(Report::of(&error))
+}
+
+/// The registry at `path` on `fs`, migrated in memory to the current
+/// version and never written; empty if there is none.
+pub fn load(fs: &dyn Fs, path: &Path) -> Result<Index, RegistryError> {
+    Ok(open(fs, path)?.map_or_else(Index::default, |opened| opened.object))
+}
+
+/// The file at `path` as the form opens it; `None` when it is not there.
+fn open(fs: &dyn Fs, path: &Path) -> Result<Option<Opened<Index>>, RegistryError> {
+    match fs.metadata(path) {
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(RegistryError::io(path, e)),
+    }
+    match tidemark_files::load(fs, path, &layout(), &registry()) {
+        Ok(opened) => Ok(Some(opened)),
+        // A read of a directory (or a file that vanished) is an I/O failure,
+        // not a registry that does not parse.
+        Err(FilesError::Read { path, ext_err_txt }) => Err(RegistryError::Io {
+            path,
+            detail: ext_err_txt,
+        }),
+        Err(e) => Err(load_error(e)),
+    }
+}
+
+/// Write `index` to `path` on `fs`, at the current version, by rename, its
+/// directory (and each one above it that is missing) made its owner's
+/// alone. A file that is there is edited in place, keeping every byte
+/// `index` does not change (a file carried up a version is first copied to
+/// `index.yaml.pre-<version>`); one that is not is created.
 pub fn save(fs: &dyn Fs, path: &Path, index: &Index) -> Result<(), RegistryError> {
     let mut index = index.clone();
-    if index.schema_version == 0 {
-        index.schema_version = SCHEMA_VERSION;
-    }
-    let text = angzarr_yaml::write(&value(&index), usize::MAX);
+    index.schema_version = SCHEMA_VERSION;
     private_dir(fs, path)?;
-    write_atomically(fs, path, text.as_bytes())
+    match open(fs, path)? {
+        Some(mut opened) => {
+            opened.object = index;
+            tidemark_files::save(fs, path, &layout(), &opened, &registry())
+                .map(drop)
+                .map_err(load_error)
+        }
+        None => tidemark_files::create(fs, path, &layout(), &index, &registry())
+            .map(drop)
+            .map_err(load_error),
+    }
 }
 
 /// The directory of `path`, an absolute path, and each one above it that
@@ -160,41 +216,6 @@ fn private_dir(fs: &dyn Fs, path: &Path) -> Result<(), RegistryError> {
     let dir = absolute(path)?.parent().unwrap_or(Path::new("/"));
     fs.create_dir_all(dir, PRIVATE_DIR)
         .map_err(|e| RegistryError::io(dir, e))
-}
-
-/// `index` as the document written: every field in block style, an entry's
-/// `last_seen_at` left out when it is empty.
-fn value(index: &Index) -> Value {
-    let entry = |e: &Entry| {
-        let mut fields = vec![
-            (
-                "project_id".to_string(),
-                Value::scalar(e.project_id.as_str()),
-            ),
-            ("path".to_string(), Value::scalar(e.path.as_str())),
-            (
-                "created_at".to_string(),
-                Value::scalar(e.created_at.as_str()),
-            ),
-        ];
-        if !e.last_seen_at.is_empty() {
-            fields.push((
-                "last_seen_at".to_string(),
-                Value::scalar(e.last_seen_at.as_str()),
-            ));
-        }
-        Value::Map(fields)
-    };
-    Value::Map(vec![
-        (
-            "schema_version".to_string(),
-            Value::scalar(index.schema_version.to_string()),
-        ),
-        (
-            "projects".to_string(),
-            Value::Seq(index.projects.iter().map(entry).collect()),
-        ),
-    ])
 }
 
 /// `path`, refused if it is relative: nothing here is written or locked

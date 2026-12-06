@@ -9,7 +9,9 @@ publish.workspace = true
 
 [dependencies]
 coded-diagnostic.workspace = true
-angzarr-yaml.workspace = true
+tidemark.workspace = true
+tidemark-files.workspace = true
+tidemark-yaml.workspace = true
 file-lock.workspace = true
 file-system.workspace = true
 os.workspace = true

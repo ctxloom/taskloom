@@ -781,10 +781,7 @@ fn test_an_unreadable_registry_fails_a_read() {
     let path = index::path(&world.home().join(".ctxloom"));
     world.write(&path, "schema_version: 1\nprojects: [");
     let error = world.registry(&[]).for_read(None).unwrap_err();
-    assert_eq!(
-        error.code(),
-        format!("{}-load-failed-at", angzarr_yaml::EN_US.0)
-    );
+    assert_eq!(error.code(), format!("{}-parse", tidemark_files::EN_US.0));
 }
 
 // ------------------------------------------------------------ minting

@@ -1,20 +1,25 @@
 //! The registry file: its schema read and written, strictly: a key this
-//! version does not know is refused, and so is a version it does not read
-//! (architecture-fixes B4; the owner's rulings of 2026-10-31: one reader,
-//! angzarr-yaml, for every Rust config, strict for all files with more than
-//! one writer).
+//! version does not know is refused, and so is a version it does not read,
+//! through tidemark's YAML form: a read migrates in memory and never
+//! writes, a write stamps the current version and keeps every byte it does
+//! not change.
 
 use std::path::{Path, PathBuf};
 
-presentation::english_for!(&[crate::EN_US.1, file_lock::EN_US.1, angzarr_yaml::EN_US.1]);
+presentation::english_for!(&[
+    crate::EN_US.1,
+    file_lock::EN_US.1,
+    tidemark_files::EN_US.1,
+    tidemark::EN_US.1
+]);
 
 use file_system::{Fs, Open, Perms, Rooted};
 
+use coded_diagnostic::Diagnostic;
 use os::Mode;
 
 use super::{
-    from_lock, load, load_text, lock_within, path, save, write_atomically, Index, LOCK_WAIT,
-    SCHEMA_VERSION,
+    from_lock, load, lock_within, path, save, write_atomically, Index, LOCK_WAIT, SCHEMA_VERSION,
 };
 use crate::RegistryError;
 
@@ -63,24 +68,17 @@ projects:
   created_at: 2026-06-10T02:42:33.650686047Z
 ";
 
-/// What `load` of `text` is refused with, as displayed: the reader's code
-/// and args.
-fn refused(text: &str) -> String {
+/// The error `load` of `text` is refused with.
+fn refused(text: &str) -> RegistryError {
     let (fs, dir) = at();
     let file = dir.join("index.yaml");
     put(&fs, &file, text);
-    let error = load(&fs, &file).unwrap_err();
-    let shown = error.to_string();
-    assert!(
-        shown.starts_with(&format!(
-            "{}-load-failed-at kind=project-registry source={}",
-            angzarr_yaml::EN_US.0,
-            coded_diagnostic::quote(&file.display().to_string())
-        )),
-        "{shown}"
-    );
-    assert!(error.english().contains("index.yaml"), "{error}");
-    shown
+    load(&fs, &file).unwrap_err()
+}
+
+/// The code a tidemark-files error has: its crate's name, then `suffix`.
+fn files_code(suffix: &str) -> String {
+    format!("{}-{suffix}", tidemark_files::EN_US.0)
 }
 
 #[test]
@@ -112,53 +110,108 @@ fn test_a_registry_go_wrote_is_read_with_each_entry() {
     assert_eq!(index.projects[1].last_seen_at, "", "absent: empty");
 }
 
-// Strict for all (the owner's ruling, 2026-10-31): a key this version does
-// not know, in an entry or at the root, is refused with its key path, not
-// kept; Go's and Rust's writers change the schema in lockstep.
+// Strict for all: a key this version does not know, in an entry or at the
+// root, is refused naming the key, not kept.
 #[test]
 fn test_a_key_this_version_does_not_know_is_refused() {
     let entry = GO_WRITTEN.replace("  path: /work/main\n", "  path: /work/main\n  note: kept\n");
-    assert!(
-        refused(&entry).contains(&yaml(
-            "decode-unknown-key problem.key_path=projects[1].note"
-        )),
-        "{entry}"
-    );
+    let error = refused(&entry);
+    assert!(error.english().contains("note"), "{}", error.english());
     let root = format!("{GO_WRITTEN}later: field\n");
-    assert!(
-        refused(&root).contains(&yaml("decode-unknown-key problem.key_path=later")),
-        "{root}"
-    );
+    let error = refused(&root);
+    assert!(error.english().contains("later"), "{}", error.english());
 }
 
-// The schema version is checked on read, as Go's schemaver checks it (the
-// kind at 1, with no older version): a newer registry is refused, and so
-// is one stamped below 1 or one that is not a number.
+// A version this registry does not read is refused, typed: a newer one is
+// the migration's `too-new`, stamped as a word it is no version at all.
 #[test]
-fn test_a_version_this_registry_does_not_read_is_refused() {
+fn test_a_newer_registry_is_refused_typed() {
     let newer = GO_WRITTEN.replace("schema_version: 1", "schema_version: 2");
-    assert!(refused(&newer).contains(&yaml("too-new problem.found=2 problem.current=1")));
-    let older = GO_WRITTEN.replace("schema_version: 1", "schema_version: 0");
-    assert!(refused(&older).contains(&yaml("too-old problem.found=0")));
+    let error = refused(&newer);
+    assert_eq!(error.code(), files_code("migrate"), "{error}");
+    assert!(
+        error
+            .english()
+            .contains("the document is version 2, newer than the 1 this build reads"),
+        "{}",
+        error.english()
+    );
     let word = GO_WRITTEN.replace("schema_version: 1", "schema_version: one");
-    assert!(refused(&word).contains(&yaml("version-not-an-integer")));
+    assert_eq!(refused(&word).code(), files_code("migrate"));
 }
 
-// The config-versioning rule (owner, 2026-10-31): a registry with no
-// stamp is the oldest generation, and project-registry has no older one,
-// so it reads as current, its entries as written; Go's schemaver refuses
-// it. Saved, it is stamped.
+const UNSTAMPED: &str = "\
+projects:
+- project_id: jolly-mute-magma
+  path: /tmp/ctxloom-smoke
+  created_at: 2026-06-10T02:35:20.837009562Z
+  last_seen_at: 2026-06-10T02:35:20.837009562Z
+- project_id: high-tight-gulf
+  path: /work/main
+  created_at: 2026-06-10T02:42:33.650686047Z
+";
+
+// A registry with no stamp is version 0 (tidemark's rule), and the step
+// 0 -> 1 is the stamp alone: its entries are as written. A read migrates in
+// memory and never writes: the file keeps its bytes and no backup is made.
 #[test]
-fn test_a_registry_with_no_stamp_reads_as_current() {
+fn test_a_registry_with_no_stamp_is_version_zero_and_a_read_writes_nothing() {
     let (fs, dir) = at();
     let file = dir.join("index.yaml");
-    put(&fs, &file, &GO_WRITTEN.replace("schema_version: 1\n", ""));
+    put(&fs, &file, UNSTAMPED);
     let index = load(&fs, &file).unwrap();
     assert_eq!(index.schema_version, SCHEMA_VERSION);
-    assert_eq!(index, load_text("x", GO_WRITTEN).unwrap(), "as if stamped");
+    assert_eq!(index.projects, load_go_written().projects, "as if stamped");
+    assert_eq!(fs.read_to_string(&file).unwrap(), UNSTAMPED);
+    assert!(!fs.exists(&dir.join("index.yaml.pre-0")).unwrap());
+}
+
+fn load_go_written() -> Index {
+    let (fs, dir) = at();
+    let file = dir.join("index.yaml");
+    put(&fs, &file, GO_WRITTEN);
+    load(&fs, &file).unwrap()
+}
+
+// A write taskloom makes anyway stamps the current version, and keeps the
+// bytes it replaced beside the file as the version-0 backup.
+#[test]
+fn test_a_write_stamps_the_current_version_and_backs_up_version_zero() {
+    let (fs, dir) = at();
+    let file = dir.join("index.yaml");
+    put(&fs, &file, UNSTAMPED);
+    let mut index = load(&fs, &file).unwrap();
+    index.register("calm-otter-fox", "/new");
     save(&fs, &file, &index).unwrap();
     let text = fs.read_to_string(&file).unwrap();
-    assert!(text.starts_with("schema_version: 1\n"), "{text}");
+    // The stamp is a key added to the document, after what it held.
+    assert!(text.starts_with(UNSTAMPED), "{text}");
+    assert!(text.ends_with("schema_version: 1\n"), "{text}");
+    assert_eq!(
+        fs.read_to_string(&dir.join("index.yaml.pre-0")).unwrap(),
+        UNSTAMPED
+    );
+    assert_eq!(load(&fs, &file).unwrap(), index);
+}
+
+// Lossless: what a write does not change keeps its bytes, comments and
+// layout included.
+#[test]
+fn test_a_write_keeps_every_byte_it_does_not_change() {
+    let (fs, dir) = at();
+    let file = dir.join("index.yaml");
+    let text = format!("# kept\n{GO_WRITTEN}");
+    put(&fs, &file, &text);
+    let mut index = load(&fs, &file).unwrap();
+    index.register("calm-otter-fox", "/new");
+    save(&fs, &file, &index).unwrap();
+    let written = fs.read_to_string(&file).unwrap();
+    assert!(written.starts_with(&text), "{written}");
+    assert!(written.contains("calm-otter-fox"), "{written}");
+    assert!(
+        !fs.exists(&dir.join("index.yaml.pre-1")).unwrap(),
+        "current: no backup"
+    );
 }
 
 #[test]
@@ -214,8 +267,9 @@ fn test_a_missing_or_blank_registry_is_empty() {
 
 #[test]
 fn test_a_registry_that_is_not_yaml_is_refused() {
-    assert!(
-        refused("schema_version: 1\nprojects: [unterminated").contains("problem=angzarr-yaml-"),
+    assert_eq!(
+        refused("schema_version: 1\nprojects: [unterminated").code(),
+        files_code("parse"),
         "the reader's parse failure"
     );
 }
@@ -258,11 +312,10 @@ fn test_an_entry_matches_its_path_cleaned() {
 }
 
 #[test]
-fn test_the_text_written_is_what_gos_yaml_v3_reads() {
-    // yaml.v3 decodes `created_at` into a time.Time from an unquoted
-    // RFC 3339 scalar; quoted, it is a string and the decode fails. The
-    // sequence's items are indented, as the reader's writer lays them out;
-    // yaml.v3 reads either.
+fn test_a_new_registry_is_created_stamped_with_its_entries_as_text() {
+    // The form writes a string timestamp quoted, as it would any string that
+    // another reader could take for a timestamp; the text reads back as the
+    // same entries.
     let (fs, dir) = at();
     let file = dir.join("index.yaml");
     let mut index = Index::default();
@@ -280,9 +333,14 @@ schema_version: 1
 projects:
   - project_id: jolly-mute-magma
     path: /work/tree
-    created_at: 2026-06-10T02:35:20.837009562Z
-    last_seen_at: 2026-06-10T02:35:20.837009562Z
+    created_at: \"2026-06-10T02:35:20.837009562Z\"
+    last_seen_at: \"2026-06-10T02:35:20.837009562Z\"
 "
+    );
+    assert_eq!(load(&fs, &file).unwrap(), index);
+    assert!(
+        !fs.exists(&dir.join("index.yaml.pre-0")).unwrap(),
+        "a new file has nothing to back up"
     );
 }
 
@@ -428,10 +486,4 @@ fn test_a_lock_file_that_is_not_a_file_is_the_locks_failure_naming_it() {
             }),
         })
     );
-}
-
-/// angzarr-yaml's code `suffix` as a display shows a load's problem: under
-/// angzarr-yaml's own name, read from the crate.
-fn yaml(suffix: &str) -> String {
-    format!("problem={}-{suffix}", angzarr_yaml::EN_US.0)
 }

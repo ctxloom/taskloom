@@ -2,7 +2,12 @@
 
 use coded_diagnostic::{code, Arg, Diagnostic};
 
-presentation::english_for!(&[crate::EN_US.1, file_lock::EN_US.1, angzarr_yaml::EN_US.1]);
+presentation::english_for!(&[
+    crate::EN_US.1,
+    file_lock::EN_US.1,
+    tidemark_files::EN_US.1,
+    tidemark::EN_US.1
+]);
 
 use super::{diagnostic_samples, RegistryError};
 
@@ -19,7 +24,7 @@ fn test_each_error_renders_its_english_fallback() {
             "no home directory: set HOME",
             "/home/u/.ctxloom/projects/index.yaml: permission denied",
             "the project id ../x from --project is not a valid id: it contains '/'",
-            "project-registry document /home/u/.ctxloom/projects/index.yaml: version 2 was written by a newer build; this build reads up to version 1",
+            "/home/u/.ctxloom/projects/index.yaml does not migrate: the document is version 2, newer than the 1 this build reads",
             "no free project id after 100 tries",
             "the working directory cannot be read: No such file or directory (os error 2)",
             "index.yaml is not an absolute path: nothing is written relative to the working directory",

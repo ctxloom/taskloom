@@ -139,6 +139,8 @@ pub fn catalog(
         project_application::EN_US,
         file_lock::EN_US,
         file_system::EN_US,
+        tidemark::EN_US,
+        tidemark_files::EN_US,
         project_registry::EN_US,
         task_store_sqlite::EN_US,
         jsonl_task_log::EN_US,

@@ -3,7 +3,6 @@
 use std::fmt;
 use std::path::Path;
 
-use angzarr_yaml::versioned::LoadError;
 use coded_diagnostic::{code, Arg, Diagnostic, Report};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -20,12 +19,11 @@ pub enum RegistryError {
         origin: String,
         reason: String,
     },
-    /// The registry does not load through the reader (angzarr-yaml's,
-    /// kind `project-registry`): not the YAML it reads, a version it does
-    /// not read, a key this version does not know or a value of the wrong
-    /// shape. Its code and args are the reader's: the file, and the
-    /// problem, with the key path where the decode failed.
-    Load(LoadError),
+    /// The registry does not load or write through tidemark's YAML form: not
+    /// the YAML it reads, a version it does not read (a newer one is
+    /// `tidemark-files-migrate`), a key this version does not know or a
+    /// value of the wrong shape. Its code and args are the form's.
+    Load(Report),
     /// Every freshly minted project id was already registered.
     Exhausted { attempts: u32 },
     /// The working directory, needed to find the work root, cannot be read
@@ -161,6 +159,18 @@ pub const EN_US: (&str, &str) = (
     include_str!(concat!(env!("OUT_DIR"), "/en-US.ftl")),
 );
 
+/// The refusal of a registry stamped with a newer version.
+#[cfg(any(test, feature = "test-support"))]
+fn newer_registry() -> RegistryError {
+    RegistryError::Load(Report::of(&tidemark_files::FilesError::Migrate {
+        path: "/home/u/.ctxloom/projects/index.yaml".to_string(),
+        cause: tidemark::MigrateError::TooNew {
+            found: 2,
+            current: crate::index::SCHEMA_VERSION,
+        },
+    }))
+}
+
 /// One value of every error, for the catalog test.
 #[cfg(any(test, feature = "test-support"))]
 pub fn diagnostic_samples() -> Vec<Box<dyn Diagnostic>> {
@@ -179,10 +189,7 @@ pub fn diagnostic_samples() -> Vec<Box<dyn Diagnostic>> {
             origin: "--project".to_string(),
             reason: "it contains '/'".to_string(),
         }),
-        Box::new(RegistryError::Load(
-            crate::index::load_text(&path(), "schema_version: 2\n")
-                .expect_err("a newer registry is refused"),
-        )),
+        Box::new(newer_registry()),
         Box::new(RegistryError::Exhausted { attempts: 100 }),
         Box::new(RegistryError::NoWorkingDirectory {
             detail: "No such file or directory (os error 2)".to_string(),

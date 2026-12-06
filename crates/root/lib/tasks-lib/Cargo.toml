@@ -12,6 +12,8 @@ coded-diagnostic.workspace = true
 # Their catalogs, in the wiring's (`catalog`).
 angzarr-embedded = { workspace = true, features = ["sqlite"] }
 angzarr-yaml.workspace = true
+tidemark.workspace = true
+tidemark-files.workspace = true
 # The store export's catalog (`catalog`).
 angzarr-store-transfer.workspace = true
 file-lock.workspace = true

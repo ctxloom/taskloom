@@ -76,6 +76,12 @@ angzarr-store-transfer = { git = "https://github.com/angzarr-io/angzarr", rev = 
 os = { git = "https://github.com/benjaminabbitt/rust-support", rev = "c1b8e1b66bdb9edc1ceb097aecf27be5b01ea89a" }
 file-system = { git = "https://github.com/benjaminabbitt/rust-support", rev = "c1b8e1b66bdb9edc1ceb097aecf27be5b01ea89a" }
 file-lock = { git = "https://github.com/benjaminabbitt/rust-support", rev = "c1b8e1b66bdb9edc1ceb097aecf27be5b01ea89a" }
+# tidemark: every persisted file's version; tidemark-files and tidemark-yaml,
+# a versioned YAML file read (migrated in memory, never written back by a
+# read) and written back losslessly: the project registry's `index.yaml`.
+tidemark = { git = "https://github.com/benjaminabbitt/rust-support", rev = "c1b8e1b66bdb9edc1ceb097aecf27be5b01ea89a" }
+tidemark-files = { git = "https://github.com/benjaminabbitt/rust-support", rev = "c1b8e1b66bdb9edc1ceb097aecf27be5b01ea89a" }
+tidemark-yaml = { git = "https://github.com/benjaminabbitt/rust-support", rev = "c1b8e1b66bdb9edc1ceb097aecf27be5b01ea89a" }
 tasks-proto = { path = "crates/core/wire/tasks-proto" }
 tasks = { path = "crates/core/domain/tasks" }
 task-lists = { path = "crates/core/read-model/task-lists" }
