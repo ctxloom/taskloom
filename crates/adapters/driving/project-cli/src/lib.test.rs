@@ -193,6 +193,14 @@ fn test_each_command_parses() {
         })
     );
     assert_eq!(
+        parse(&["doctor", "unbind", "t", "--yes"]),
+        Command::Doctor(DoctorCommand::Unbind {
+            project_id: "t".to_string(),
+            yes: true,
+            dry_run: false,
+        })
+    );
+    assert_eq!(
         parse(&["doctor", "orphans"]),
         Command::Doctor(DoctorCommand::Orphans { action: None })
     );
@@ -352,6 +360,42 @@ fn test_repoint_reports_what_it_was() {
     assert_eq!(doc["changes"][0]["kind"], "write-marker");
 }
 
+// The fake's registry holds `a` for /w (the root) and `t` for /gone: unbinding
+// all but `t` takes `a` out, and the answer says so, as a plan.
+#[test]
+fn test_unbind_previews_by_default_and_applies_with_yes() {
+    let mut projects = projects();
+    let preview = ran(&["doctor", "unbind", "t"], true, &mut projects);
+    let doc = document(&preview);
+    assert_eq!(doc["applied"], false);
+    assert_eq!(doc["changes"][0]["kind"], "unregister");
+    assert_eq!(doc["changes"][0]["project_id"], "a");
+    assert_eq!(doc["changes"][0]["path"], "/w");
+    assert!(projects.admin().applied.is_empty());
+    let made = ran(&["doctor", "unbind", "t", "--yes"], true, &mut projects);
+    assert_eq!(document(&made)["applied"], true);
+    assert_eq!(
+        projects.admin().applied,
+        [vec![Change::Unregister {
+            id: "a".to_string(),
+            path: "/w".to_string()
+        }]]
+    );
+}
+
+#[test]
+fn test_unbind_dry_run_wins_over_yes() {
+    let mut projects = projects();
+    let ran = ran(
+        &["doctor", "unbind", "t", "--yes", "--dry-run"],
+        true,
+        &mut projects,
+    );
+    let doc = document(&ran);
+    assert_eq!(doc["yes_ignored_by_dry_run"], true);
+    assert!(projects.admin().applied.is_empty());
+}
+
 #[test]
 fn test_a_refused_command_exits_48_naming_the_program() {
     let ran = ran(&["doctor", "repoint", "tpyo"], false, &mut projects());
@@ -490,7 +534,8 @@ fn test_output_that_cannot_be_written_exits_32() {
 // anything is surveyed or changed, rather than silently ignored.
 #[test]
 fn test_project_is_refused_by_every_command_but_show() {
-    let cases: [(&[&str], &str); 5] = [
+    let cases: [(&[&str], &str); 6] = [
+        (&["doctor", "unbind", "t", "--yes"], "unbind"),
         (&["doctor", "heal"], "heal"),
         (&["doctor", "heal", "--yes"], "heal"),
         (&["doctor", "repoint", "t", "--yes"], "repoint"),

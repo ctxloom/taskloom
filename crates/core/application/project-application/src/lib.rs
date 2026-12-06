@@ -1,6 +1,6 @@
 //! The project use cases: what a directory's identity rests on and where
 //! it is inconsistent (`show`), repairing marker and registry skew and
-//! checking the project's database for damage (`heal`), binding a directory to an existing project (`repoint`), and
+//! checking the project's database for damage (`heal`), binding a directory to an existing project (`repoint`), taking the other projects' registrations of the root out of the registry (`unbind`), and
 //! the databases no live registered path points at (`orphans`, removed
 //! only by name), and a project's database written out whole, never
 //! changed (`store export`).
@@ -249,6 +249,29 @@ impl<A: ProjectAdmin, C: StoreCheck> Projects<A, C> {
             plan.changes.push(write_marker(root, id));
         }
         plan.changes.extend(bind(&survey, root, id));
+        self.make(&survey, plan, apply)
+    }
+
+    /// Take the registry's entries for the identity root out unless they
+    /// name `keep`: the binding of a root to any other project removed, the
+    /// root's marker, `keep`'s own entries and every other tree's entries
+    /// left as they are. `keep` need not be registered yet. A root that no
+    /// other project is registered for changes nothing. Made only when
+    /// `apply`.
+    pub fn unbind(&mut self, keep: &str, apply: bool) -> Result<Plan, ProjectError> {
+        let survey = self.admin.survey(None).map_err(ProjectError::Port)?;
+        let root = survey.root.as_str();
+        let plan = Plan {
+            changes: ids_at(&survey, root)
+                .into_iter()
+                .filter(|id| id != keep)
+                .map(|id| Change::Unregister {
+                    id,
+                    path: root.to_string(),
+                })
+                .collect(),
+            ..Plan::default()
+        };
         self.make(&survey, plan, apply)
     }
 

@@ -389,7 +389,7 @@ impl Render for Show<'_> {
     }
 }
 
-/// A plan, from `heal`, `repoint` or `orphans remove`, in either format,
+/// A plan, from `heal`, `repoint`, `unbind` or `orphans remove`, in either format,
 /// its diagnostics from the catalog.
 pub struct Planned<'a>(pub &'a Plan, pub &'a Catalog);
 

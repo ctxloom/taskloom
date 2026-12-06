@@ -1,5 +1,5 @@
 //! The project commands: `manage project show` ([`ProjectCommand`]) and
-//! `manage doctor heal|repoint|orphans` ([`DoctorCommand`]), translated into
+//! `manage doctor heal|repoint|unbind|orphans` ([`DoctorCommand`]), translated into
 //! the project use cases and their answers rendered through presentation,
 //! as text or one JSON document. It depends on no tasks crate, so any
 //! binary mounts it: taskloom does, beside its task commands, and ctxloom
@@ -11,7 +11,7 @@
 //! the store's, whose damage `heal` reports) to [`run`]. Exit 0, or 1 with
 //! the error on stderr: its catalog message in text, its envelope in JSON.
 //! Only `show` takes the pinned project; the others act on this
-//! directory's and refuse one. A change (`heal`, `repoint`, `orphans
+//! directory's and refuse one. A change (`heal`, `repoint`, `unbind`, `orphans
 //! remove`) only reports what it would do unless `--yes` applies it;
 //! `--dry-run` always wins over `--yes`.
 
@@ -65,6 +65,20 @@ pub enum DoctorCommand {
         /// .project-id do.
         #[arg(long)]
         share: bool,
+        /// Make the changes.
+        #[arg(long)]
+        yes: bool,
+        /// Report what it would change and change nothing (wins over --yes).
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Unbind this directory from all but one project (a preview unless --yes)
+    #[command(
+        after_help = "Examples:\n  taskloom manage doctor unbind swift-amber-falcon\n  taskloom manage doctor unbind swift-amber-falcon --yes\n\nEvery registry entry for this directory's root that names a project other than\nPROJECT_ID is taken out; PROJECT_ID's own entries, other trees' entries and the\n.project-id marker are left as they are. PROJECT_ID need not be registered. Nothing\nis written when no other project is registered for the root."
+    )]
+    Unbind {
+        /// The project whose registrations stay.
+        project_id: String,
         /// Make the changes.
         #[arg(long)]
         yes: bool,
@@ -162,6 +176,7 @@ fn answer<A: ProjectAdmin, C: StoreCheck>(
         Command::Project(ProjectCommand::Show) => None,
         Command::Doctor(DoctorCommand::Heal { .. }) => Some("heal"),
         Command::Doctor(DoctorCommand::Repoint { .. }) => Some("repoint"),
+        Command::Doctor(DoctorCommand::Unbind { .. }) => Some("unbind"),
         Command::Doctor(DoctorCommand::Orphans { .. }) => Some("orphans"),
     };
     if let (Some(command), Some(_)) = (unpinned, &settings.project) {
@@ -188,6 +203,16 @@ fn answer<A: ProjectAdmin, C: StoreCheck>(
         }) => {
             let plan = projects
                 .repoint(&project_id, share, yes && !dry_run)
+                .map_err(CliError::Project)?;
+            planned(out, settings, catalog, &plan, yes && dry_run)
+        }
+        Command::Doctor(DoctorCommand::Unbind {
+            project_id,
+            yes,
+            dry_run,
+        }) => {
+            let plan = projects
+                .unbind(&project_id, yes && !dry_run)
                 .map_err(CliError::Project)?;
             planned(out, settings, catalog, &plan, yes && dry_run)
         }

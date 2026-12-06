@@ -595,6 +595,65 @@ fn test_repoint_names_no_previous_id_given_by_a_pin() {
     }
 }
 
+// ------------------------------------------------------------ unbind
+
+#[test]
+fn test_unbind_takes_out_the_other_projects_bound_to_the_root() {
+    let mut survey = survey();
+    survey.registry = vec![
+        entry("old", "/w", true),
+        entry("keep", "/w", true),
+        entry("older", "/w", false),
+        entry("old", "/w", true),
+        entry("elsewhere", "/x", true),
+    ];
+    let mut projects = projects(survey.clone());
+    let plan = projects.unbind("keep", false).unwrap();
+    assert_eq!(
+        plan,
+        Plan {
+            changes: vec![unregister("old", "/w"), unregister("older", "/w")],
+            applied: false,
+            unresolved: vec![],
+            previous: None,
+        }
+    );
+    assert!(
+        projects.admin.applied.is_empty(),
+        "a preview changes nothing"
+    );
+    assert!(projects.unbind("keep", true).unwrap().applied);
+    assert_eq!(projects.admin.applied, [(survey, plan.changes)]);
+}
+
+#[test]
+fn test_unbind_does_not_need_keep_registered() {
+    let mut survey = survey();
+    survey.registry = vec![entry("old", "/w", true)];
+    let plan = projects(survey).unbind("new-id", false).unwrap();
+    assert_eq!(plan.changes, [unregister("old", "/w")]);
+}
+
+#[test]
+fn test_unbind_with_no_other_project_at_the_root_changes_nothing() {
+    let mut survey = survey();
+    survey.registry = vec![entry("keep", "/w", true), entry("other", "/x", true)];
+    let mut projects = projects(survey);
+    let plan = projects.unbind("keep", true).unwrap();
+    assert_eq!(plan.changes, []);
+    assert!(!plan.applied);
+    assert!(projects.admin.applied.is_empty());
+}
+
+#[test]
+fn test_unbind_acts_on_the_identity_root_not_the_work_root() {
+    let mut survey = survey();
+    survey.root = s("/primary");
+    survey.registry = vec![entry("old", "/primary", true), entry("w-id", "/w", true)];
+    let plan = projects(survey).unbind("keep", false).unwrap();
+    assert_eq!(plan.changes, [unregister("old", "/primary")]);
+}
+
 // ------------------------------------------------------------ orphans
 
 fn with_orphans() -> Survey {

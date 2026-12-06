@@ -176,7 +176,7 @@ fn test_every_error_has_a_catalog_message_with_exactly_its_args() {
 
 /// The catalog is exported under the crate's package name, and every code
 /// is under that name, with its message using exactly its args. The
-/// samples angzarr-yaml's errors forward are angzarr-yaml's to check.
+/// samples the form's errors forward are tidemark-files' to check.
 #[test]
 fn test_every_code_is_under_the_crates_name_with_its_message() {
     let (name, text) = crate::EN_US;

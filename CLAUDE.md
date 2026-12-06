@@ -270,6 +270,34 @@ follows TASKLOOM_HOME's parent when it is set (so a relocated HOME moves neither
 and `data_dir`; `tasks_lib::Builder::home` implies `<home>/.ctxloom` unless
 `data_dir` names one.
 
+### The project registry, `<data dir>/projects/index.yaml`
+
+Taskloom's file, and every write to it is taskloom's: ctxloom changes it
+only through taskloom's verbs (`manage doctor unbind`), never by editing the
+text. It is a tidemark-versioned YAML file (`project-registry`'s `index.rs`,
+through rust-support's `tidemark-yaml`), the stamp under the root key
+`schema_version`, at version 1.
+
+- A file with no stamp is version 0 (tidemark's rule); the step 0 -> 1 is the
+  stamp alone, the entries being the same. A newer version is refused,
+  typed: `tidemark-files-migrate`, the file left as it is.
+- A read migrates in memory and never writes (owner ruling, 2026-12-05). A
+  write taskloom makes anyway (registering a project, `doctor heal`,
+  `repoint`, `unbind`) edits the file in place, keeping every byte it does not
+  change (comments, layout) and stamping the current version; a file carried
+  up a version is first copied to `index.yaml.pre-<version>`. A registry that
+  is not there is made through tidemark's create path.
+- Strict: a key this version does not know is refused, never kept.
+- A new entry's timestamps are written quoted (a string, as the form writes
+  one); entries already in the file keep their bytes.
+- `manage doctor unbind <project-id> [--yes] [--dry-run]` takes out every
+  entry for this directory's identity root that names a project other than
+  `<project-id>` (which need not be registered), under the registry's lock:
+  the marker, `<project-id>`'s entries and other trees' entries stay. A
+  preview unless `--yes`; nothing is written when no other project is
+  registered for the root. It is ctxloom's re-bind of a root whose repository
+  was deleted and made again.
+
 Every open of a store to write takes `state.db.lock`, beside it, SHARED, and
 holds it while the store is open, waiting up to 10 s for an exclusive holder;
 a migration takes it EXCLUSIVE (`ExclusiveLock`) and never waits. A refusal is
@@ -363,7 +391,7 @@ violations 49. A preview (`--dry-run`, or no `--yes`) that would change
 something is the success "would change" (17 under `--detailed-exitcode`,
 0 without): `manage schema declare` when the rules would change, `manage
 schema permits remove` when the permit would go, `tasks prune` when a task
-would be taken, and `manage doctor heal`, `repoint` and `orphans remove`
+would be taken, and `manage doctor heal`, `repoint`, `unbind` and `orphans remove`
 when the plan holds changes; a preview that would change nothing is ok. A
 usage error is 48, never clap's 2; help, `--version` and a
 bare group's help are successes. Each error type says its class by

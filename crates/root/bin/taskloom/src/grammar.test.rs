@@ -244,6 +244,7 @@ const RULED_COMMANDS: &[&[&str]] = &[
     // owner-accepted 2026-11-03: the doctor spelling.
     &["manage", "doctor", "heal"],
     &["manage", "doctor", "repoint"],
+    &["manage", "doctor", "unbind"],
     &["manage", "doctor", "orphans"],
     &["manage", "project", "show"],
     // Not ruled by the owner: where the merged old line's `store` group
@@ -304,7 +305,7 @@ fn test_each_group_has_exactly_its_ruled_verbs() {
     assert_eq!(children(&["manage", "hook"]), set(&["stamp-plan"]));
     assert_eq!(
         children(&["manage", "doctor"]),
-        set(&["heal", "repoint", "orphans"])
+        set(&["heal", "repoint", "unbind", "orphans"])
     );
     assert_eq!(
         children(&["manage", "store"]),
@@ -772,6 +773,7 @@ fn test_a_usage_error_exits_48_on_stderr_and_prints_no_answer() {
         &["tasks", "list", "--format", "bogus"], // a bad value
         &["tasks", "show"],                      // a missing harp id
         &["manage", "doctor", "repoint"],        // a missing project id
+        &["manage", "doctor", "unbind"],         // a missing project id
     ] {
         let ran = refused(&env, args, 48);
         assert_eq!(ran.stdout, "", "{args:?}");
@@ -1203,6 +1205,93 @@ fn test_doctor_repoint_previews_by_default_dry_run_binds_nothing_and_yes_binds()
     assert!(made.ok, "{}", made.stderr);
     assert_eq!(made.json()["applied"], true);
     assert_eq!(world.marker(), format!("{}\n", world.kept));
+}
+
+impl Forked {
+    fn index(&self) -> String {
+        disk::read_to_string(
+            self.env
+                .home
+                .path()
+                .join(".ctxloom")
+                .join("projects")
+                .join("index.yaml"),
+        )
+        .unwrap()
+    }
+}
+
+/// `text` without the registry entry of `id`: its `- project_id:` line and
+/// the indented lines after it.
+fn without_entry(text: &str, id: &str) -> String {
+    let mut out = String::new();
+    let mut skipping = false;
+    for line in text.split_inclusive('\n') {
+        let starts = line.trim_start().starts_with("- project_id:");
+        if starts {
+            skipping = line.trim_end().ends_with(id);
+        } else if !line.starts_with(' ') {
+            skipping = false;
+        }
+        if !skipping {
+            out.push_str(line);
+        }
+    }
+    out
+}
+
+#[test]
+fn test_doctor_unbind_previews_by_default_then_takes_the_other_project_out_and_nothing_else() {
+    let world = Forked::new();
+    let before = world.index();
+    // The copy is registered as `forked`: unbound to everything but `kept`.
+    for flags in [&[][..], &["--dry-run"]] {
+        let args = [&["manage", "doctor", "unbind", &world.kept][..], flags].concat();
+        let ran = world.run(&args);
+        assert!(ran.ok, "{flags:?}: {}", ran.stderr);
+        assert_eq!(ran.json()["applied"], false, "{flags:?}");
+        assert_eq!(world.index(), before, "{flags:?} changed nothing");
+    }
+    let made = world.run(&["manage", "doctor", "unbind", &world.kept, "--yes"]);
+    assert!(made.ok, "{}", made.stderr);
+    assert_eq!(made.json()["applied"], true);
+    assert_eq!(made.json()["changes"][0]["kind"], "unregister");
+    assert_eq!(made.json()["changes"][0]["project_id"], world.forked);
+    // The one entry is gone and every other byte of the file is as it was.
+    assert_eq!(world.index(), without_entry(&before, &world.forked));
+    assert!(world.index().contains(&world.kept));
+    assert_eq!(
+        world.marker(),
+        format!("{}\n", world.forked),
+        "the marker stays"
+    );
+    let again = world.run(&["manage", "doctor", "unbind", &world.kept, "--yes"]);
+    assert!(again.ok, "{}", again.stderr);
+    assert_eq!(again.json()["applied"], false, "nothing left to take out");
+}
+
+#[test]
+fn test_doctor_unbind_refuses_a_registry_stamped_with_a_newer_version() {
+    let world = Forked::new();
+    let file = world
+        .env
+        .home
+        .path()
+        .join(".ctxloom")
+        .join("projects")
+        .join("index.yaml");
+    let newer = world
+        .index()
+        .replace("schema_version: 1", "schema_version: 2");
+    disk::write(&file, &newer).unwrap();
+    let ran = world.run(&["manage", "doctor", "unbind", &world.kept, "--yes"]);
+    assert!(!ran.ok, "{}", ran.stdout);
+    assert!(
+        ran.stderr.contains("tidemark-files-migrate"),
+        "{}",
+        ran.stderr
+    );
+    assert_eq!(world.index(), newer, "a refused file is left as it is");
 }
 
 #[test]

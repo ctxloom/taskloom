@@ -206,6 +206,31 @@ fn test_unregistering_matches_the_id_and_the_path_both() {
     assert_eq!(held, [(s("b"), tree), (s("a"), s("/other"))]);
 }
 
+// An unregister edits the file in place: every byte of the other entries,
+// the comments and the layout stay, and a file already at the current
+// version is not backed up.
+#[test]
+fn test_unregistering_keeps_every_other_byte_of_the_registry() {
+    let world = World::new();
+    let tree = text(&world.tree());
+    let file = index::path(&world.home().join(".ctxloom"));
+    let stale = format!(
+        "- project_id: stale-id\n  path: {tree}\n  created_at: 2026-06-10T02:35:20.837009562Z\n"
+    );
+    let before = format!(
+        "# the registry, by hand\nschema_version: 1\nprojects:\n- project_id: keep-id # kept\n  path: /elsewhere\n  created_at: 2026-06-10T02:35:20.837009562Z\n  last_seen_at: 2026-06-11T02:35:20.837009562Z\n{stale}- project_id: last-id\n  path: /last\n  created_at: 2026-06-12T02:35:20.837009562Z\n"
+    );
+    world.write(&file, &before);
+    world
+        .apply(&[Change::Unregister {
+            id: s("stale-id"),
+            path: tree,
+        }])
+        .unwrap();
+    assert_eq!(world.read(&file), before.replace(&stale, ""));
+    assert!(!world.exists(&file.with_file_name("index.yaml.pre-1")));
+}
+
 #[test]
 fn test_a_change_without_registry_changes_leaves_the_registry_unwritten() {
     let world = World::new();
