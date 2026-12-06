@@ -88,16 +88,52 @@ fn test_store_export_writes_the_projects_database_as_jsonl_and_leaves_it_as_it_w
     );
 }
 
+/// Under json a refused export is the error envelope, like every verb's
+/// failure, and exits 48; under text it is the prose on stderr.
 #[test]
 fn test_store_export_of_a_project_with_no_database_is_refused() {
     let env = Env::new("inept-sixth-stick");
-    let ran = env.run(&["manage", "store", "export", "--project", "jolly-mute-magma"]);
-    assert!(!ran.ok);
+    let args = ["manage", "store", "export", "--project", "jolly-mute-magma"];
+    let ran = env.run(&args);
+    assert_eq!(ran.code, 48);
     assert!(!ran.answered());
+    let error = ran.error();
+    assert_eq!(error["code"], "project-application-no-database");
+    assert_eq!(error["ext"]["args"]["id"], "jolly-mute-magma");
+    assert_eq!(
+        error["message"],
+        "project jolly-mute-magma has no database to export"
+    );
+
+    let mut text = args.to_vec();
+    text.extend(["--format", "text"]);
+    let ran = env.run(&text);
+    assert_eq!(ran.code, 48);
+    assert_eq!(ran.stdout, "");
     assert_eq!(
         ran.said(),
         "taskloom: project jolly-mute-magma has no database to export\n"
     );
+}
+
+/// A digest of a project with none is refused the same way: the error
+/// envelope under json, prose on stderr under text.
+#[test]
+fn test_store_fold_digest_of_no_project_is_refused_in_the_format_asked() {
+    let env = Env::new("inept-sixth-stick");
+    let args = ["manage", "store", "fold-digest"];
+    let ran = env.run_outside(&args);
+    assert_eq!(ran.code, 48, "{}", ran.said());
+    assert!(!ran.answered());
+    let error = ran.error();
+    assert!(error["code"].is_string(), "{error}");
+
+    let mut text = args.to_vec();
+    text.extend(["--format", "text"]);
+    let ran = env.run_outside(&text);
+    assert_eq!(ran.code, 48);
+    assert_eq!(ran.stdout, "");
+    assert!(ran.said().starts_with("taskloom: "), "{}", ran.said());
 }
 
 #[test]

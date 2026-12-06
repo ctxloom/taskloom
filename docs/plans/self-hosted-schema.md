@@ -145,8 +145,8 @@ and `Finding::ManyKeys`; `Configuration::{tag_schema, tag_permits}`,
   models) and a `setup_guidance` mapping its answer to `manage schema init
   --area`. The import permits each target the file declared rules for,
   as the file admitted a declared target without a permit.
-- **`schema export`** prints tagma syntax in every format, as `loadout`
-  prints yaml.
+- **`schema export`** prints tagma syntax under text, and under json one
+  `taskloom.cli.v1.SchemaExport` envelope whose value is that text.
 - **Lint** reports one violation a broken rule (tagma's code, the tags,
   the args); a closed row's `not-permitted` and `too-many-keys` are left
   alone, as permits and one-area were.

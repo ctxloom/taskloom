@@ -260,13 +260,19 @@ fn test_an_export_refused_says_why_on_stderr_and_exits_48() {
             given: Vec::new(),
         },
     );
-    let ran = world.run(&["store", "export"], None);
+    let ran = world.run_in(Format::Text, &["store", "export"], None);
     assert_eq!(ran.code, 48);
     assert_eq!(ran.out, "", "nothing on stdout");
     assert_eq!(
         ran.err,
         "taskloom: project jolly-mute-magma has no database to export\n"
     );
+    let ran = world.run(&["store", "export"], None);
+    assert_eq!(ran.code, 48);
+    assert_eq!(ran.err, "", "under json the failure is on stdout");
+    let lines = envelopes(&ran.out);
+    assert_eq!(lines.len(), 1, "{}", ran.out);
+    assert_eq!(lines[0]["error"]["code"], "project-application-no-database");
 }
 
 #[test]
@@ -305,6 +311,10 @@ fn test_a_digest_that_fails_says_why_and_writes_nothing() {
     let mut world = World::new();
     world.tasks.folded = Err(AppError::NoProject);
     let ran = world.run(&["store", "fold-digest"], None);
+    assert_eq!(ran.code, 48);
+    assert_eq!(ran.err, "");
+    assert!(envelopes(&ran.out)[0]["error"].is_object(), "{}", ran.out);
+    let ran = world.run_in(Format::Text, &["store", "fold-digest"], None);
     assert_eq!(ran.code, 48);
     assert_eq!(ran.out, "");
     assert!(ran.err.starts_with("taskloom: "), "{}", ran.err);

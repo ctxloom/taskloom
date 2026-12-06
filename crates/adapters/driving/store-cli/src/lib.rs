@@ -8,12 +8,13 @@
 //! A binary mounts [`Command`] as the `store` group of its own, and hands the
 //! command, the pinned project, the app's descriptor sets, its catalog (with
 //! this crate's [`EN_US`] and angzarr-store-transfer's) and the use cases
-//! to [`run`]. Exit 0, or 1 with the error on stderr (its catalog message
-//! after the program's name). Under json each line the transfer writes is an
+//! to [`run`]. Exit 0, or the failure's code with the error as the
+//! `error` of an envelope under json, or on stderr under text (its catalog
+//! message after the program's name). Under json each line the transfer writes is an
 //! envelope of its own (`taskloom.cli.v1.StoreRecord` for the export's,
 //! `taskloom.cli.v1.FoldDigest` for the digest's), its `value` the transfer's
 //! line; under text each is a human line, never JSON. Stderr holds only a
-//! failure.
+//! failure under text.
 
 mod error;
 
@@ -23,8 +24,7 @@ use angzarr_store_transfer::angzarr_ports::angzarr_proto::v1::Cover;
 use angzarr_store_transfer::{descriptor_pool, write_digest, Digested};
 use clap::Subcommand;
 use cli_output::{Output, View};
-use cli_support::{Exit, ExitClass};
-use coded_diagnostic::Diagnostic;
+use cli_support::{Exit, ExitClass, Failure};
 use presentation::{Catalog, Format, Render};
 use project_application::{ProjectAdmin, Projects, StoreExport};
 use serde::Serialize;
@@ -95,20 +95,12 @@ where
     };
     match done {
         Ok(()) => Exit::OK,
-        Err(error) => say(settings, catalog, &error, err)
-            .map(|()| error.exit())
-            .unwrap_or(Exit::FAILED),
+        Err(error) => {
+            let exit = error.exit();
+            let _ = output.failed(&Failure::of(error), out, err);
+            exit
+        }
     }
-}
-
-/// `diagnostic` on stderr: its catalog message after the program's name.
-fn say(
-    settings: &Settings<'_>,
-    catalog: &Catalog,
-    diagnostic: &dyn Diagnostic,
-    err: &mut dyn Write,
-) -> std::io::Result<()> {
-    writeln!(err, "{}: {}", settings.prog, catalog.message(diagnostic))
 }
 
 /// `store export`: the database through the project use case, each line
