@@ -324,37 +324,65 @@ _tests +packages:
     cargo_terse=(-q --message-format=short)
     if [ "${VERBOSE:-}" = 1 ]; then terse=(); cargo_terse=(); fi
     read -ra rules <<< "{{feature_rules}}"
-    features=()
+    # A run is one cargo call per feature set: cargo refuses a `--features`
+    # that a selected package does not declare, so a package gets only the
+    # features its own rules name. `groups` maps a feature set (the features
+    # joined by a space; "-" for none) to the packages that take it.
+    declare -A groups=()
     if [ "$1" = --workspace ]; then
-        selection=(--workspace)
-        doc=(--workspace)
-        for rule in "${rules[@]}"; do features+=(--features "${rule#*=}"); done
+        features=()
+        for rule in "${rules[@]}"; do features+=("${rule#*=}"); done
+        groups["${features[*]:--}"]=--workspace
     else
-        selection=() doc=()
         for name in "$@"; do
-            selection+=(--package "$name")
+            features=()
             for rule in "${rules[@]}"; do
-                [ "${rule%%=*}" = "$name" ] && features+=(--features "${rule#*=}")
+                [ "${rule%%=*}" = "$name" ] && features+=("${rule#*=}")
             done
+            groups["${features[*]:--}"]+="$name "
         done
+    fi
+    if [ "${#rules[@]}" -gt 0 ] && [ -n "{{features_prepare}}" ]; then
+        just --justfile "$root/justfile" {{features_prepare}}
+    fi
+    # Sets `selection`, `features` and `doc` for the feature set `$1` (a key
+    # of `groups`).
+    select_group() {
+        selection=() features=() doc=()
+        local f name
+        for f in $1; do [ "$f" = - ] || features+=(--features "$f"); done
+        if [ "${groups[$1]}" = --workspace ]; then
+            selection=(--workspace) doc=(--workspace)
+            return
+        fi
+        local names=()
+        read -ra names <<< "${groups[$1]}"
+        for name in "${names[@]}"; do selection+=(--package "$name"); done
         # `cargo test --doc` refuses a package without a library (a proc-macro
         # crate is one: its doc examples, compile_fail ones too, run).
         while IFS= read -r name; do doc+=(--package "$name"); done < <(cargo metadata --format-version 1 --no-deps \
             --offline --manifest-path "$root/Cargo.toml" | jq -r --args '.packages[] | select(.name as $n | $ARGS.positional
-            | index($n)) | select(any(.targets[]; .kind | index("lib") or index("proc-macro"))) | .name' "$@")
-    fi
-    if [ "${#features[@]}" -gt 0 ] && [ -n "{{features_prepare}}" ]; then
-        just --justfile "$root/justfile" {{features_prepare}}
-    fi
-    cargo test --manifest-path "$root/Cargo.toml" --no-run "${cargo_terse[@]}" "${selection[@]}" "${features[@]}"
+            | index($n)) | select(any(.targets[]; .kind | index("lib") or index("proc-macro"))) | .name' "${names[@]}")
+    }
+    for key in "${!groups[@]}"; do
+        select_group "$key"
+        cargo test --manifest-path "$root/Cargo.toml" --no-run "${cargo_terse[@]}" "${selection[@]}" "${features[@]}"
+    done
     rc=0
-    cargo nextest run --manifest-path "$root/Cargo.toml" --no-fail-fast --no-tests=pass "${terse[@]}" \
-        "${selection[@]}" "${features[@]}" || rc=$?
+    for key in "${!groups[@]}"; do
+        select_group "$key"
+        cargo nextest run --manifest-path "$root/Cargo.toml" --no-fail-fast --no-tests=pass "${terse[@]}" \
+            "${selection[@]}" "${features[@]}" || rc=$?
+    done
     # After a failed test, the doc tests would only bury it. Everything they
     # need was built above, so their failing is a red doc test (one that does
     # not compile included), not a build failure: 102, not cargo's 101.
-    if [ "$rc" -eq 0 ] && [ "${#doc[@]}" -gt 0 ]; then
-        cargo test --manifest-path "$root/Cargo.toml" --doc "${cargo_terse[@]}" "${doc[@]}" "${features[@]}" || rc=102
+    if [ "$rc" -eq 0 ]; then
+        for key in "${!groups[@]}"; do
+            select_group "$key"
+            [ "${#doc[@]}" -gt 0 ] || continue
+            cargo test --manifest-path "$root/Cargo.toml" --doc "${cargo_terse[@]}" "${doc[@]}" "${features[@]}" || rc=102
+        done
     fi
     exit "$rc"
 
