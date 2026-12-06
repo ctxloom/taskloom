@@ -674,13 +674,16 @@ impl Render for Schema<'_> {
 }
 
 /// The store's schema tags, in tagma syntax (`taskloom manage schema export`):
-/// one a line, as tagma reads them back. `export` prints its text in any
-/// format; its JSON, an array of them, is for a frontend that asks.
+/// one a line, as tagma reads them back. The text is those lines; the JSON
+/// is that text, one string, the value of the envelope tagma reads it from.
 pub struct Exported<'a>(pub &'a [String]);
 
 impl Render for Exported<'_> {
     fn json(&self) -> impl Serialize + '_ {
         self.0
+            .iter()
+            .map(|line| format!("{line}\n"))
+            .collect::<String>()
     }
 
     fn text(&self, out: &mut dyn Write) -> io::Result<()> {

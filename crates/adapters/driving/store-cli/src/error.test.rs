@@ -9,13 +9,7 @@ use super::diagnostic_samples;
 #[test]
 fn test_each_diagnostic_renders_its_english() {
     let english: Vec<String> = diagnostic_samples().iter().map(|d| d.english()).collect();
-    assert_eq!(
-        english,
-        [
-            "cannot write the output: broken pipe",
-            "exported 6171 records over 412 streams",
-        ]
-    );
+    assert_eq!(english, ["cannot write the output: broken pipe"]);
 }
 
 #[test]

@@ -18,10 +18,37 @@ fn seeded(env: &Env) -> PathBuf {
     stores[0].clone()
 }
 
-fn lines(text: &str) -> Vec<Value> {
+/// The type of each line of `store export`, and of `fold-digest`.
+const STORE_RECORD: &str = "taskloom.cli.v1.StoreRecord";
+const FOLD_DIGEST: &str = "taskloom.cli.v1.FoldDigest";
+
+/// The envelopes of a stream, one a line: each a whole document of the
+/// family's envelope, typed `type_`, with no error and no stray note; the
+/// records they carry are their `value`s, which every reader takes (the
+/// stream is never read raw).
+fn lines_of(text: &str, type_: &str) -> Vec<Value> {
+    assert!(!text.is_empty(), "a stream with no line");
     text.lines()
-        .map(|line| serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}: {line}")))
+        .map(|line| {
+            let envelope: Value =
+                serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}: {line}"));
+            assert_eq!(envelope["tidemark"], 1, "{line}");
+            assert_eq!(envelope["source"], "taskloom", "{line}");
+            assert_eq!(envelope["type"], type_, "{line}");
+            assert_eq!(envelope["error"], Value::Null, "{line}");
+            assert_eq!(envelope["notes"], serde_json::json!([]), "{line}");
+            assert!(!envelope["value"].is_null(), "{line}");
+            envelope["value"].clone()
+        })
         .collect()
+}
+
+fn lines(text: &str) -> Vec<Value> {
+    lines_of(text, STORE_RECORD)
+}
+
+fn digest_lines(text: &str) -> Vec<Value> {
+    lines_of(text, FOLD_DIGEST)
 }
 
 #[test]
@@ -53,10 +80,7 @@ fn test_store_export_writes_the_projects_database_as_jsonl_and_leaves_it_as_it_w
     let between = records.len() - 2;
     assert_eq!(end["records"], between.to_string());
     let streams = end["streams"].as_array().unwrap().len();
-    assert_eq!(
-        ran.said(),
-        format!("taskloom: exported {between} records over {streams} streams\n")
-    );
+    assert!(streams > 0, "the end names the streams it counted");
     assert_eq!(
         disk::read(&database).unwrap(),
         before,
@@ -64,16 +88,52 @@ fn test_store_export_writes_the_projects_database_as_jsonl_and_leaves_it_as_it_w
     );
 }
 
+/// Under json a refused export is the error envelope, like every verb's
+/// failure, and exits 48; under text it is the prose on stderr.
 #[test]
 fn test_store_export_of_a_project_with_no_database_is_refused() {
     let env = Env::new("inept-sixth-stick");
-    let ran = env.run(&["manage", "store", "export", "--project", "jolly-mute-magma"]);
-    assert!(!ran.ok);
+    let args = ["manage", "store", "export", "--project", "jolly-mute-magma"];
+    let ran = env.run(&args);
+    assert_eq!(ran.code, 48);
     assert!(!ran.answered());
+    let error = ran.error();
+    assert_eq!(error["code"], "project-application-no-database");
+    assert_eq!(error["ext"]["args"]["id"], "jolly-mute-magma");
+    assert_eq!(
+        error["message"],
+        "project jolly-mute-magma has no database to export"
+    );
+
+    let mut text = args.to_vec();
+    text.extend(["--format", "text"]);
+    let ran = env.run(&text);
+    assert_eq!(ran.code, 48);
+    assert_eq!(ran.stdout, "");
     assert_eq!(
         ran.said(),
         "taskloom: project jolly-mute-magma has no database to export\n"
     );
+}
+
+/// A digest of a project with none is refused the same way: the error
+/// envelope under json, prose on stderr under text.
+#[test]
+fn test_store_fold_digest_of_no_project_is_refused_in_the_format_asked() {
+    let env = Env::new("inept-sixth-stick");
+    let args = ["manage", "store", "fold-digest"];
+    let ran = env.run_outside(&args);
+    assert_eq!(ran.code, 48, "{}", ran.said());
+    assert!(!ran.answered());
+    let error = ran.error();
+    assert!(error["code"].is_string(), "{error}");
+
+    let mut text = args.to_vec();
+    text.extend(["--format", "text"]);
+    let ran = env.run_outside(&text);
+    assert_eq!(ran.code, 48);
+    assert_eq!(ran.stdout, "");
+    assert!(ran.said().starts_with("taskloom: "), "{}", ran.said());
 }
 
 #[test]
@@ -91,7 +151,7 @@ fn test_store_fold_digest_is_a_line_per_stream_and_the_same_twice() {
         .collect();
     let ran = env.run(&["manage", "store", "fold-digest"]);
     assert!(ran.ok, "{}", ran.said());
-    let digest = lines(&ran.stdout);
+    let digest = digest_lines(&ran.stdout);
     let folded: Vec<(Value, Value)> = digest
         .iter()
         .map(|d| (d["cover"].clone(), d["head"].clone()))
@@ -120,10 +180,11 @@ fn test_a_store_export_reads_back_through_the_transfers_own_records() {
     seeded(&env);
     let ran = env.run(&["manage", "store", "export"]);
     assert!(ran.ok, "{}", ran.said());
-    let records: Vec<Record> = ran
-        .stdout
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}: {line}")))
+    let records: Vec<Record> = lines(&ran.stdout)
+        .into_iter()
+        .map(|value| {
+            serde_json::from_value(value.clone()).unwrap_or_else(|e| panic!("{e}: {value}"))
+        })
         .collect();
     let Some(Record::Header(header)) = records.first() else {
         panic!("a header first: {records:?}");
@@ -143,4 +204,114 @@ fn test_a_store_export_reads_back_through_the_transfers_own_records() {
         pages, counted,
         "the pages the end counts are the pages written"
     );
+}
+
+/// Every line of the export is an envelope of its own, and its `value` is
+/// the record alone: the header first, pages between, the end last.
+#[test]
+fn test_each_line_of_a_store_export_is_an_envelope_whose_value_is_the_record() {
+    let env = Env::new("inept-sixth-stick");
+    seeded(&env);
+    let ran = env.run(&["manage", "store", "export"]);
+    assert!(ran.ok, "{}", ran.said());
+    let records = lines(&ran.stdout);
+    assert!(records.len() > 2, "{records:?}");
+    assert!(records[0].get("header").is_some(), "{:?}", records[0]);
+    assert!(records.last().unwrap().get("end").is_some());
+    for record in &records[1..records.len() - 1] {
+        assert!(record.get("page").is_some(), "{record}");
+    }
+    for record in &records {
+        assert_eq!(
+            record.as_object().unwrap().len(),
+            1,
+            "one record a line: {record}"
+        );
+    }
+}
+
+/// Every line of the digest is an envelope of its own, whose value is the
+/// stream's cover, head and (when it has one) state, as it was written bare.
+#[test]
+fn test_each_line_of_a_fold_digest_is_an_envelope_whose_value_is_the_stream() {
+    let env = Env::new("inept-sixth-stick");
+    seeded(&env);
+    let ran = env.run(&["manage", "store", "fold-digest"]);
+    assert!(ran.ok, "{}", ran.said());
+    let digest = digest_lines(&ran.stdout);
+    assert!(!digest.is_empty());
+    for stream in &digest {
+        assert!(stream.get("cover").is_some(), "{stream}");
+        assert!(stream.get("head").is_some(), "{stream}");
+    }
+}
+
+/// Under `--format text` the export is for a person, never JSONL: a line a
+/// record, in words, the header first and the end last, and nothing on
+/// stderr (the end line says what the old note did).
+#[test]
+fn test_store_export_in_text_is_a_human_line_a_record_and_not_json() {
+    let env = Env::new("inept-sixth-stick");
+    seeded(&env);
+    let ran = env.run(&["manage", "store", "export", "--format", "text"]);
+    assert!(ran.ok, "{}", ran.said());
+    assert_eq!(ran.stderr, "", "no summary on stderr");
+    let lines: Vec<&str> = ran.stdout.lines().collect();
+    assert!(lines.len() > 2, "{lines:?}");
+    for line in &lines {
+        assert!(
+            serde_json::from_str::<Value>(line).is_err(),
+            "a JSON line under text: {line}"
+        );
+    }
+    assert!(
+        lines[0].starts_with("header: angzarr-store-jsonl"),
+        "{}",
+        lines[0]
+    );
+    let end = lines.last().unwrap();
+    assert!(
+        end.starts_with("end: ") && end.contains(" records over ") && end.contains(" streams"),
+        "{end}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("page: tasks/") && l.contains("TaskAdded")),
+        "a page names its stream and its event: {lines:?}"
+    );
+}
+
+/// Under `--format text` the digest is a human line a stream: its place and
+/// its head, not its JSON.
+#[test]
+fn test_store_fold_digest_in_text_is_a_human_line_a_stream_and_not_json() {
+    let env = Env::new("inept-sixth-stick");
+    seeded(&env);
+    let ran = env.run(&["manage", "store", "fold-digest", "--format", "text"]);
+    assert!(ran.ok, "{}", ran.said());
+    assert_eq!(ran.stderr, "");
+    let lines: Vec<&str> = ran.stdout.lines().collect();
+    assert!(!lines.is_empty());
+    for line in &lines {
+        assert!(
+            serde_json::from_str::<Value>(line).is_err(),
+            "a JSON line under text: {line}"
+        );
+        assert!(
+            line.starts_with("tasks/") || line.starts_with("schema/"),
+            "{line}"
+        );
+        assert!(line.contains(" head "), "{line}");
+    }
+}
+
+/// The summary the export used to say on stderr is dropped, in json too.
+#[test]
+fn test_store_export_in_json_says_nothing_on_stderr() {
+    let env = Env::new("inept-sixth-stick");
+    seeded(&env);
+    let ran = env.run(&["manage", "store", "export", "--format", "json"]);
+    assert!(ran.ok, "{}", ran.said());
+    assert_eq!(ran.stderr, "");
 }

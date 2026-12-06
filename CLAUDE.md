@@ -314,15 +314,20 @@ again. Stop every taskloom before a migration: a process of a build without
 the lock is not seen.
 
 `taskloom manage store export` writes a project's database whole to stdout
-as angzarr-store-transfer's JSONL (every row in proto3's JSON mapping, the
+as angzarr-store-transfer's records (every row in proto3's JSON mapping, the
 tasks' payloads expanded through `tasks_lib::DESCRIPTOR_SETS`), for carrying
-it to a build of another proto generation; its closing note is on stderr
-(`exported N records over M streams`) and it takes no `--format`.
-`manage store fold-digest` writes one JSONL line per stream (the task
-streams, then the schema stream, in the store's order: cover, head and, for
-a domain that takes a snapshot, state) as angzarr-embedded's
-`Kernel::fold_digest` folds it; two builds' digests of one store's crossing
-must be the same bytes. Plans are files, so they have no stream and no line.
+it to a build of another proto generation. Under json each record is one
+envelope line (`taskloom.cli.v1.StoreRecord`, the record as its `value`);
+under `--format text` each is a human line, never JSON. Nothing is said on
+stderr but a failure under text; under json a failure is the error envelope.
+`manage store fold-digest` writes one line per stream (the task streams, then
+the schema stream, in the store's order: cover, head and, for a domain that
+takes a snapshot, state), as angzarr-embedded's `Kernel::fold_digest` folds
+it: an envelope line (`taskloom.cli.v1.FoldDigest`) under json, a human line
+under text; two builds' digests of one store's crossing must agree in their
+values. `manage schema export` is tagma's syntax as text, and under json one
+`taskloom.cli.v1.SchemaExport` envelope whose value is that text. Plans are
+files, so they have no stream and no line.
 The export is `store-cli` over `project-application`'s `Projects::export`
 and the `StoreExport` port, which task-store-sqlite implements: core's
 `Export` port is the store's own (every row, as a list), and `StoreExport`

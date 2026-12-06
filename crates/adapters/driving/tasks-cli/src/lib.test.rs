@@ -3408,7 +3408,8 @@ fn test_schema_unread_is_an_error() {
 }
 
 // `schema export` prints the store's tags one a line, in tagma's syntax,
-// for the --project given, whatever the format: it is what tagma reads.
+// for the --project given: raw under text, and under json the value of one
+// envelope: it is what tagma reads, once unwrapped.
 #[test]
 fn test_schema_export_prints_the_tags_one_a_line() {
     let tags = vec![
@@ -3428,7 +3429,7 @@ fn test_schema_export_prints_the_tags_one_a_line() {
     assert_eq!(
         ran.out,
         format!("{}\n{}\n", tags[0], tags[1]),
-        "the tags are tagma's to read back: text, whatever the format"
+        "the tags are tagma's to read back: raw under text"
     );
     assert_eq!(fake.schema_reads, [Some("p".to_string())]);
     let mut fake = Fake {
@@ -3440,7 +3441,13 @@ fn test_schema_export_prints_the_tags_one_a_line() {
         false,
         &["manage", "schema", "export", "--format", "json"],
     );
-    assert_eq!(ran.out, format!("{}\n{}\n", tags[0], tags[1]));
+    // Under json the text is the value of ONE envelope, typed: the answer
+    // its own reader (tagma, through `declare`) takes `value` from.
+    let envelopes = ran.envelopes();
+    assert_eq!(envelopes.len(), 1, "one document: {}", ran.out);
+    assert_eq!(envelopes[0]["type"], "taskloom.cli.v1.SchemaExport");
+    assert_eq!(envelopes[0]["error"], serde_json::Value::Null);
+    assert_eq!(envelopes[0]["value"], format!("{}\n{}\n", tags[0], tags[1]));
 }
 
 fn finding() -> RuleFinding {

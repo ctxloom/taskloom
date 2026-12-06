@@ -288,6 +288,7 @@ fn store_group(
     let settings = store_cli::Settings {
         project: project.as_deref(),
         descriptors: tasks_lib::DESCRIPTOR_SETS,
+        format,
         prog: tasks_cli::PROG,
     };
     let use_cases = store_cli::UseCases {
