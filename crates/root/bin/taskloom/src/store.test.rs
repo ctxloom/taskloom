@@ -18,10 +18,37 @@ fn seeded(env: &Env) -> PathBuf {
     stores[0].clone()
 }
 
-fn lines(text: &str) -> Vec<Value> {
+/// The type of each line of `store export`, and of `fold-digest`.
+const STORE_RECORD: &str = "taskloom.cli.v1.StoreRecord";
+const FOLD_DIGEST: &str = "taskloom.cli.v1.FoldDigest";
+
+/// The envelopes of a stream, one a line: each a whole document of the
+/// family's envelope, typed `type_`, with no error and no stray note; the
+/// records they carry are their `value`s, which every reader takes (the
+/// stream is never read raw).
+fn lines_of(text: &str, type_: &str) -> Vec<Value> {
+    assert!(!text.is_empty(), "a stream with no line");
     text.lines()
-        .map(|line| serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}: {line}")))
+        .map(|line| {
+            let envelope: Value =
+                serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}: {line}"));
+            assert_eq!(envelope["tidemark"], 1, "{line}");
+            assert_eq!(envelope["source"], "taskloom", "{line}");
+            assert_eq!(envelope["type"], type_, "{line}");
+            assert_eq!(envelope["error"], Value::Null, "{line}");
+            assert_eq!(envelope["notes"], serde_json::json!([]), "{line}");
+            assert!(!envelope["value"].is_null(), "{line}");
+            envelope["value"].clone()
+        })
         .collect()
+}
+
+fn lines(text: &str) -> Vec<Value> {
+    lines_of(text, STORE_RECORD)
+}
+
+fn digest_lines(text: &str) -> Vec<Value> {
+    lines_of(text, FOLD_DIGEST)
 }
 
 #[test]
@@ -53,10 +80,7 @@ fn test_store_export_writes_the_projects_database_as_jsonl_and_leaves_it_as_it_w
     let between = records.len() - 2;
     assert_eq!(end["records"], between.to_string());
     let streams = end["streams"].as_array().unwrap().len();
-    assert_eq!(
-        ran.said(),
-        format!("taskloom: exported {between} records over {streams} streams\n")
-    );
+    assert!(streams > 0, "the end names the streams it counted");
     assert_eq!(
         disk::read(&database).unwrap(),
         before,
@@ -91,7 +115,7 @@ fn test_store_fold_digest_is_a_line_per_stream_and_the_same_twice() {
         .collect();
     let ran = env.run(&["manage", "store", "fold-digest"]);
     assert!(ran.ok, "{}", ran.said());
-    let digest = lines(&ran.stdout);
+    let digest = digest_lines(&ran.stdout);
     let folded: Vec<(Value, Value)> = digest
         .iter()
         .map(|d| (d["cover"].clone(), d["head"].clone()))
@@ -120,10 +144,11 @@ fn test_a_store_export_reads_back_through_the_transfers_own_records() {
     seeded(&env);
     let ran = env.run(&["manage", "store", "export"]);
     assert!(ran.ok, "{}", ran.said());
-    let records: Vec<Record> = ran
-        .stdout
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}: {line}")))
+    let records: Vec<Record> = lines(&ran.stdout)
+        .into_iter()
+        .map(|value| {
+            serde_json::from_value(value.clone()).unwrap_or_else(|e| panic!("{e}: {value}"))
+        })
         .collect();
     let Some(Record::Header(header)) = records.first() else {
         panic!("a header first: {records:?}");
@@ -143,4 +168,44 @@ fn test_a_store_export_reads_back_through_the_transfers_own_records() {
         pages, counted,
         "the pages the end counts are the pages written"
     );
+}
+
+/// Every line of the export is an envelope of its own, and its `value` is
+/// the record alone: the header first, pages between, the end last.
+#[test]
+fn test_each_line_of_a_store_export_is_an_envelope_whose_value_is_the_record() {
+    let env = Env::new("inept-sixth-stick");
+    seeded(&env);
+    let ran = env.run(&["manage", "store", "export"]);
+    assert!(ran.ok, "{}", ran.said());
+    let records = lines(&ran.stdout);
+    assert!(records.len() > 2, "{records:?}");
+    assert!(records[0].get("header").is_some(), "{:?}", records[0]);
+    assert!(records.last().unwrap().get("end").is_some());
+    for record in &records[1..records.len() - 1] {
+        assert!(record.get("page").is_some(), "{record}");
+    }
+    for record in &records {
+        assert_eq!(
+            record.as_object().unwrap().len(),
+            1,
+            "one record a line: {record}"
+        );
+    }
+}
+
+/// Every line of the digest is an envelope of its own, whose value is the
+/// stream's cover, head and (when it has one) state, as it was written bare.
+#[test]
+fn test_each_line_of_a_fold_digest_is_an_envelope_whose_value_is_the_stream() {
+    let env = Env::new("inept-sixth-stick");
+    seeded(&env);
+    let ran = env.run(&["manage", "store", "fold-digest"]);
+    assert!(ran.ok, "{}", ran.said());
+    let digest = digest_lines(&ran.stdout);
+    assert!(!digest.is_empty());
+    for stream in &digest {
+        assert!(stream.get("cover").is_some(), "{stream}");
+        assert!(stream.get("head").is_some(), "{stream}");
+    }
 }

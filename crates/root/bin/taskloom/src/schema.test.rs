@@ -30,10 +30,28 @@ fn declare(env: &Env, add: &[&str]) {
     assert!(ran.ok, "declare: {}", ran.said());
 }
 
+/// What `schema export` prints under json: ONE envelope, typed
+/// `taskloom.cli.v1.SchemaExport`, no error, whose value is the tagma text
+/// itself (a string, one tag a line), the very text the command read back
+/// takes. Its consumers read `value`, never the raw stream.
+fn export_text(ran: &super::Ran) -> String {
+    assert!(ran.ok, "export: {}", ran.said());
+    let envelopes = ran.envelopes();
+    assert_eq!(envelopes.len(), 1, "one document: {:?}", ran.stdout);
+    let envelope = &envelopes[0];
+    assert_eq!(envelope["tidemark"], 1);
+    assert_eq!(envelope["source"], "taskloom");
+    assert_eq!(envelope["type"], "taskloom.cli.v1.SchemaExport");
+    assert_eq!(envelope["error"], serde_json::Value::Null);
+    envelope["value"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the tagma text is the value: {envelope}"))
+        .to_string()
+}
+
 fn exported(env: &Env) -> Vec<String> {
     let ran = env.run(&["manage", "schema", "export"]);
-    assert!(ran.ok, "export: {}", ran.said());
-    ran.stdout.lines().map(str::to_string).collect()
+    export_text(&ran).lines().map(str::to_string).collect()
 }
 
 // ---------------------------------------------------------- the CLI
@@ -60,6 +78,43 @@ fn test_schema_export_prints_the_stores_rules_in_tagma_syntax_sorted() {
     }
     assert!(lines.iter().any(|l| l.starts_with("taskloom.priority_fn:")));
     assert!(!lines.iter().any(|l| l.starts_with("tagma.priority_fn:")));
+}
+
+#[test]
+fn test_schema_export_under_json_is_one_typed_envelope_not_the_raw_tagma_stream() {
+    let env = Env::new("calm-otter-fox");
+    env.seed("Ship it");
+    let ran = env.run(&["manage", "schema", "export", "--format", "json"]);
+    let text = export_text(&ran);
+    assert!(
+        text.ends_with('\n'),
+        "one tag a line, the last ended: {text:?}"
+    );
+    assert!(
+        text.lines()
+            .all(|l| l.starts_with("tagma.") || l.starts_with("taskloom.")),
+        "{text}"
+    );
+    assert_eq!(ran.stderr, "", "everything is on stdout under json");
+}
+
+/// The round trip the owner ruled (2026-12-06): the value of the export of
+/// one project, given as the rules to declare in another, is that project's
+/// export again, through the envelope alone.
+#[test]
+fn test_schema_export_round_trips_through_the_envelope_into_declare() {
+    let from = Env::new("calm-otter-fox");
+    from.seed("Ship it");
+    declare(&from, &["tagma.keys-per-item:lang=1"]);
+    let text = export_text(&from.run(&["manage", "schema", "export", "--format", "json"]));
+    assert!(text.contains("tagma.keys-per-item:lang=1"), "{text}");
+
+    let into = Env::new("calm-otter-fox");
+    into.seed("Ship it");
+    let tags: Vec<&str> = text.lines().collect();
+    declare(&into, &tags);
+    let again = export_text(&into.run(&["manage", "schema", "export", "--format", "json"]));
+    assert_eq!(again, text);
 }
 
 // `schema` alone is `schema show`, and keeps the shape it had: the store
@@ -468,8 +523,7 @@ taskloom.priority_fn:"triage:kind"="({{triage:level}} > 0 ? 2 ** (3 - {{triage:l
 fn test_a_new_projects_export_is_the_general_default_and_checks_clean() {
     let env = Env::new("calm-otter-fox");
     let export = env.run(&["manage", "schema", "export"]);
-    assert!(export.ok, "{}", export.said());
-    assert_eq!(export.stdout, GENERAL_EXPORT);
+    assert_eq!(export_text(&export), GENERAL_EXPORT);
     let check = env.run(&["manage", "schema", "check", "--format", "json"]);
     assert!(check.ok, "{}", check.said());
     assert_eq!(check.json(), json!([]));
