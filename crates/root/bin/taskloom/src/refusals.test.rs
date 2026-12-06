@@ -7,7 +7,7 @@
 
 use serde_json::{json, Value};
 
-use super::{one_document, Env};
+use super::Env;
 
 /// One refusal: the arguments (`{harp}` is a task that exists), the exit
 /// code, and the envelope.
@@ -142,8 +142,8 @@ fn test_every_refusal_a_command_line_reaches_answers_its_code_args_message_and_e
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let ran = env.run(&args);
         assert_eq!(ran.code, golden.exit, "{args:?}: the exit code");
-        assert_eq!(ran.stdout, "", "{args:?}: stdout is empty");
-        let envelope = one_document(&ran.stderr);
+        assert!(!ran.answered(), "{args:?}: stdout is empty");
+        let envelope = ran.error_shape();
         assert_eq!(
             envelope,
             json!({

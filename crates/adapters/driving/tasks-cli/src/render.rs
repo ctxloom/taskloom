@@ -4,9 +4,10 @@
 
 use std::io::{self, Write};
 
+use cli_output::{Output, View};
 use coded_diagnostic::Diagnostic;
-use diagnostic_json::Envelope;
-use presentation::{text, Catalog, Render};
+use presentation::line::Line;
+use presentation::{text, Render};
 use serde::Serialize;
 use tasks_application::{
     Declared, Details, LintReport, Listing, Note, PermitList, Permitted, Reach, Row, RuleFinding,
@@ -398,7 +399,7 @@ impl Render for Counted<'_> {
 /// came to.
 pub struct Linted<'a> {
     pub report: &'a LintReport,
-    pub catalog: &'a Catalog,
+    pub output: &'a Output<'a>,
 }
 
 #[derive(Serialize)]
@@ -412,7 +413,7 @@ struct ViolationJson<'a> {
     harp_id: &'a str,
     project_id: &'a str,
     reason: String,
-    finding: Envelope,
+    finding: Line,
 }
 
 impl Render for Linted<'_> {
@@ -425,8 +426,8 @@ impl Render for Linted<'_> {
                 .map(|v| ViolationJson {
                     harp_id: &v.harp_id,
                     project_id: v.project.as_deref().unwrap_or_default(),
-                    reason: self.catalog.message(&v.finding as &dyn Diagnostic),
-                    finding: diagnostic_json::envelope(self.catalog, &v.finding),
+                    reason: self.output.catalog().message(&v.finding as &dyn Diagnostic),
+                    finding: self.output.line(&v.finding),
                 })
                 .collect(),
             checked_targets: self.report.checked_targets,
@@ -445,7 +446,10 @@ impl Render for Linted<'_> {
         }
         let every = report.reach.is_every();
         for violation in &report.violations {
-            let reason = self.catalog.message(&violation.finding as &dyn Diagnostic);
+            let reason = self
+                .output
+                .catalog()
+                .message(&violation.finding as &dyn Diagnostic);
             match (&violation.project, every) {
                 (Some(project), true) => {
                     writeln!(out, "{} ({project}): {reason}", violation.harp_id)?
@@ -761,25 +765,28 @@ pub struct YesIgnored {
 /// A change's answer, as a preview when it was not applied: in text it
 /// says so first (and, given `--yes` beside `--dry-run`, that `--yes` was
 /// ignored and what it would otherwise do); in JSON it is the answer's own
-/// document, with `yes_ignored_by_dry_run: true` and `would_apply` beside
-/// its fields in that case.
+/// document, with `yes_ignored_by_dry_run` and `would_apply` (`[]` unless
+/// `--yes` was ignored) beside its fields. That nothing was changed is the
+/// preview note's to say, ahead of it.
 pub struct Previewed<'a, R>(pub &'a R, pub bool, pub Option<YesIgnored>);
 
 #[derive(Serialize)]
 struct Ignored<T: Serialize> {
     #[serde(flatten)]
     doc: T,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    yes_ignored_by_dry_run: Option<bool>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    yes_ignored_by_dry_run: bool,
     would_apply: Vec<String>,
+}
+
+impl<R: View> View for Previewed<'_, R> {
+    const TYPE: &'static str = R::TYPE;
 }
 
 impl<R: Render> Render for Previewed<'_, R> {
     fn json(&self) -> impl Serialize + '_ {
         Ignored {
             doc: self.0.json(),
-            yes_ignored_by_dry_run: self.2.as_ref().map(|_| true),
+            yes_ignored_by_dry_run: self.2.is_some(),
             would_apply: self
                 .2
                 .as_ref()
@@ -804,6 +811,70 @@ impl<R: Render> Render for Previewed<'_, R> {
         }
         self.0.text(out)
     }
+}
+
+impl View for Added<'_> {
+    const TYPE: &'static str = "taskloom.cli.v1.Task";
+}
+
+impl View for Tagged<'_> {
+    const TYPE: &'static str = "taskloom.cli.v1.Task";
+}
+
+impl View for Listed<'_> {
+    const TYPE: &'static str = "taskloom.cli.v1.TaskList";
+}
+
+impl View for Detailed<'_> {
+    const TYPE: &'static str = "taskloom.cli.v1.TaskDetails";
+}
+
+impl View for Summed<'_> {
+    const TYPE: &'static str = "taskloom.cli.v1.Summary";
+}
+
+impl View for Taxonomy<'_> {
+    const TYPE: &'static str = "taskloom.cli.v1.StatusList";
+}
+
+impl View for Virtuals {
+    const TYPE: &'static str = "taskloom.cli.v1.VirtualTagList";
+}
+
+impl View for Counted<'_> {
+    const TYPE: &'static str = "taskloom.cli.v1.TagCounts";
+}
+
+impl View for Linted<'_> {
+    const TYPE: &'static str = "taskloom.cli.v1.LintReport";
+}
+
+impl View for Noted<'_> {
+    const TYPE: &'static str = "taskloom.cli.v1.Task";
+}
+
+impl View for Changed<'_> {
+    const TYPE: &'static str = "taskloom.cli.v1.PermitChange";
+}
+
+impl View for Permits<'_> {
+    const TYPE: &'static str = "taskloom.cli.v1.Permits";
+}
+
+impl View for Schema<'_> {
+    const TYPE: &'static str = "taskloom.cli.v1.Schema";
+}
+
+impl View for Exported<'_> {
+    const TYPE: &'static str = "taskloom.cli.v1.SchemaExport";
+}
+
+impl View for Checked<'_> {
+    const TYPE: &'static str = "taskloom.cli.v1.SchemaCheck";
+}
+
+impl View for DeclaredView<'_> {
+    const TYPE: &'static str = "taskloom.cli.v1.Declared";
 }
 
 /// `items` comma-separated, or `(none)`.

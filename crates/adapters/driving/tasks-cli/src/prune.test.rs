@@ -145,7 +145,6 @@ fn test_a_report_as_json_is_one_document_in_gos_shape() {
         "statuses",
         "before",
         "tag_query",
-        "applied",
         "pruned",
         "tasks_pruned",
         "events_removed",
@@ -167,7 +166,7 @@ fn test_a_report_as_json_is_one_document_in_gos_shape() {
     assert_eq!(value["statuses"], serde_json::json!(["Done", "Archived"]));
     assert_eq!(value["before"], "2026-01-01T12:00:00Z");
     assert_eq!(value["tag_query"], "release");
-    assert_eq!(value["applied"], false);
+    assert_eq!(value.get("applied"), None, "the preview note says it");
     assert_eq!(value["tasks_pruned"], 2);
     assert_eq!(value["events_removed"], 5);
     assert_eq!(value["tasks_remaining"], 3);

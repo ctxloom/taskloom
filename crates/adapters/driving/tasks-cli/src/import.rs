@@ -7,9 +7,9 @@
 
 use std::io::{self, Write};
 
+use cli_output::{Output, View};
 use cli_support::Exit;
-use coded_diagnostic::Diagnostic;
-use diagnostic_json::Envelope;
+use presentation::line::Line;
 use presentation::{Catalog, Format, Render};
 use serde::Serialize;
 use tasks_application::{ImportReport, ImportRequest, ImportService, Lost, ProjectImport};
@@ -36,24 +36,26 @@ pub async fn run_import<S: ImportService>(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Exit {
+    let output = Output::new(crate::PROG, format, catalog);
     let result = match importer.import(ImportRequest { project }).await {
-        Ok(report) => imported(&report, format, catalog, out, err),
+        Ok(report) => imported(&report, &output, out, err),
         Err(e) => Err(CliError::App(e)),
     };
-    finish(result, format, catalog, err)
+    finish(result, &output, out, err)
 }
 
 /// Render the report; refuse when it left something behind, so a script
 /// sees it in the exit code.
 fn imported(
     report: &ImportReport,
-    format: Format,
-    catalog: &Catalog,
+    output: &Output<'_>,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<(), CliError> {
-    dead_lettered(&report.dead_letters, err).map_err(output_failed)?;
-    presentation::render(out, format, &Imported { report, catalog }).map_err(output_failed)?;
+    dead_lettered(&report.dead_letters, output, err).map_err(output_failed)?;
+    output
+        .answer(out, &Imported { report, output })
+        .map_err(output_failed)?;
     if report.complete() {
         return Ok(());
     }
@@ -70,16 +72,20 @@ fn imported(
 /// JSON the whole report; text a line per project.
 pub struct Imported<'a> {
     pub report: &'a ImportReport,
-    pub catalog: &'a Catalog,
+    pub output: &'a Output<'a>,
+}
+
+impl View for Imported<'_> {
+    const TYPE: &'static str = "taskloom.cli.v1.TaskLogImport";
 }
 
 impl Render for Imported<'_> {
     fn json(&self) -> impl Serialize + '_ {
-        ImportJson::of(self.report, self.catalog)
+        ImportJson::of(self.report, self.output)
     }
 
     fn text(&self, out: &mut dyn Write) -> io::Result<()> {
-        text(out, self.report, self.catalog)
+        text(out, self.report, self.output.catalog())
     }
 }
 
@@ -94,7 +100,7 @@ pub struct ImportJson<'a> {
 #[derive(Serialize)]
 struct ProjectJson<'a> {
     project_id: &'a str,
-    failed: Option<Envelope>,
+    failed: Option<Line>,
     records: usize,
     repeated: usize,
     tasks: usize,
@@ -112,30 +118,27 @@ struct LostJson<'a> {
     op: &'static str,
     harp_id: &'a str,
     text: &'a str,
-    why: Envelope,
+    why: Line,
 }
 
 impl<'a> ImportJson<'a> {
-    /// `report` as JSON, each diagnostic an envelope from `catalog`.
-    pub fn of(report: &'a ImportReport, catalog: &Catalog) -> ImportJson<'a> {
+    /// `report` as JSON, each diagnostic a line from `output`.
+    pub fn of(report: &'a ImportReport, output: &Output<'_>) -> ImportJson<'a> {
         ImportJson {
             complete: report.complete(),
             projects: report
                 .projects
                 .iter()
-                .map(|p| project_json(p, catalog))
+                .map(|p| project_json(p, output))
                 .collect(),
         }
     }
 }
 
-fn project_json<'a>(project: &'a ProjectImport, catalog: &Catalog) -> ProjectJson<'a> {
+fn project_json<'a>(project: &'a ProjectImport, output: &Output<'_>) -> ProjectJson<'a> {
     ProjectJson {
         project_id: &project.project_id,
-        failed: project
-            .failed
-            .as_ref()
-            .map(|r| diagnostic_json::envelope(catalog, r as &dyn Diagnostic)),
+        failed: project.failed.as_ref().map(|r| output.line(r)),
         records: project.records,
         repeated: project.repeated,
         tasks: project.tasks,
@@ -152,7 +155,7 @@ fn project_json<'a>(project: &'a ProjectImport, catalog: &Catalog) -> ProjectJso
                 op: lost.op,
                 harp_id: &lost.harp_id,
                 text: &lost.text,
-                why: diagnostic_json::envelope(catalog, &lost.why),
+                why: output.line(&lost.why),
             })
             .collect(),
     }

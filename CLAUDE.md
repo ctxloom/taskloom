@@ -460,8 +460,11 @@ Each crate with diagnostics exports its embedded en-US catalog as `EN_US`:
 `(env!("CARGO_PKG_NAME"), include_str!(concat!(env!("OUT_DIR"),
 "/en-US.ftl")))`, its name and the generated catalog. The composition root assembles the binary's
 catalog from every crate's `EN_US` (presentation's `Catalog`), and the
-driving adapters render with it: a diagnostic's catalog message in text,
-its `{code, args, message}` envelope in JSON. A new core or driven
+driving adapters render with it: a diagnostic's catalog message in text; in
+JSON everything an invocation says is one envelope on stdout (rust-support's
+`presentation::Envelope`, through `cli-output`'s `Output`): the answer is its
+`value`, notices its `notes`, a failure its `error` (a `Line`, `value` null);
+a preview is the answer plus an INFO note coded `taskloom-previewed`. A new core or driven
 crate's `EN_US` (or a platform crate's) joins tasks-lib's `catalog()` (beside
 angzarr-embedded's, the angzarr-ports errors it forwards and
 angzarr-store-sqlite's), and its samples tasks-lib's and the binary's

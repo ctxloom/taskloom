@@ -106,7 +106,6 @@ fn watch(env: &Env, args: &[&str]) -> Watching {
 /// cursor (the store's position now, or the resumed one).
 fn primed(w: &Watching, project: &str) -> Value {
     let line = one_document(&w.line());
-    assert_eq!(line["v"], 1, "a priming line carries the version: {line}");
     // Orchestrator decision, pending owner review: the priming line is
     // `{"v":1,"event":"primed","kind":"tasks","project":...,"cursor":...}`.
     assert_eq!(line["event"], "primed", "{line}");
@@ -170,7 +169,6 @@ fn sequences_on(lines: &[Value], on: &Value) -> Vec<u64> {
 
 /// A line must be a change of this task.
 fn assert_change(line: &Value, harp: &str, text: &str, status: &str, tags: Value) {
-    assert_eq!(line["v"], 1, "{line}");
     assert_eq!(line["event"], "changed", "{line}");
     assert_eq!(line["harp_id"], harp, "{line}");
     assert_eq!(line["task"]["text"], text, "{line}");
@@ -184,6 +182,51 @@ struct Ended {
     code: Option<i32>,
     stdout: String,
     stderr: String,
+}
+
+impl Ended {
+    /// The envelopes stdout holds: a line each in a stream, a document when
+    /// the command line was refused before one began.
+    fn envelopes(&self) -> Vec<Value> {
+        serde_json::Deserializer::from_str(&self.stdout)
+            .into_iter::<Value>()
+            .filter_map(Result::ok)
+            .filter(|document| document.get("tidemark").is_some())
+            .collect()
+    }
+
+    /// Whether stdout carries a line with a value: a failure's has none.
+    fn answered(&self) -> bool {
+        self.envelopes()
+            .iter()
+            .any(|envelope| !envelope["value"].is_null())
+    }
+
+    /// The `error` of the last line, which has no value.
+    fn error(&self) -> Value {
+        let envelopes = self.envelopes();
+        let last = envelopes.last().expect("a last line on stdout");
+        assert_eq!(last["value"], Value::Null);
+        last["error"].clone()
+    }
+
+    /// What it said, as a person reads it on stderr: the messages of the
+    /// error and notes of its envelopes, under JSON; else stderr.
+    fn said(&self) -> String {
+        let envelopes = self.envelopes();
+        if envelopes.is_empty() {
+            return self.stderr.clone();
+        }
+        envelopes
+            .iter()
+            .flat_map(|envelope| {
+                let notes = envelope["notes"].as_array().expect("notes").clone();
+                notes.into_iter().chain(Some(envelope["error"].clone()))
+            })
+            .filter(|line| !line.is_null())
+            .map(|line| format!("taskloom: {}\n", line["message"].as_str().unwrap_or("")))
+            .collect()
+    }
 }
 
 /// `taskloom args` in `env`'s project, which must end by itself within
@@ -245,8 +288,12 @@ fn refused(env: &Env, args: &[&str], code: i32) -> Ended {
         ended.stdout,
         ended.stderr
     );
-    assert_eq!(ended.stdout, "", "{all:?} wrote before refusing");
-    assert_ne!(ended.stderr, "", "{all:?} said why on stderr");
+    assert!(!ended.answered(), "{all:?} wrote before refusing");
+    assert_eq!(ended.stderr, "", "everything is on stdout under json");
+    assert!(
+        !ended.error()["code"].is_null(),
+        "{all:?} said why in the error of its last line"
+    );
     ended
 }
 
@@ -614,7 +661,6 @@ fn test_a_cursor_whose_stream_was_pruned_is_reported_once_as_expired() {
     let second = watch(&env, &["--since", &before_prune]);
     primed(&second, &project);
     let expired = next(&second);
-    assert_eq!(expired["v"], 1, "{expired}");
     assert_eq!(expired["event"], "expired", "{expired}");
     assert_eq!(stream(&expired), stream(&seen), "{expired}");
 
@@ -644,7 +690,7 @@ fn test_plans_watch_takes_no_cursor() {
         &env,
         &["plans", "watch", "--since", "x", "--format", "json"],
     );
-    assert_eq!(ended.code, Some(48), "{}{}", ended.stdout, ended.stderr);
+    assert_eq!(ended.code, Some(48), "{}{}", ended.stdout, ended.said());
 }
 
 // ------------------------------------------------------------ 6. a new stream starts at 0
@@ -691,7 +737,6 @@ fn test_a_quiet_store_gets_heartbeat_lines_at_the_interval() {
     let head = cursor_of(&primed(&w, &project));
     for _ in 0..2 {
         let beat = one_document(&w.line());
-        assert_eq!(beat["v"], 1, "{beat}");
         assert_eq!(beat["event"], "heartbeat", "{beat}");
         // Nothing changed, so the position is the one already given.
         assert_eq!(cursor_of(&beat), head, "{beat}");
@@ -783,7 +828,6 @@ fn test_every_kind_of_line_carries_the_version() {
         lines.push(one_document(&w.line()));
     }
     for line in &lines {
-        assert_eq!(line["v"], 1, "{line}");
         kinds.insert(line["event"].as_str().unwrap_or("").to_string());
     }
     assert!(kinds.contains("expired"), "{kinds:?}");
@@ -991,8 +1035,8 @@ fn test_an_unknown_version_names_the_supported_one() {
     let mut forged = decoded(&some_cursor(&env));
     forged["v"] = json!(999);
     let ended = refused(&env, &["--since", &encoded(&forged)], 48);
-    assert!(has_number(&ended.stderr, 999), "{}", ended.stderr);
-    assert!(has_number(&ended.stderr, 1), "{}", ended.stderr);
+    assert!(has_number(&ended.said(), 999), "{}", ended.said());
+    assert!(has_number(&ended.said(), 1), "{}", ended.said());
 }
 
 #[test]

@@ -4,6 +4,9 @@ use coded_diagnostic::{Diagnostic, Report};
 use serde_json::{json, Value};
 use tasks_application::{AppError, ImportReport, Lost, ProjectImport, Why};
 
+use cli_output::Output;
+use presentation::Format;
+
 use super::{text, ImportJson};
 
 fn catalog() -> presentation::Catalog {
@@ -102,6 +105,12 @@ fn test_text_leaves_out_the_counts_that_are_zero() {
     );
 }
 
+fn json_of(report: &ImportReport) -> Value {
+    let catalog = catalog();
+    let output = Output::new("taskloom", Format::Json, &catalog);
+    serde_json::to_value(ImportJson::of(report, &output)).unwrap()
+}
+
 #[test]
 fn test_json_carries_the_whole_report() {
     let mut stopped = every_count();
@@ -110,14 +119,22 @@ fn test_json_carries_the_whole_report() {
         dead_letters: Vec::new(),
         projects: vec![stopped],
     };
-    let json: Value = serde_json::to_value(ImportJson::of(&report, &catalog())).unwrap();
+    let mut json = json_of(&report);
+    // Each diagnostic is a line; what it is held to here is its code and
+    // message.
+    let plain = |line: &mut Value| {
+        *line = json!({"code": line["code"], "message": line["message"]});
+    };
+    plain(&mut json["projects"][0]["failed"]);
+    plain(&mut json["projects"][0]["lost"][0]["why"]);
+    plain(&mut json["projects"][0]["lost"][1]["why"]);
     assert_eq!(
         json,
         json!({
             "complete": false,
             "projects": [{
                 "project_id": "jolly-mute-magma",
-                "failed": {"code": "x-bad", "args": {}, "message": "x-bad"},
+                "failed": {"code": "x-bad", "message": "x-bad"},
                 "records": 9,
                 "repeated": 1,
                 "tasks": 2,
@@ -134,7 +151,6 @@ fn test_json_carries_the_whole_report() {
                         "text": "Ship it\nwith notes",
                         "why": {
                             "code": Why::Displaced.code(),
-                            "args": {},
                             "message": "another task holds this harp in Go's log: run Go's `taskloom repair`, then import again"
                         }
                     },
@@ -143,7 +159,7 @@ fn test_json_carries_the_whole_report() {
                         "op": "status",
                         "harp_id": "calm-otter",
                         "text": "",
-                        "why": {"code": refused().code(), "args": {}, "message": "there is no such task"}
+                        "why": {"code": refused().code(), "message": "there is no such task"}
                     }
                 ]
             }]
@@ -157,7 +173,7 @@ fn test_json_of_a_complete_import_says_so() {
         dead_letters: Vec::new(),
         projects: vec![ProjectImport::default()],
     };
-    let json: Value = serde_json::to_value(ImportJson::of(&report, &catalog())).unwrap();
+    let json = json_of(&report);
     assert_eq!(json["complete"], true);
     assert_eq!(json["projects"][0]["failed"], Value::Null);
 }

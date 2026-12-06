@@ -1,16 +1,20 @@
 [package]
-name = "diagnostic-json"
+name = "cli-output"
 version = "0.1.0"
-description = "A diagnostic as the {code, args, message} JSON document the command line writes for an error"
+description = "What every taskloom command-line frontend prints through: an answer, its notices and its failure as the family's one envelope"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
+cli-support.workspace = true
 coded-diagnostic.workspace = true
 presentation.workspace = true
 serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
 
 [lints]
 workspace = true

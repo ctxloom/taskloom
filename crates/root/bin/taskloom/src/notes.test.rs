@@ -75,7 +75,7 @@ fn test_notes_added_edited_and_removed_are_shown_with_who_and_when() {
         ],
         &[("CTXLOOM_SESSION", &format!("projects/p/sessions/{EDITOR}"))],
     );
-    assert!(edited.ok, "{}", edited.stderr);
+    assert!(edited.ok, "{}", edited.said());
     jq.ok(&["tasks", "note", "remove", harp, "2", "--format", "json"]);
 
     let shown = &jq.ok(&["tasks", "show", harp, "--format", "json"])[0];
@@ -91,7 +91,7 @@ fn test_notes_added_edited_and_removed_are_shown_with_who_and_when() {
     assert_eq!(shown["text"], "Ship it", "the task's text untouched");
 
     let text = jq.env.run(&["tasks", "show", harp, "--format", "text"]);
-    assert!(text.ok, "{}", text.stderr);
+    assert!(text.ok, "{}", text.said());
     assert!(
         text.stdout.contains(&format!(
             "\n\nnote 1 by note-author-harp at {created}, edited by {EDITOR} at {edited}\nChecked it twice\n"

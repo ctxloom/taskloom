@@ -10,11 +10,9 @@ fn configure(dir: &Path, yaml: &str) {
     disk::write(dir.join(".taskloom/config.yaml"), yaml).unwrap();
 }
 
-/// The `code` of the JSON error envelope on stderr.
-fn code(stderr: &str) -> String {
-    let envelope: serde_json::Value = serde_json::from_str(stderr)
-        .unwrap_or_else(|e| panic!("not an envelope ({e}): {stderr:?}"));
-    envelope["code"].as_str().unwrap().to_string()
+/// The `code` of the error of the envelope the command ended with.
+fn code(ran: &super::Ran) -> String {
+    ran.error()["code"].as_str().unwrap().to_string()
 }
 
 /// `add` declared on the store's tag rules, `remove` taken out.
@@ -27,7 +25,7 @@ fn declare(env: &Env, add: &[&str], remove: &[&str]) {
         args.extend(["--remove", tag]);
     }
     let ran = env.run(&args);
-    assert!(ran.ok, "declare: {}", ran.stderr);
+    assert!(ran.ok, "declare: {}", ran.said());
 }
 
 // Rewritten (red/self-hosted-schema): the rules no longer come from the
@@ -42,8 +40,8 @@ fn test_the_rules_are_the_stores_seeded_until_declared_otherwise() {
     // The seeded rules: triage:level is 1-5.
     let ran = add("triage:level=7");
     assert!(!ran.ok);
-    assert_eq!(code(&ran.stderr), super::codes::tag_rules());
-    assert!(ran.stderr.contains("out-of-range"), "{}", ran.stderr);
+    assert_eq!(code(&ran), super::codes::tag_rules());
+    assert!(ran.said().contains("out-of-range"), "{}", ran.said());
 
     // Widened in the store: the seeded range replaced, an enum declared.
     declare(
@@ -58,7 +56,7 @@ fn test_the_rules_are_the_stores_seeded_until_declared_otherwise() {
     );
     assert!(add("triage:level=7").ok, "the store's range");
     let ran = add("area:x=c");
-    assert!(ran.stderr.contains("not-in-enum"), "{}", ran.stderr);
+    assert!(ran.said().contains("not-in-enum"), "{}", ran.said());
     assert!(add("area:x=b").ok);
 }
 
@@ -85,7 +83,7 @@ fn test_a_new_store_admits_icebox_and_someday_maybe_on_a_deferred_task() {
             "--trigger",
             trigger,
         ]);
-        assert!(ran.ok, "{flag}: {}", ran.stderr);
+        assert!(ran.ok, "{flag}: {}", ran.said());
         assert_eq!(ran.json()["tags"], serde_json::json!([flag]));
         assert_eq!(ran.json()["status"], "Deferred");
         assert_eq!(ran.json()["trigger"], trigger);
@@ -106,15 +104,15 @@ fn test_a_new_store_admits_the_illuminated_review_tag_and_lists_one_review() {
         ("Another review's", "review:illuminated=202611131000"),
     ] {
         let ran = add(text, tag);
-        assert!(ran.ok, "{tag}: {}", ran.stderr);
+        assert!(ran.ok, "{tag}: {}", ran.said());
     }
     let ran = add("Too late", "review:illuminated=210001010000");
     assert!(!ran.ok);
-    assert_eq!(code(&ran.stderr), super::codes::tag_rules());
-    assert!(ran.stderr.contains("out-of-range"), "{}", ran.stderr);
+    assert_eq!(code(&ran), super::codes::tag_rules());
+    assert!(ran.said().contains("out-of-range"), "{}", ran.said());
     let ran = add("Malformed", "review:illuminated=2026-11-12");
     assert!(!ran.ok);
-    assert!(ran.stderr.contains("not-comparable"), "{}", ran.stderr);
+    assert!(ran.said().contains("not-comparable"), "{}", ran.said());
 
     let listed = env.run(&[
         "tasks",
@@ -124,7 +122,7 @@ fn test_a_new_store_admits_the_illuminated_review_tag_and_lists_one_review() {
         "--tag-query",
         "review:illuminated=202611121530",
     ]);
-    assert!(listed.ok, "{}", listed.stderr);
+    assert!(listed.ok, "{}", listed.said());
     let mut texts: Vec<String> = listed
         .json()
         .as_array()
@@ -149,16 +147,15 @@ fn test_a_malformed_configuration_refuses_the_command_and_says_where() {
     configure(env.project.path(), "schema_version: 1\nhomeing: home\n");
     let ran = env.run(&["tasks", "add", "Ship it"]);
     assert!(!ran.ok);
-    // The envelope's message (stderr is JSON, a `\` in it escaped) names
-    // the file, joined by the host's separator.
-    let envelope: serde_json::Value = serde_json::from_str(&ran.stderr).expect("an envelope");
+    // The error's message names the file, joined by the host's separator.
+    let envelope = ran.error();
     let file = Path::new(".taskloom").join("config.yaml");
     assert!(
         envelope["message"]
             .as_str()
             .is_some_and(|message| message.contains(&file.display().to_string())),
         "{}",
-        ran.stderr
+        ran.said()
     );
     configure(env.project.path(), "schema_version: 1\nhoming: home\n");
     let ran = env.run(&[
@@ -170,7 +167,7 @@ fn test_a_malformed_configuration_refuses_the_command_and_says_where() {
         "--config-set",
         "nonsense",
     ]);
-    assert_eq!(code(&ran.stderr), super::codes::not_an_override());
+    assert_eq!(code(&ran), super::codes::not_an_override());
 }
 
 #[test]
@@ -181,10 +178,10 @@ fn test_a_scalar_tag_displaces_its_old_value() {
     let harp = task["harp_id"].as_str().unwrap();
     for level in ["triage:level=3", "triage:level=1"] {
         let ran = env.run(&["tasks", "tag", "add", harp, level, "--format", "json"]);
-        assert!(ran.ok, "{}", ran.stderr);
+        assert!(ran.ok, "{}", ran.said());
     }
     let ran = env.run(&["tasks", "tag", "add", harp, "x", "--format", "json"]);
-    assert!(ran.ok, "{}", ran.stderr);
+    assert!(ran.ok, "{}", ran.said());
     let listed = env.list();
     assert_eq!(
         listed[0]["tags"],
@@ -206,13 +203,13 @@ fn test_two_values_for_a_scalar_target_in_one_write_keep_the_last() {
         ]
         .concat(),
     );
-    assert!(ran.ok, "{}", ran.stderr);
+    assert!(ran.ok, "{}", ran.said());
     assert_eq!(ran.json()["tags"], serde_json::json!(["triage:level=1"]));
     let harp = ran.json()["harp_id"].as_str().unwrap().to_string();
     // `tasks tag add` takes one tag, so the two values are two writes.
     for level in ["triage:level=2", "triage:level=4"] {
         let ran = env.run(&["tasks", "tag", "add", &harp, level, "--format", "json"]);
-        assert!(ran.ok, "{}", ran.stderr);
+        assert!(ran.ok, "{}", ran.said());
     }
     let listed = env.list();
     assert_eq!(listed.len(), 1);
@@ -229,11 +226,11 @@ fn test_list_selects_by_a_postfix_tag_query_and_refuses_infix() {
         ("three", "area:cli=x"),
     ] {
         let ran = env.run(&["tasks", "add", text, "--tag", tag, "--format", "json"]);
-        assert!(ran.ok, "{}", ran.stderr);
+        assert!(ran.ok, "{}", ran.said());
     }
     let texts = |query: &str| -> Vec<String> {
         let ran = env.run(&["tasks", "list", "--format", "json", "--tag-query", query]);
-        assert!(ran.ok, "{query}: {}", ran.stderr);
+        assert!(ran.ok, "{query}: {}", ran.said());
         ran.json()
             .as_array()
             .unwrap()
@@ -247,7 +244,7 @@ fn test_list_selects_by_a_postfix_tag_query_and_refuses_infix() {
     for refused in ["urgent/and", "urgent or release"] {
         let ran = env.run(&["tasks", "list", "--format", "json", "--tag-query", refused]);
         assert!(!ran.ok, "{refused}");
-        assert_eq!(code(&ran.stderr), super::codes::tag_query());
+        assert_eq!(code(&ran), super::codes::tag_query());
     }
 }
 
@@ -269,7 +266,7 @@ fn test_a_tag_the_schema_hides_is_left_out_of_text_and_kept_in_json() {
         "--format",
         "json",
     ]);
-    assert!(ran.ok, "{}", ran.stderr);
+    assert!(ran.ok, "{}", ran.said());
     let harp = ran.json()["harp_id"].as_str().unwrap().to_string();
     let text = env.run(&["tasks", "list", "--format", "text"]);
     assert!(text.stdout.contains("Ship it  [x]"), "{}", text.stdout);
@@ -293,8 +290,8 @@ fn test_schema_prints_the_stores_tag_rules() {
         &[],
     );
     let ran = env.run(&["manage", "schema", "show", "--format", "json"]);
-    assert!(ran.ok, "{}", ran.stderr);
-    let doc: serde_json::Value = serde_json::from_str(&ran.stdout).unwrap();
+    assert!(ran.ok, "{}", ran.said());
+    let doc = ran.json();
     let targets = doc["targets"].as_array().unwrap();
     let find = |name: &str| {
         targets

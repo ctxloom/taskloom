@@ -145,8 +145,8 @@ pub fn diagnostic_samples() -> Vec<Box<dyn Diagnostic>> {
             instead: "tasks add".to_string(),
         }),
         Box::new(CliError::PlanImportRemoved),
-        Box::new(Notice::Preview {
-            command: "taskloom manage schema permits remove area:cli --yes".to_string(),
+        Box::new(Notice::DeadLetter {
+            line: "dead letter: domain=tasks".to_string(),
         }),
         Box::new(Notice::Project {
             root: "/work/tree".to_string(),
@@ -169,9 +169,6 @@ pub fn diagnostic_samples() -> Vec<Box<dyn Diagnostic>> {
         }),
         Box::new(Notice::Omitted { omitted: 4 }),
         Box::new(Notice::NothingToPrune),
-        Box::new(Notice::ReportOnly {
-            command: "taskloom tasks prune --older-than 7d --status Done --yes".to_string(),
-        }),
     ]
 }
 

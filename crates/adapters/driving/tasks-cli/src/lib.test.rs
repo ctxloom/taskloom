@@ -49,8 +49,15 @@ mod shapes {
 /// Run a future whose every await is ready at once: the test support's.
 use angzarr_embedded::testing::block_on_ready as ready;
 
+/// The program's own message of a preview's note: the binary's catalog
+/// holds the real one.
+const PROGRAM: (&str, &str) = (
+    "taskloom",
+    "taskloom-previewed = changed nothing: this was a preview; to apply exactly this, run it again with --yes: { $apply_command }\n",
+);
+
 fn catalog() -> Catalog {
-    super::catalog(&[]).expect("the catalog loads")
+    super::catalog(&[PROGRAM]).expect("the catalog loads")
 }
 
 fn project() -> Project {
@@ -289,6 +296,74 @@ struct Ran {
     err: String,
 }
 
+impl Ran {
+    /// The envelopes stdout holds, one a document, when it holds any: the
+    /// structured form of an answer, its notes and its error.
+    fn envelopes(&self) -> Vec<serde_json::Value> {
+        serde_json::Deserializer::from_str(&self.out)
+            .into_iter::<serde_json::Value>()
+            .filter_map(Result::ok)
+            .filter(|document| document.get("tidemark").is_some())
+            .collect()
+    }
+
+    /// The value of the answer, in an envelope with no error.
+    fn value(&self) -> serde_json::Value {
+        let envelopes = self.envelopes();
+        let first = envelopes.first().unwrap_or_else(|| {
+            panic!(
+                "no envelope on stdout: {:?} (stderr {:?})",
+                self.out, self.err
+            )
+        });
+        assert_eq!(first["tidemark"], 1);
+        assert_eq!(first["source"], "taskloom");
+        assert_eq!(first["error"], serde_json::Value::Null, "an answer");
+        first["value"].clone()
+    }
+
+    /// The value of the answer, a list.
+    fn values(&self) -> Vec<serde_json::Value> {
+        match self.value() {
+            serde_json::Value::Array(values) => values,
+            other => panic!("not a list: {other}"),
+        }
+    }
+
+    /// The `error` of the failure the command ended with, in an envelope
+    /// that has no value.
+    fn error(&self) -> serde_json::Value {
+        let envelopes = self.envelopes();
+        let last = envelopes.last().expect("an envelope on stdout");
+        assert_eq!(last["value"], serde_json::Value::Null);
+        assert_eq!(last["type"], serde_json::Value::Null);
+        assert!(!last["error"].is_null(), "no error: {last}");
+        last["error"].clone()
+    }
+
+    /// What was said besides the answer, as a person reads it on stderr:
+    /// under text stderr itself; under JSON, where stderr is empty, the
+    /// notes and the error of the envelopes, a line each after the
+    /// program's name.
+    fn said(&self) -> String {
+        let envelopes = self.envelopes();
+        if envelopes.is_empty() {
+            return self.err.clone();
+        }
+        assert_eq!(self.err, "", "everything is on stdout under json");
+        let mut said = String::new();
+        for envelope in &envelopes {
+            let notes = envelope["notes"].as_array().expect("notes");
+            let error = &envelope["error"];
+            for line in notes.iter().chain(Some(error).filter(|e| !e.is_null())) {
+                let message = line["message"].as_str().expect("a message");
+                said.push_str(&format!("taskloom: {message}\n"));
+            }
+        }
+        said
+    }
+}
+
 fn run_on(fake: &mut Fake, terminal: bool, args: &[&str]) -> Ran {
     let context = Context {
         session: "cross-proc-harp".to_string(),
@@ -436,7 +511,7 @@ fn test_add_joins_its_words_and_passes_its_flags_and_the_session() {
             "homing=home",
         ],
     );
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert_eq!(
         fake.added,
         [NewTask {
@@ -449,7 +524,10 @@ fn test_add_joins_its_words_and_passes_its_flags_and_the_session() {
             request_id: None,
         }]
     );
-    assert_eq!(ran.err, "taskloom: project /work/tree (jolly-mute-magma)\n");
+    assert_eq!(
+        ran.said(),
+        "taskloom: project /work/tree (jolly-mute-magma)\n"
+    );
     assert_eq!(ran.out, "swift-amber\tDeferred\tShip it\n");
 }
 
@@ -475,8 +553,8 @@ fn test_a_write_to_a_project_with_no_root_is_named_by_its_id() {
         true,
         &["--project", "pinned", "tasks", "add", "Ship it"],
     );
-    assert_eq!(ran.code, 0, "{}", ran.err);
-    assert_eq!(ran.err, "taskloom: project jolly-mute-magma\n");
+    assert_eq!(ran.code, 0, "{}", ran.said());
+    assert_eq!(ran.said(), "taskloom: project jolly-mute-magma\n");
 }
 
 #[test]
@@ -545,7 +623,7 @@ fn test_off_a_terminal_add_answers_in_json() {
         ..Fake::default()
     };
     let ran = run_on(&mut fake, false, &["tasks", "add", "Ship it"]);
-    let value: serde_json::Value = serde_json::from_str(&ran.out).unwrap();
+    let value = ran.value();
     assert_eq!(value["harp_id"], "swift-amber");
 }
 
@@ -576,7 +654,7 @@ fn test_add_needs_text() {
     let mut fake = Fake::default();
     let ran = run_on(&mut fake, true, &["tasks", "add"]);
     assert_eq!(ran.code, 48);
-    assert!(ran.err.contains("required"), "{}", ran.err);
+    assert!(ran.said().contains("required"), "{}", ran.said());
     assert!(fake.added.is_empty());
 }
 
@@ -589,7 +667,7 @@ fn test_a_failed_add_says_why_on_stderr_and_exits_32() {
     let ran = run_on(&mut fake, true, &["tasks", "add", "x"]);
     assert_eq!(ran.code, 32);
     assert_eq!(ran.out, "");
-    assert_eq!(ran.err, "taskloom: no free task id after 100 tries\n");
+    assert_eq!(ran.said(), "taskloom: no free task id after 100 tries\n");
 }
 
 // ------------------------------------------------------------ tag
@@ -631,7 +709,10 @@ fn test_tag_add_and_remove_pass_their_one_tag_and_answer_with_the_tags() {
         fake.tagged,
         [change(&["a"], &[], None), change(&[], &["c"], Some("r-9"))]
     );
-    assert_eq!(ran.err, "taskloom: project /work/tree (jolly-mute-magma)\n");
+    assert_eq!(
+        ran.said(),
+        "taskloom: project /work/tree (jolly-mute-magma)\n"
+    );
     assert_eq!(ran.out, "swift-amber\tTo Do\ta,b\n");
 }
 
@@ -647,7 +728,7 @@ fn test_tag_in_json_is_the_task() {
         &["--project", "p", "tasks", "tag", "add", "swift-amber", "a"],
     );
     assert_eq!(fake.tagged[0].project.as_deref(), Some("p"));
-    let value: serde_json::Value = serde_json::from_str(&ran.out).unwrap();
+    let value = ran.value();
     assert_eq!(value["tags"], serde_json::json!(["a", "b"]));
 }
 
@@ -661,7 +742,7 @@ fn test_a_failed_tag_exits_32() {
     };
     let ran = run_on(&mut fake, true, &["tasks", "tag", "add", "x", "a"]);
     assert_eq!(ran.code, 32);
-    assert!(ran.err.starts_with("taskloom: task x"), "{}", ran.err);
+    assert!(ran.said().starts_with("taskloom: task x"), "{}", ran.said());
 }
 
 // ------------------------------------------------------------ status
@@ -689,7 +770,7 @@ fn test_status_passes_its_id_status_and_trigger_and_answers_like_add() {
             "tag_schema=x",
         ],
     );
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert_eq!(
         fake.moved,
         [StatusChange {
@@ -702,13 +783,16 @@ fn test_status_passes_its_id_status_and_trigger_and_answers_like_add() {
         }]
     );
     assert_eq!(ran.out, "swift-amber\tDeferred\tShip it\n");
-    assert_eq!(ran.err, "taskloom: project /work/tree (jolly-mute-magma)\n");
+    assert_eq!(
+        ran.said(),
+        "taskloom: project /work/tree (jolly-mute-magma)\n"
+    );
     let ran = run_on(
         &mut fake,
         false,
         &["tasks", "set", "swift-amber", "--status", "Done"],
     );
-    let json: serde_json::Value = serde_json::from_str(&ran.out).unwrap();
+    let json = ran.value();
     assert_eq!(json["harp_id"], "swift-amber");
     assert_eq!(fake.moved[1].trigger, None, "no trigger given");
     run_on(
@@ -765,7 +849,7 @@ fn test_status_passes_a_trigger_alone_and_a_clearing_of_the_trigger() {
         ),
     ] {
         let ran = run_on(&mut fake, true, args);
-        assert_eq!(ran.code, 0, "{args:?}: {}", ran.err);
+        assert_eq!(ran.code, 0, "{args:?}: {}", ran.said());
         assert_eq!(fake.moved.last(), Some(&expected), "{args:?}");
     }
     // A trigger given and cleared at once is refused before anything is sent.
@@ -782,7 +866,7 @@ fn test_status_passes_a_trigger_alone_and_a_clearing_of_the_trigger() {
             "--clear-trigger",
         ],
     );
-    assert_eq!(ran.code, 48, "{}", ran.err);
+    assert_eq!(ran.code, 48, "{}", ran.said());
     assert_eq!(fake.moved.len(), sent);
 }
 
@@ -791,9 +875,9 @@ fn test_status_needs_an_id_and_a_change_and_says_why_it_failed() {
     let ran = run_on(&mut Fake::default(), true, &["tasks", "set", "swift-amber"]);
     assert_eq!(ran.code, 48);
     assert!(
-        ran.err.contains("--trigger"),
+        ran.said().contains("--trigger"),
         "names what it needs: {}",
-        ran.err
+        ran.said()
     );
     let ran = run_on(&mut Fake::default(), true, &["tasks", "set"]);
     assert_eq!(ran.code, 48);
@@ -808,7 +892,7 @@ fn test_status_needs_an_id_and_a_change_and_says_why_it_failed() {
     );
     assert_eq!(ran.code, 48);
     assert_eq!(
-        ran.err,
+        ran.said(),
         "taskloom: there is no project here yet, so no task to change\n"
     );
 }
@@ -831,7 +915,7 @@ fn test_status_keeps_its_own_error_unless_the_status_is_a_task() {
         &["tasks", "set", "nope", "--status", "Done"],
     );
     assert_eq!(ran.code, 48);
-    assert_eq!(ran.err, "taskloom: there is no such task\n");
+    assert_eq!(ran.said(), "taskloom: there is no such task\n");
     let mut fake = Fake {
         written: no_task(),
         ..Fake::default()
@@ -841,7 +925,7 @@ fn test_status_keeps_its_own_error_unless_the_status_is_a_task() {
         true,
         &["tasks", "set", "nope", "--clear-trigger"],
     );
-    assert_eq!(ran.err, "taskloom: there is no such task\n");
+    assert_eq!(ran.said(), "taskloom: there is no such task\n");
     assert_eq!(fake.shows, [], "no status to look up");
     let mut fake = Fake {
         written: Some(Err(AppError::NoProject)),
@@ -854,7 +938,7 @@ fn test_status_keeps_its_own_error_unless_the_status_is_a_task() {
     );
     assert_eq!(fake.shows, [], "not a missing task");
     assert_eq!(
-        ran.err,
+        ran.said(),
         "taskloom: there is no project here yet, so no task to change\n"
     );
 }
@@ -880,7 +964,7 @@ fn test_edit_joins_its_words_and_answers_like_add() {
             "Ship it --now",
         ],
     );
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert_eq!(
         fake.edits,
         [TextEdit {
@@ -891,13 +975,16 @@ fn test_edit_joins_its_words_and_answers_like_add() {
         }]
     );
     assert_eq!(ran.out, "swift-amber\tTo Do\tShip it\n");
-    assert_eq!(ran.err, "taskloom: project /work/tree (jolly-mute-magma)\n");
+    assert_eq!(
+        ran.said(),
+        "taskloom: project /work/tree (jolly-mute-magma)\n"
+    );
     let ran = run_on(
         &mut fake,
         false,
         &["tasks", "set", "swift-amber", "--text", "x"],
     );
-    let json: serde_json::Value = serde_json::from_str(&ran.out).unwrap();
+    let json = ran.value();
     assert_eq!(json["harp_id"], "swift-amber");
 }
 
@@ -916,9 +1003,9 @@ fn test_edit_needs_text_and_says_why_it_failed() {
     );
     assert_eq!(ran.code, 48);
     assert!(
-        ran.err.starts_with("taskloom: there is no project"),
+        ran.said().starts_with("taskloom: there is no project"),
         "{}",
-        ran.err
+        ran.said()
     );
 }
 
@@ -946,7 +1033,7 @@ fn test_set_sends_the_text_then_the_status_under_distinct_derived_keys() {
             "r-7",
         ],
     );
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     let edited: Vec<_> = fake.edits.iter().map(|e| e.request_id.as_deref()).collect();
     let moved: Vec<_> = fake.moved.iter().map(|c| c.request_id.as_deref()).collect();
     assert_eq!(
@@ -988,9 +1075,10 @@ fn test_global_is_a_removed_flag_refused_with_48() {
         assert_eq!(ran.code, 48, "{args:?}");
         assert_eq!(ran.out, "", "{args:?}");
         assert!(
-            ran.err.contains("removed: use --project <id> per project"),
+            ran.said()
+                .contains("removed: use --project <id> per project"),
             "{args:?}: {}",
-            ran.err
+            ran.said()
         );
         assert!(fake.listed.is_empty() && fake.summed.is_empty() && fake.counts.is_empty());
     }
@@ -1003,9 +1091,13 @@ fn test_global_is_a_removed_flag_refused_with_48() {
 fn test_the_removed_prune_verb_is_refused_naming_tasks_prune() {
     let mut fake = Fake::default();
     let ran = run_on(&mut fake, true, &["prune"]);
-    assert_eq!(ran.code, 48, "{}", ran.err);
+    assert_eq!(ran.code, 48, "{}", ran.said());
     assert_eq!(ran.out, "");
-    assert!(ran.err.contains("removed: use tasks prune"), "{}", ran.err);
+    assert!(
+        ran.said().contains("removed: use tasks prune"),
+        "{}",
+        ran.said()
+    );
 }
 
 // ------------------------------------------------------------ notes
@@ -1057,7 +1149,7 @@ fn test_note_add_joins_its_words_sends_the_session_and_answers_with_the_note() {
             "cache",
         ],
     );
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert_eq!(
         fake.notes_added,
         [NewNote {
@@ -1070,7 +1162,10 @@ fn test_note_add_joins_its_words_sends_the_session_and_answers_with_the_note() {
     );
     // The note added is the task's last: its id is the one it was given.
     assert_eq!(ran.out, "swift-amber\tnote 3\tAnd the cache\n");
-    assert_eq!(ran.err, "taskloom: project /work/tree (jolly-mute-magma)\n");
+    assert_eq!(
+        ran.said(),
+        "taskloom: project /work/tree (jolly-mute-magma)\n"
+    );
     let ran = run_on(
         &mut fake,
         false,
@@ -1085,7 +1180,7 @@ fn test_note_add_joins_its_words_sends_the_session_and_answers_with_the_note() {
         ],
     );
     assert_eq!(fake.notes_added[1].request_id.as_deref(), Some("r-1"));
-    let json: serde_json::Value = serde_json::from_str(&ran.out).unwrap();
+    let json = ran.value();
     assert_eq!(json["harp_id"], "swift-amber");
     assert_eq!(json["notes"][1]["id"], 3, "the task, with its notes");
 }
@@ -1105,7 +1200,7 @@ fn test_note_add_outside_a_session_sends_none() {
         &mut fake,
         &["tasks", "note", "add", "swift-amber", "x"],
     );
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert_eq!(fake.notes_added[0].origin_session, None);
 }
 
@@ -1129,7 +1224,7 @@ fn test_note_edit_sends_its_id_text_and_the_session_and_answers_with_the_note() 
             "twice",
         ],
     );
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert_eq!(
         fake.notes_edited,
         [NoteEdit {
@@ -1155,7 +1250,7 @@ fn test_note_remove_sends_its_id_and_says_it_was_removed() {
         true,
         &["tasks", "note", "remove", "swift-amber", "2"],
     );
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert_eq!(
         fake.notes_removed,
         [NoteRemoval {
@@ -1171,7 +1266,7 @@ fn test_note_remove_sends_its_id_and_says_it_was_removed() {
         false,
         &["tasks", "note", "remove", "swift-amber", "2"],
     );
-    let json: serde_json::Value = serde_json::from_str(&ran.out).unwrap();
+    let json = ran.value();
     assert_eq!(json["notes"].as_array().map(Vec::len), Some(2));
 }
 
@@ -1206,9 +1301,9 @@ fn test_a_note_refused_says_why() {
     );
     assert_eq!(ran.code, 48);
     assert!(
-        ran.err.starts_with("taskloom: there is no project"),
+        ran.said().starts_with("taskloom: there is no project"),
         "{}",
-        ran.err
+        ran.said()
     );
 }
 
@@ -1235,7 +1330,7 @@ fn test_show_in_text_prints_no_plans_line() {
         ..Fake::default()
     };
     let ran = run_on(&mut fake, true, &["tasks", "show", "swift-amber"]);
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert!(!ran.out.contains("plans:"), "{}", ran.out);
 }
 
@@ -1254,7 +1349,7 @@ fn test_show_passes_its_ids_and_names_the_project_on_stderr() {
         true,
         &["--project", "p", "tasks", "show", "swift-amber"],
     );
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert_eq!(
         fake.shows,
         [ShowQuery {
@@ -1266,7 +1361,10 @@ fn test_show_passes_its_ids_and_names_the_project_on_stderr() {
         ran.out,
         "[ ] swift-amber  Deferred\n    tags: a, b\n    trigger: the release\n\nShip it\nwith every line\n"
     );
-    assert_eq!(ran.err, "taskloom: project /work/tree (jolly-mute-magma)\n");
+    assert_eq!(
+        ran.said(),
+        "taskloom: project /work/tree (jolly-mute-magma)\n"
+    );
 }
 
 // Each note after the text, a blank line before it: its id, who added it
@@ -1279,7 +1377,7 @@ fn test_show_in_text_prints_each_note_after_the_text_with_its_author_and_edit() 
         ..Fake::default()
     };
     let ran = run_on(&mut fake, true, &["tasks", "show", "swift-amber"]);
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert_eq!(
         ran.out,
         "[ ] swift-amber  To Do\n\nShip it\n\n\
@@ -1301,7 +1399,7 @@ fn test_show_in_json_carries_the_notes_and_a_listing_does_not() {
         ..Fake::default()
     };
     let ran = run_on(&mut fake, false, &["tasks", "show", "swift-amber"]);
-    let shown: serde_json::Value = serde_json::from_str(&ran.out).unwrap();
+    let shown = ran.value();
     assert_eq!(
         shown[0]["notes"][0],
         serde_json::json!({
@@ -1315,7 +1413,7 @@ fn test_show_in_json_carries_the_notes_and_a_listing_does_not() {
     );
     assert_eq!(shown[0]["project_id"], "jolly-mute-magma");
     let ran = run_on(&mut fake, false, &["tasks", "list"]);
-    let listed: serde_json::Value = serde_json::from_str(&ran.out).unwrap();
+    let listed = ran.value();
     assert!(listed[0].get("notes").is_none(), "{listed}");
 }
 
@@ -1329,7 +1427,7 @@ fn test_show_answers_an_array_for_one_id_and_for_several() {
         ..Fake::default()
     };
     let ran = run_on(&mut fake, false, &["tasks", "show", "swift-amber"]);
-    let json: serde_json::Value = serde_json::from_str(&ran.out).unwrap();
+    let json = ran.value();
     assert_eq!(json.as_array().map(Vec::len), Some(1));
     assert_eq!(json[0]["harp_id"], "swift-amber");
     assert_eq!(json[0]["project_id"], "jolly-mute-magma");
@@ -1345,7 +1443,7 @@ fn test_show_answers_an_array_for_one_id_and_for_several() {
         false,
         &["tasks", "show", "swift-amber", "calm-otter"],
     );
-    let json: Vec<serde_json::Value> = serde_json::from_str(&ran.out).unwrap();
+    let json = ran.values();
     assert_eq!(json[1]["harp_id"], "calm-otter");
 }
 
@@ -1375,7 +1473,7 @@ fn test_show_across_projects_heads_each_task_with_its_project() {
         "project: /work/tree (jolly-mute-magma)\n[ ] swift-amber  To Do\n\nShip it\n\n\
          project: /work/tree (jolly-mute-magma)\n[ ] calm-otter  Done\n\nShip it\n"
     );
-    assert_eq!(ran.err, "");
+    assert_eq!(ran.said(), "");
 }
 
 #[test]
@@ -1392,7 +1490,7 @@ fn test_show_needs_an_id_and_says_which_were_not_found() {
     assert_eq!(ran.code, 48);
     assert_eq!(ran.out, "");
     assert_eq!(
-        ran.err,
+        ran.said(),
         "taskloom: no task holds this harp id: \"nope\" (see `taskloom tasks list`)\n"
     );
 }
@@ -1421,7 +1519,7 @@ fn test_summary_counts_each_status_then_names_those_in_progress() {
         ..Fake::default()
     };
     let ran = run_on(&mut fake, true, &["--project", "p", "tasks", "summary"]);
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert_eq!(
         fake.summed,
         [Scope {
@@ -1432,24 +1530,18 @@ fn test_summary_counts_each_status_then_names_those_in_progress() {
         ran.out,
         "In Progress\t1\nTo Do\t2\n\nIn-progress: swift-amber\n"
     );
-    assert_eq!(ran.err, "");
+    assert_eq!(ran.said(), "");
     let ran = run_on(&mut fake, false, &["tasks", "summary"]);
     assert_eq!(
-        ran.out,
-        r#"{
-  "counts": {
-    "In Progress": 1,
-    "To Do": 2
-  },
-  "in_progress": [
-    {
-      "harp_id": "swift-amber",
-      "project": "/work/tree (jolly-mute-magma)"
-    }
-  ]
-}
-"#
+        ran.value(),
+        serde_json::json!({
+            "counts": {"In Progress": 1, "To Do": 2},
+            "in_progress": [
+                {"harp_id": "swift-amber", "project": "/work/tree (jolly-mute-magma)"}
+            ],
+        })
     );
+    assert_eq!(ran.envelopes()[0]["type"], "taskloom.cli.v1.Summary");
 }
 
 #[test]
@@ -1475,9 +1567,15 @@ fn test_summary_across_projects_names_each_task_with_its_project() {
     fake.summary = Some(Ok(quiet));
     let ran = run_on(&mut fake, true, &["tasks", "summary"]);
     assert_eq!(ran.out, "");
-    assert_eq!(ran.err, "taskloom: no project here yet: nothing to list\n");
+    assert_eq!(
+        ran.said(),
+        "taskloom: no project here yet: nothing to list\n"
+    );
     let ran = run_on(&mut fake, false, &["tasks", "summary"]);
-    assert_eq!(ran.out, "{\n  \"counts\": {},\n  \"in_progress\": []\n}\n");
+    assert_eq!(
+        ran.value(),
+        serde_json::json!({"counts": {}, "in_progress": []})
+    );
 }
 
 // ------------------------------------------------------------ statuses
@@ -1505,7 +1603,7 @@ fn test_statuses_are_a_line_each_or_gos_array() {
         true,
         &["--project", "p", "manage", "schema", "statuses", "list"],
     );
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert_eq!(
         fake.taxonomies,
         [Scope {
@@ -1516,9 +1614,9 @@ fn test_statuses_are_a_line_each_or_gos_array() {
         ran.out,
         "0\tIn Progress\n1\tDeferred\trequires-trigger\n2\tDone\tterminal\n3\tBlocked\trequires-trigger\n"
     );
-    assert_eq!(ran.err, "", "no project: the defaults, nothing to say");
+    assert_eq!(ran.said(), "", "no project: the defaults, nothing to say");
     let ran = run_on(&mut fake, false, &["manage", "schema", "statuses", "list"]);
-    let json: Vec<serde_json::Value> = serde_json::from_str(&ran.out).unwrap();
+    let json = ran.values();
     assert_eq!(
         json[1],
         serde_json::json!({"name": "Deferred", "order": 1, "terminal": false, "requires_trigger": true})
@@ -1539,13 +1637,13 @@ fn test_statuses_read_across_projects_for_want_of_one_say_so() {
     };
     let ran = run_on(&mut fake, true, &["manage", "schema", "statuses", "list"]);
     assert!(
-        ran.err.starts_with("taskloom: no project here: /tmp/x"),
+        ran.said().starts_with("taskloom: no project here: /tmp/x"),
         "{}",
-        ran.err
+        ran.said()
     );
     fake.statuses = statuses(Reach::Project(project()), &["To Do"]);
     let ran = run_on(&mut fake, true, &["manage", "schema", "statuses", "list"]);
-    assert_eq!(ran.err, "");
+    assert_eq!(ran.said(), "");
 }
 
 // The virtual tags are the same in every project: listed with no store read.
@@ -1553,7 +1651,7 @@ fn test_statuses_read_across_projects_for_want_of_one_say_so() {
 fn test_the_virtual_tags_are_listed_with_their_types_and_meanings() {
     let mut fake = Fake::default();
     let ran = run_on(&mut fake, true, &["manage", "schema", "virtual", "list"]);
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     let lines: Vec<Vec<&str>> = ran.out.lines().map(|l| l.split('\t').collect()).collect();
     assert_eq!(lines.len(), tasks_application::VIRTUAL_TAGS.len());
     assert_eq!(lines[0][..2], ["taskloom:deferred", "duration"]);
@@ -1563,7 +1661,7 @@ fn test_the_virtual_tags_are_listed_with_their_types_and_meanings() {
         .any(|l| l[..2] == ["taskloom:has-trigger", "flag"]));
     assert!(lines.iter().any(|l| l[..2] == ["taskloom:status", "text"]));
     let ran = run_on(&mut fake, false, &["manage", "schema", "virtual", "list"]);
-    let json: Vec<serde_json::Value> = serde_json::from_str(&ran.out).unwrap();
+    let json = ran.values();
     assert_eq!(json.len(), lines.len());
     assert_eq!(json[3]["tag"], "taskloom:status");
     assert_eq!(json[3]["name"], "status");
@@ -1621,7 +1719,7 @@ fn test_tags_passes_its_filters_and_aligns_its_counts() {
             "tag_schema=x",
         ],
     );
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert_eq!(
         fake.counts,
         [ListQuery {
@@ -1639,7 +1737,7 @@ fn test_tags_passes_its_filters_and_aligns_its_counts() {
          triage:kind=chore   10 active  120 total\n"
     );
     let ran = run_on(&mut fake, false, &["manage", "schema", "tags", "list"]);
-    let json: Vec<serde_json::Value> = serde_json::from_str(&ran.out).unwrap();
+    let json = ran.values();
     assert_eq!(
         json[1],
         serde_json::json!({"tag": "triage:kind=chore", "active": 10, "total": 120})
@@ -1657,10 +1755,14 @@ fn test_tags_with_none_in_use_says_how_to_apply_one() {
         ran.out,
         "(no tags in use \u{2014} apply one with `taskloom tag <harp-id> --add <tag>`)\n"
     );
-    assert_eq!(ran.err, "taskloom: no project here yet: nothing to list\n");
     assert_eq!(
-        run_on(&mut fake, false, &["manage", "schema", "tags", "list"]).out,
-        "[]\n"
+        ran.said(),
+        "taskloom: no project here yet: nothing to list\n"
+    );
+    assert_eq!(
+        run_on(&mut fake, false, &["manage", "schema", "tags", "list"]).values(),
+        Vec::<serde_json::Value>::new(),
+        "an empty list, not an omitted field"
     );
     fake.vocabulary = vocabulary(
         Reach::Every {
@@ -1730,10 +1832,10 @@ fn test_lint_says_each_violation_and_exits_49_for_any() {
         "swift-amber: area:x=c: not-in-enum (allowed=a, allowed=b)\n\
          calm-otter: area:x=c: not-in-enum (allowed=a, allowed=b)\n"
     );
-    assert_eq!(ran.err, "taskloom: 2 tag-standard violations found\n");
+    assert_eq!(ran.said(), "taskloom: 2 tag-standard violations found\n");
     let ran = run_on(&mut fake, false, &["tasks", "check"]);
     assert_eq!(ran.code, 49);
-    let json: serde_json::Value = serde_json::from_str(&ran.out).unwrap();
+    let json = ran.value();
     assert_eq!(json["checked_targets"], 3);
     let first = &json["violations"][0];
     assert_eq!(first["harp_id"], "swift-amber");
@@ -1748,9 +1850,8 @@ fn test_lint_says_each_violation_and_exits_49_for_any() {
         args: String::new(),
     };
     assert_eq!(first["finding"]["code"], rule.code());
-    assert_eq!(first["finding"]["args"]["rule"], "not-in-enum");
-    let envelope: serde_json::Value = serde_json::from_str(&ran.err).unwrap();
-    assert_eq!(envelope["code"], code!("lint-violations"));
+    assert_eq!(first["finding"]["ext"]["args"]["rule"], "not-in-enum");
+    assert_eq!(ran.error()["code"], code!("lint-violations"));
 }
 
 #[test]
@@ -1777,13 +1878,13 @@ fn test_a_clean_lint_exits_0_and_one_that_checked_nothing_exits_48() {
         ..Fake::default()
     };
     let ran = run_on(&mut fake, true, &["tasks", "check"]);
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert_eq!(ran.out, "no tag-standard violations found\n");
-    assert_eq!(ran.err, "");
+    assert_eq!(ran.said(), "");
     let ran = run_on(&mut fake, false, &["tasks", "check"]);
     assert_eq!(
-        ran.out,
-        "{\n  \"violations\": [],\n  \"checked_targets\": 3\n}\n"
+        ran.value(),
+        serde_json::json!({"violations": [], "checked_targets": 3})
     );
     fake.report_of_lint = lint_report(Reach::Project(project()), 0, 0);
     let ran = run_on(&mut fake, true, &["tasks", "check"]);
@@ -1792,7 +1893,11 @@ fn test_a_clean_lint_exits_0_and_one_that_checked_nothing_exits_48() {
         ran.out,
         "0 targets checked: the tag schema declares no enum or range for the check to run on\n"
     );
-    assert!(ran.err.contains("the check found no target"), "{}", ran.err);
+    assert!(
+        ran.said().contains("the check found no target"),
+        "{}",
+        ran.said()
+    );
     fake.report_of_lint = lint_report(Reach::Project(project()), 0, 1);
     let ran = run_on(&mut fake, true, &["tasks", "check"]);
     assert!(ran.out.starts_with("0 targets checked"), "{}", ran.out);
@@ -1801,7 +1906,11 @@ fn test_a_clean_lint_exits_0_and_one_that_checked_nothing_exits_48() {
         "both: {}",
         ran.out
     );
-    assert!(ran.err.contains("the check found no target"), "{}", ran.err);
+    assert!(
+        ran.said().contains("the check found no target"),
+        "{}",
+        ran.said()
+    );
 }
 
 // ------------------------------------------------------------ list
@@ -1969,7 +2078,7 @@ fn test_list_as_text_names_the_project_then_the_table() {
         ran.out,
         "Project: /work/tree (jolly-mute-magma)\n\n[ ] swift-amber  To Do        Ship it\n"
     );
-    assert_eq!(ran.err, "");
+    assert_eq!(ran.said(), "");
 }
 
 #[test]
@@ -1982,22 +2091,28 @@ fn test_list_as_json_is_an_array_of_tasks() {
         ..Fake::default()
     };
     let ran = run_on(&mut fake, false, &["tasks", "list"]);
-    let value: Vec<serde_json::Value> = serde_json::from_str(&ran.out).unwrap();
+    let value = ran.values();
     assert_eq!(value.len(), 2);
     assert_eq!(value[1]["harp_id"], "calm-otter");
 }
 
 #[test]
 fn test_list_where_there_is_no_project_says_so_and_lists_nothing() {
-    for (terminal, shown) in [(true, "(no tasks)\n"), (false, "[]\n")] {
+    for (terminal, shown) in [(true, "(no tasks)\n"), (false, "")] {
         let mut fake = Fake {
             listing: Some(Ok(listing_in(Reach::NoProject, Vec::new()))),
             ..Fake::default()
         };
         let ran = run_on(&mut fake, terminal, &["tasks", "list"]);
         assert_eq!(ran.code, 0);
-        assert_eq!(ran.out, shown);
-        assert_eq!(ran.err, "taskloom: no project here yet: nothing to list\n");
+        match terminal {
+            true => assert_eq!(ran.out, shown),
+            false => assert_eq!(ran.values(), Vec::<serde_json::Value>::new()),
+        }
+        assert_eq!(
+            ran.said(),
+            "taskloom: no project here yet: nothing to list\n"
+        );
     }
 }
 
@@ -2015,16 +2130,16 @@ fn test_list_across_projects_is_headed_by_their_count_and_each_project() {
         ..Fake::default()
     };
     let ran = run_on(&mut fake, true, &["tasks", "list"]);
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert_eq!(
         ran.out,
         "Projects: 2 (every project)\n\n\
          Project: /work/tree (jolly-mute-magma)\n\
          [ ] swift-amber  To Do        Ship it\n\n"
     );
-    assert_eq!(ran.err, "", "a read of every project says nothing");
+    assert_eq!(ran.said(), "", "a read of every project says nothing");
     let ran = run_on(&mut fake, false, &["tasks", "list"]);
-    let rows: Vec<serde_json::Value> = serde_json::from_str(&ran.out).unwrap();
+    let rows = ran.values();
     assert_eq!(rows[0]["harp_id"], "swift-amber");
     assert_eq!(rows[0]["created_at"], "1970-01-01T00:00:00Z");
     assert_eq!(rows[0]["project_id"], "jolly-mute-magma");
@@ -2044,10 +2159,10 @@ fn test_list_across_projects_for_want_of_one_says_why_on_stderr() {
     let ran = run_on(&mut fake, true, &["tasks", "list"]);
     assert_eq!(ran.out, "Projects: 0 (every project)\n\n(no tasks)\n");
     assert!(
-        ran.err
+        ran.said()
             .starts_with("taskloom: no project here: /tmp/x is in no git repository"),
         "{}",
-        ran.err
+        ran.said()
     );
 }
 
@@ -2063,19 +2178,14 @@ fn test_list_compact_is_each_tasks_headline_in_json() {
     };
     let ran = run_on(&mut fake, false, &["tasks", "list", "--compact"]);
     assert_eq!(
-        ran.out,
-        r#"[
-  {
-    "harp_id": "swift-amber",
-    "status": "Done",
-    "checked": true,
-    "tags": [
-      "a"
-    ],
-    "headline": "First line"
-  }
-]
-"#
+        ran.value(),
+        serde_json::json!([{
+            "harp_id": "swift-amber",
+            "status": "Done",
+            "checked": true,
+            "tags": ["a"],
+            "headline": "First line",
+        }])
     );
     fake.listing = Some(Ok(listing_in(
         Reach::Every {
@@ -2085,7 +2195,7 @@ fn test_list_compact_is_each_tasks_headline_in_json() {
         vec![shapes::task("calm-otter", "To Do")],
     )));
     let ran = run_on(&mut fake, false, &["tasks", "list", "--compact"]);
-    let rows: Vec<serde_json::Value> = serde_json::from_str(&ran.out).unwrap();
+    let rows = ran.values();
     let keys: Vec<&String> = rows[0].as_object().unwrap().keys().collect();
     assert_eq!(
         keys,
@@ -2123,7 +2233,7 @@ fn test_list_warns_on_stderr_when_its_priority_ranking_means_little() {
     };
     let ran = run_on(&mut fake, true, &["tasks", "list", "--sort", "priority"]);
     assert_eq!(
-        ran.err,
+        ran.said(),
         "taskloom: project p: --sort priority is meaningless here: every active task ties at the same raw priority score (only 0 of 2 active tasks carry a tag any priority_fn/decay_fn formula actually reads) \u{2014} the ranking reflects nothing\n\
          taskloom: 4 more tasks omitted by --limit: raise or drop it to see them (summary's counts are unaffected)\n"
     );
@@ -2144,7 +2254,7 @@ fn test_list_says_on_stderr_what_a_search_hid_and_a_limit_left_out() {
     };
     let ran = run_on(&mut fake, true, &["tasks", "list", "--term", "x"]);
     assert_eq!(
-        ran.err,
+        ran.said(),
         "taskloom: 3 more matching tasks hidden by the default view (2 completed, 1 deferred): add --all to include them\n\
          taskloom: 4 more tasks omitted by --limit: raise or drop it to see them (summary's counts are unaffected)\n"
     );
@@ -2152,12 +2262,12 @@ fn test_list_says_on_stderr_what_a_search_hid_and_a_limit_left_out() {
     searched.omitted = 0;
     fake.listing = Some(Ok(searched.clone()));
     let ran = run_on(&mut fake, true, &["tasks", "list"]);
-    assert_eq!(ran.err, "", "an unsearched listing hides by design");
+    assert_eq!(ran.said(), "", "an unsearched listing hides by design");
     searched.searched = true;
     searched.hidden = Hidden::default();
     fake.listing = Some(Ok(searched));
     let ran = run_on(&mut fake, true, &["tasks", "list", "--term", "x"]);
-    assert_eq!(ran.err, "", "a search that hid nothing says nothing");
+    assert_eq!(ran.said(), "", "a search that hid nothing says nothing");
 }
 
 #[test]
@@ -2168,7 +2278,7 @@ fn test_a_failed_list_exits_32() {
     };
     let ran = run_on(&mut fake, true, &["tasks", "list"]);
     assert_eq!(ran.code, 32);
-    assert!(ran.err.starts_with("taskloom: "), "{}", ran.err);
+    assert!(ran.said().starts_with("taskloom: "), "{}", ran.said());
 }
 
 // ------------------------------------------------------------ usage
@@ -2178,7 +2288,7 @@ fn test_help_is_written_to_stdout_and_exits_0() {
     let ran = run_on(&mut Fake::default(), true, &["--help"]);
     assert_eq!(ran.code, 0);
     assert!(ran.out.contains("Usage: taskloom"), "{}", ran.out);
-    assert_eq!(ran.err, "");
+    assert_eq!(ran.said(), "");
 }
 
 #[test]
@@ -2186,7 +2296,7 @@ fn test_an_unknown_command_is_a_usage_error_exiting_48() {
     let ran = run_on(&mut Fake::default(), true, &["frobnicate"]);
     assert_eq!(ran.code, 48);
     assert_eq!(ran.out, "");
-    assert!(ran.err.contains("frobnicate"), "{}", ran.err);
+    assert!(ran.said().contains("frobnicate"), "{}", ran.said());
 }
 
 // ------------------------------------------------------------ output
@@ -2260,9 +2370,8 @@ fn test_output_that_cannot_be_written_fails_with_why() {
         ))
     });
     assert_eq!(code.code(false), 32);
-    let envelope: serde_json::Value = serde_json::from_slice(&err).unwrap();
-    assert_eq!(envelope["code"], code!("output"));
-    assert_eq!(envelope["message"], "cannot write the output: closed");
+    // The envelope would go where the answer could not.
+    assert!(err.is_empty());
 }
 
 // ------------------------------------------------------------ errors
@@ -2275,7 +2384,7 @@ fn test_a_text_error_is_its_catalog_message_not_its_english() {
     };
     let ran = run_on(&mut fake, true, &["tasks", "add", "x"]);
     assert_eq!(ran.code, 48);
-    assert_eq!(ran.err, "taskloom: there is no such task\n");
+    assert_eq!(ran.said(), "taskloom: there is no such task\n");
 }
 
 #[test]
@@ -2289,23 +2398,31 @@ fn test_a_json_error_is_an_envelope_on_stderr_with_its_cause_nested() {
     };
     let ran = run_on(&mut fake, false, &["tasks", "add", "x"]);
     assert_eq!(ran.code, 32);
-    assert_eq!(ran.out, "", "stdout holds answers only");
-    let envelope: serde_json::Value = serde_json::from_str(&ran.err).unwrap();
+    assert_eq!(ran.err, "", "everything is on stdout under json");
+    let error = ran.error();
     assert_eq!(
-        envelope,
+        error["code"],
+        AppError::GaveUp {
+            attempts: 0,
+            error: Report::new("")
+        }
+        .code()
+    );
+    assert_eq!(
+        error["message"],
+        "gave up after 10 attempts: annals-store-sql-unavailable ext_err_txt=locked"
+    );
+    assert_eq!(
+        error["ext"]["args"],
         serde_json::json!({
-            "code": AppError::GaveUp { attempts: 0, error: Report::new("") }.code(),
-            "args": {
-                "attempts": 10,
-                "error": {
-                    "code": "annals-store-sql-unavailable",
-                    "args": {"ext_err_txt": "locked"},
-                    // No catalog of this test's knows the store's key: its
-                    // key and args, never its English.
-                    "message": "annals-store-sql-unavailable ext_err_txt=locked",
-                },
+            "attempts": 10,
+            "error": {
+                "code": "annals-store-sql-unavailable",
+                "args": {"ext_err_txt": "locked"},
+                // No catalog of this test's knows the store's key: its
+                // key and args, never its English.
+                "message": "annals-store-sql-unavailable ext_err_txt=locked",
             },
-            "message": "gave up after 10 attempts: annals-store-sql-unavailable ext_err_txt=locked",
         })
     );
 }
@@ -2324,12 +2441,11 @@ fn test_a_usage_error_in_json_is_an_envelope() {
     ] {
         let ran = run_on(&mut Fake::default(), terminal, args);
         assert_eq!(ran.code, 48, "{args:?}");
-        assert_eq!(ran.out, "", "{args:?}");
-        let envelope: serde_json::Value =
-            serde_json::from_str(&ran.err).unwrap_or_else(|e| panic!("{args:?}: {e}: {}", ran.err));
-        assert_eq!(envelope["code"], code!("usage"), "{args:?}");
+        assert_eq!(ran.err, "", "{args:?}");
+        let error = ran.error();
+        assert_eq!(error["code"], code!("usage"), "{args:?}");
         assert_eq!(
-            envelope["message"], envelope["args"]["ext_err_txt"],
+            error["message"], error["ext"]["args"]["ext_err_txt"],
             "{args:?}"
         );
     }
@@ -2346,7 +2462,11 @@ fn test_a_usage_error_in_text_is_clap_s_own_words() {
     ] {
         let ran = run_on(&mut Fake::default(), true, args);
         assert_eq!(ran.code, 48, "{args:?}");
-        assert!(ran.err.starts_with("error: "), "{args:?}: {}", ran.err);
+        assert!(
+            ran.said().starts_with("error: "),
+            "{args:?}: {}",
+            ran.said()
+        );
     }
 }
 
@@ -2389,7 +2509,7 @@ fn import_on(importer: &mut FakeImporter, terminal: bool, args: &[&str]) -> Ran 
         let Line::Manage(Manage::Migrate(Migrate::Tasks)) = line else {
             panic!("not import: {args:?}")
         };
-        match globals.format(&context, catalog, err) {
+        match globals.format(&context, catalog, out, err) {
             Ok(format) => ready(run_import(
                 globals.project,
                 format,
@@ -2410,13 +2530,13 @@ fn test_import_imports_every_project_and_says_what_it_did() {
         ..FakeImporter::default()
     };
     let ran = import_on(&mut fake, true, &["manage", "migrate", "tasks"]);
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert_eq!(fake.imports, [ImportRequest { project: None }]);
     assert_eq!(
         ran.out,
         "jolly-mute-magma: 3 records, 1 tasks added, 3 records imported\n"
     );
-    assert_eq!(ran.err, "");
+    assert_eq!(ran.said(), "");
 }
 
 #[test]
@@ -2451,7 +2571,7 @@ fn test_import_answers_json_off_a_terminal() {
         ..FakeImporter::default()
     };
     let ran = import_on(&mut fake, false, &["manage", "migrate", "tasks"]);
-    let json: serde_json::Value = serde_json::from_str(&ran.out).unwrap();
+    let json = ran.value();
     assert_eq!(json["complete"], true);
     assert_eq!(json["projects"][0]["project_id"], "jolly-mute-magma");
 }
@@ -2466,7 +2586,7 @@ fn test_import_that_left_records_behind_fails_after_saying_which() {
     assert_eq!(ran.code, 32);
     assert!(ran.out.contains("not imported: line 1"), "{}", ran.out);
     assert_eq!(
-        ran.err,
+        ran.said(),
         "taskloom: not everything was imported: 0 projects stopped, 2 records not imported\n"
     );
 }
@@ -2482,7 +2602,7 @@ fn test_import_that_stopped_in_a_project_fails() {
     let ran = import_on(&mut fake, true, &["manage", "migrate", "tasks"]);
     assert_eq!(ran.code, 32);
     assert_eq!(
-        ran.err,
+        ran.said(),
         "taskloom: not everything was imported: 1 projects stopped, 0 records not imported\n"
     );
 }
@@ -2497,9 +2617,9 @@ fn test_import_that_cannot_start_fails_with_why() {
     assert_eq!(ran.code, 48);
     assert_eq!(ran.out, "");
     assert!(
-        ran.err.starts_with("taskloom: there is no project"),
+        ran.said().starts_with("taskloom: there is no project"),
         "{}",
-        ran.err
+        ran.said()
     );
 }
 
@@ -2518,12 +2638,13 @@ fn test_version_in_json_is_gos_shape_with_the_lock_protocol() {
         true,
         &["manage", "version", "--format", "json"],
     );
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert_eq!(
-        ran.out,
-        "{\n  \"name\": \"taskloom\",\n  \"version\": \"1.2.3\",\n  \"lock_protocol\": 2\n}\n"
+        ran.value(),
+        serde_json::json!({"name": "taskloom", "version": "1.2.3", "lock_protocol": 2})
     );
-    assert_eq!(ran.err, "");
+    assert_eq!(ran.envelopes()[0]["type"], "taskloom.cli.v1.Version");
+    assert_eq!(ran.said(), "");
 }
 
 #[test]
@@ -2543,7 +2664,7 @@ fn test_the_version_flag_prints_gos_line_with_the_contexts_version() {
     ] {
         let ran = run_on(&mut Fake::default(), false, args);
         assert_eq!(
-            (ran.code, ran.out.as_str(), ran.err.as_str()),
+            (ran.code, ran.out.as_str(), ran.said().as_str()),
             (0, "taskloom version 1.2.3\n", ""),
             "{args:?}"
         );
@@ -2561,7 +2682,7 @@ fn test_a_version_with_no_lock_protocol_leaves_it_out_as_go_does() {
         &mut Fake::default(),
         &["manage", "version", "--format", "json"],
     );
-    let value: serde_json::Value = serde_json::from_str(&ran.out).unwrap();
+    let value = ran.value();
     assert_eq!(
         value,
         serde_json::json!({"name": "taskloom", "version": "1.2.3"})
@@ -2573,12 +2694,12 @@ fn test_the_loadout_is_gos_reviewed_byte_for_byte() {
     let reviewed = reviewed::loadout();
     for args in [&["loadout"][..], &["loadout", "--format", "yaml"]] {
         let ran = run_on(&mut Fake::default(), false, args);
-        assert_eq!(ran.code, 0, "{args:?}: {}", ran.err);
+        assert_eq!(ran.code, 0, "{args:?}: {}", ran.said());
         assert!(
             ran.out == reviewed,
             "{args:?}: the loadout differs from Go's, reviewed"
         );
-        assert_eq!(ran.err, "");
+        assert_eq!(ran.said(), "");
     }
 }
 
@@ -2593,9 +2714,9 @@ fn test_the_loadout_in_another_format_is_refused_and_prints_nothing() {
         assert_eq!(ran.code, 48, "{args:?}");
         assert_eq!(ran.out, "", "{args:?}");
         assert!(
-            ran.err.contains(&format!("not {asked}")),
+            ran.said().contains(&format!("not {asked}")),
             "{args:?}: {}",
-            ran.err
+            ran.said()
         );
     }
 }
@@ -2610,7 +2731,8 @@ fn test_yaml_is_only_the_loadout_s() {
         assert_eq!(ran.code, 48, "{args:?}");
         assert_eq!(ran.out, "", "{args:?}");
         assert_eq!(
-            ran.err, "taskloom: the format yaml is not one of text or json\n",
+            ran.said(),
+            "taskloom: the format yaml is not one of text or json\n",
             "{args:?}"
         );
     }
@@ -2627,16 +2749,16 @@ fn test_a_format_no_command_speaks_is_presentation_s_code_in_json() {
         &["tasks", "list", "--format", "yaml"],
     );
     assert_eq!(ran.code, 48);
-    assert_eq!(ran.out, "");
-    let envelope: serde_json::Value =
-        serde_json::from_str(&ran.err).unwrap_or_else(|e| panic!("{e}: {}", ran.err));
+    assert_eq!(ran.err, "");
+    let error = ran.error();
+    assert_eq!(error["code"], "presentation-unknown-format");
     assert_eq!(
-        envelope,
-        serde_json::json!({
-            "code": "presentation-unknown-format",
-            "args": {"known": "text or json", "value": "yaml"},
-            "message": "the format yaml is not one of text or json",
-        })
+        error["ext"]["args"],
+        serde_json::json!({"known": "text or json", "value": "yaml"})
+    );
+    assert_eq!(
+        error["message"],
+        "the format yaml is not one of text or json"
     );
 }
 
@@ -2688,7 +2810,7 @@ fn test_prune_by_default_reports_done_tasks_older_than_seven_days() {
         ..Fake::default()
     };
     let ran = run_on(&mut fake, true, &["tasks", "prune"]);
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert_eq!(
         fake.prunes,
         [PruneRequest {
@@ -2699,7 +2821,7 @@ fn test_prune_by_default_reports_done_tasks_older_than_seven_days() {
             apply: false,
         }]
     );
-    assert_eq!(ran.err, "", "nothing would be taken: nothing to say");
+    assert_eq!(ran.said(), "", "nothing would be taken: nothing to say");
 }
 
 #[cfg(feature = "purge")]
@@ -2730,7 +2852,7 @@ fn test_prune_passes_its_flags() {
             "tag_schema=x",
         ],
     );
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert_eq!(
         fake.prunes,
         [PruneRequest {
@@ -2745,7 +2867,7 @@ fn test_prune_passes_its_flags() {
             apply: true,
         }]
     );
-    assert_eq!(ran.err, "", "applied: no report-only notice");
+    assert_eq!(ran.said(), "", "applied: no preview note");
     assert!(
         ran.out
             .starts_with("Project: /work/tree (jolly-mute-magma)\n"),
@@ -2775,27 +2897,27 @@ fn test_a_prune_report_that_would_take_something_says_how_to_apply_it() {
     );
     assert_eq!(ran.code, 0);
     assert_eq!(
-        ran.err,
-        "taskloom: removed nothing: this was a report, not a removal; to apply exactly this plan, \
-         run it again with --yes: taskloom tasks prune --older-than 7d --status 'To Do' --tag-query 'level<=2' --yes\n"
+        ran.said(),
+        "taskloom: changed nothing: this was a preview; to apply exactly this, run it again \
+         with --yes: taskloom tasks prune --older-than 7d --status 'To Do' --tag-query 'level<=2' --yes\n"
     );
 }
 
 #[cfg(feature = "purge")]
 #[test]
-fn test_off_a_terminal_a_prune_is_one_json_document_and_its_notices_are_on_stderr() {
+fn test_off_a_terminal_a_prune_is_one_json_document_and_its_notices_are_its_notes() {
     let mut fake = Fake {
         pruning: Some(Ok(pruning(false, &["swift-amber"]))),
         ..Fake::default()
     };
     let ran = run_on(&mut fake, false, &["tasks", "prune"]);
-    let value: serde_json::Value = serde_json::from_str(&ran.out).unwrap();
+    let value = ran.value();
     assert_eq!(value["pruned"][0]["harp_id"], "swift-amber");
     assert_eq!(
         value["dangling_references"][0]["via"],
         "tag relates:swift-amber"
     );
-    assert!(ran.err.contains("removed nothing"), "{}", ran.err);
+    assert!(ran.said().contains("changed nothing"), "{}", ran.said());
 }
 
 #[cfg(feature = "purge")]
@@ -2810,7 +2932,10 @@ fn test_a_prune_where_there_is_no_project_says_so_on_stderr() {
     };
     let ran = run_on(&mut fake, true, &["tasks", "prune"]);
     assert_eq!(ran.code, 0);
-    assert_eq!(ran.err, "taskloom: no project here yet: nothing to prune\n");
+    assert_eq!(
+        ran.said(),
+        "taskloom: no project here yet: nothing to prune\n"
+    );
     assert_eq!(
         ran.out,
         "Nothing to prune (status Done, last status change before 2026-01-01 00:00 UTC).\n"
@@ -2831,7 +2956,7 @@ fn test_a_refused_prune_says_why_and_exits_48() {
     assert_eq!(ran.code, 48);
     assert_eq!(ran.out, "");
     assert_eq!(
-        ran.err,
+        ran.said(),
         "taskloom: the age soon is neither an offset (30d, 12w, 720h) nor a date (2026-01-01)\n",
         "the catalog's message"
     );
@@ -2845,8 +2970,9 @@ fn dead_letters() -> Vec<tasks_application::DeadLetter> {
 
 const LINE: &str = "taskloom: DEAD_LETTER bookkeeping: ROUTER_REASON_UNHANDLED_HANDLER_ERROR";
 
-// A write's dead letters are said on stderr, after the project, in text and
-// JSON alike: stdout is the task as ever.
+// A write's dead letters are said on stderr, after the project, in text; in
+// JSON they are notes of the envelope, after the project's, and the task is
+// its value as ever.
 #[test]
 fn test_a_writes_dead_letters_are_said_on_stderr() {
     for terminal in [true, false] {
@@ -2859,17 +2985,21 @@ fn test_a_writes_dead_letters_are_said_on_stderr() {
             ..Fake::default()
         };
         let ran = run_on(&mut fake, terminal, &["tasks", "add", "Ship it"]);
-        assert_eq!(ran.code, 0, "{}", ran.err);
+        assert_eq!(ran.code, 0, "{}", ran.said());
         assert_eq!(
-            ran.err,
+            ran.said(),
             format!("taskloom: project /work/tree (jolly-mute-magma)\n{LINE}\n")
         );
-        assert!(!ran.out.contains("DEAD_LETTER"), "{}", ran.out);
+        if terminal {
+            assert!(!ran.out.contains("DEAD_LETTER"), "{}", ran.out);
+        } else {
+            assert_eq!(ran.value()["harp_id"], "swift-amber");
+        }
     }
 }
 
-// A failed write's dead letters are said on stderr before its error, in
-// text and JSON alike; the JSON error envelope is the failure's as ever.
+// A failed write's dead letters are said before its error: on stderr in
+// text, as notes of the envelope whose `error` is the failure in JSON.
 #[test]
 fn test_a_failed_writes_dead_letters_are_said_on_stderr_before_its_error() {
     let failed = AppError::DeadLettered {
@@ -2883,7 +3013,7 @@ fn test_a_failed_writes_dead_letters_are_said_on_stderr_before_its_error() {
         ),
         (
             false,
-            &format!("\"code\": \"{}\"", AppError::NoProject.code()),
+            "taskloom: there is no project here yet, so no task to change\n",
         ),
     ] {
         let mut fake = Fake {
@@ -2896,10 +3026,11 @@ fn test_a_failed_writes_dead_letters_are_said_on_stderr_before_its_error() {
             &["tasks", "set", "swift-amber", "--text", "x"],
         );
         assert_eq!(ran.code, 48);
-        let (letter, rest) = ran.err.split_once('\n').unwrap();
+        let said = ran.said();
+        let (letter, rest) = said.split_once('\n').unwrap();
         assert_eq!(letter, LINE);
-        assert!(rest.contains(error), "{}", ran.err);
-        assert!(!rest.contains("DEAD_LETTER"), "{}", ran.err);
+        assert!(rest.contains(error), "{said}");
+        assert!(!rest.contains("DEAD_LETTER"), "{said}");
     }
 }
 
@@ -2913,8 +3044,8 @@ fn test_a_prunes_dead_letters_are_said_on_stderr() {
         ..Fake::default()
     };
     let ran = run_on(&mut fake, false, &["tasks", "prune"]);
-    assert_eq!(ran.code, 0, "{}", ran.err);
-    assert_eq!(ran.err, format!("{LINE}\n"));
+    assert_eq!(ran.code, 0, "{}", ran.said());
+    assert_eq!(ran.said(), format!("{LINE}\n"));
 }
 
 #[test]
@@ -2928,8 +3059,8 @@ fn test_an_imports_dead_letters_are_said_on_stderr() {
         ..FakeImporter::default()
     };
     let ran = import_on(&mut fake, true, &["manage", "migrate", "tasks"]);
-    assert_eq!(ran.code, 0, "{}", ran.err);
-    assert_eq!(ran.err, format!("{LINE}\n"));
+    assert_eq!(ran.code, 0, "{}", ran.said());
+    assert_eq!(ran.said(), format!("{LINE}\n"));
 }
 
 // ------------------------------------------------------------ permit, revoke
@@ -2959,7 +3090,7 @@ fn test_permit_passes_its_permit_on_and_says_what_changed() {
         true,
         &["manage", "schema", "permits", "add", "area:cli"],
     );
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert_eq!(fake.permits, [change("area:cli")]);
     assert_eq!(ran.out, "permitted area:cli\n");
     let mut fake = Fake {
@@ -2977,7 +3108,7 @@ fn test_permit_passes_its_permit_on_and_says_what_changed() {
         false,
         &["manage", "schema", "permits", "add", "area:cli"],
     );
-    let json: serde_json::Value = serde_json::from_str(&ran.out).unwrap();
+    let json = ran.value();
     assert_eq!(
         json,
         serde_json::json!({"permit": "area:cli", "changed": false})
@@ -2995,7 +3126,7 @@ fn test_revoke_passes_its_permit_on_and_says_so() {
         true,
         &["manage", "schema", "permits", "remove", "area:", "--yes"],
     );
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert_eq!(fake.revokes, [change("area:")]);
     assert!(fake.permits.is_empty());
     assert_eq!(ran.out, "revoked area:\n");
@@ -3020,7 +3151,7 @@ fn test_a_refused_revoke_names_the_tasks_still_carrying_it() {
     assert_eq!(ran.code, 48);
     assert_eq!(ran.out, "");
     assert_eq!(
-        ran.err,
+        ran.said(),
         "taskloom: area:cli cannot be revoked: these tasks still carry it: \"calm-otter\", \"swift-amber\" (retag them first)\n"
     );
 }
@@ -3048,7 +3179,7 @@ fn test_permits_lists_the_namespaces_flat_tags_and_schema_targets() {
         ..Fake::default()
     };
     let ran = run_on(&mut fake, true, &["manage", "schema", "permits", "list"]);
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert_eq!(fake.permit_lists, 1);
     assert_eq!(
         ran.out,
@@ -3076,8 +3207,8 @@ fn test_permits_in_json_is_the_permits_document() {
         ..Fake::default()
     };
     let ran = run_on(&mut fake, false, &["manage", "schema", "permits", "list"]);
-    assert_eq!(ran.code, 0, "{}", ran.err);
-    let json: serde_json::Value = serde_json::from_str(&ran.out).unwrap();
+    assert_eq!(ran.code, 0, "{}", ran.said());
+    let json = ran.value();
     assert_eq!(
         json,
         serde_json::json!({
@@ -3131,7 +3262,7 @@ fn test_schema_lists_each_target_with_its_facets_and_formulas() {
         ..Fake::default()
     };
     let ran = run_on(&mut fake, true, &["manage", "schema", "show"]);
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert_eq!(fake.schemas, 1);
     assert_eq!(
         ran.out,
@@ -3169,8 +3300,8 @@ fn test_schema_in_json_is_one_entry_per_target_with_every_facet() {
         ..Fake::default()
     };
     let ran = run_on(&mut fake, false, &["manage", "schema", "show"]);
-    assert_eq!(ran.code, 0, "{}", ran.err);
-    let json: serde_json::Value = serde_json::from_str(&ran.out).unwrap();
+    assert_eq!(ran.code, 0, "{}", ran.said());
+    let json = ran.value();
     assert_eq!(
         json,
         serde_json::json!({"targets": [
@@ -3190,14 +3321,14 @@ fn test_schema_declaring_nothing_says_so() {
         ..Fake::default()
     };
     let ran = run_on(&mut fake, true, &["manage", "schema", "show"]);
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert_eq!(ran.out, "No tag rules: the store declares no target.\n");
     let mut fake = Fake {
         schema: Some(Ok(SchemaSummary::default())),
         ..Fake::default()
     };
     let ran = run_on(&mut fake, false, &["manage", "schema", "show"]);
-    let json: serde_json::Value = serde_json::from_str(&ran.out).unwrap();
+    let json = ran.value();
     assert_eq!(json, serde_json::json!({"targets": []}));
 }
 
@@ -3212,7 +3343,7 @@ fn test_schema_unread_is_an_error() {
     let ran = run_on(&mut fake, true, &["manage", "schema", "show"]);
     assert_eq!(ran.code, 48);
     assert_eq!(ran.out, "");
-    assert!(ran.err.starts_with("taskloom: "), "{}", ran.err);
+    assert!(ran.said().starts_with("taskloom: "), "{}", ran.said());
 }
 
 // `schema export` prints the store's tags one a line, in tagma's syntax,
@@ -3232,8 +3363,12 @@ fn test_schema_export_prints_the_tags_one_a_line() {
         true,
         &["--project", "p", "manage", "schema", "export"],
     );
-    assert_eq!(ran.code, 0, "{}", ran.err);
-    assert_eq!(ran.out, format!("{}\n{}\n", tags[0], tags[1]));
+    assert_eq!(ran.code, 0, "{}", ran.said());
+    assert_eq!(
+        ran.out,
+        format!("{}\n{}\n", tags[0], tags[1]),
+        "the tags are tagma's to read back: text, whatever the format"
+    );
     assert_eq!(fake.schema_reads, [Some("p".to_string())]);
     let mut fake = Fake {
         exported: Some(Ok(tags.clone())),
@@ -3268,17 +3403,17 @@ fn test_schema_check_prints_tagmas_findings_and_fails_on_any() {
     assert_eq!(ran.code, 49);
     assert_eq!(ran.out, "inert-false\ttagma.permit:x=false\tfacet=permit\n");
     assert!(
-        ran.err
+        ran.said()
             .contains("tagma's check of the store's tag rules found 1"),
         "{}",
-        ran.err
+        ran.said()
     );
     let mut fake = Fake {
         checked: Some(Ok(vec![finding()])),
         ..Fake::default()
     };
     let ran = run_on(&mut fake, false, &["manage", "schema", "check"]);
-    let json: serde_json::Value = serde_json::from_str(&ran.out).unwrap();
+    let json = ran.value();
     assert_eq!(
         json,
         serde_json::json!([{
@@ -3293,7 +3428,7 @@ fn test_schema_check_prints_tagmas_findings_and_fails_on_any() {
         ..Fake::default()
     };
     let ran = run_on(&mut fake, true, &["manage", "schema", "check"]);
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert_eq!(ran.out, "The store's tag rules check clean.\n");
 }
 
@@ -3305,7 +3440,7 @@ fn test_schema_import_config_runs_the_import_and_prints_what_it_left() {
         ..Fake::default()
     };
     let ran = run_on(&mut fake, true, &["manage", "migrate", "schema"]);
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert_eq!(fake.imports_of_config, 1);
     assert_eq!(
         ran.out,
@@ -3339,12 +3474,12 @@ fn test_a_writes_warnings_are_on_stderr_in_text_and_in_the_json_document() {
         true,
         &["tasks", "tag", "add", "swift-amber", "x"],
     );
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert!(
-        ran.err
+        ran.said()
             .contains("warning: lang:en breaks the store's rule too-many-keys (namespace=lang)"),
         "{}",
-        ran.err
+        ran.said()
     );
     let mut fake = Fake {
         written: warned(),
@@ -3355,7 +3490,7 @@ fn test_a_writes_warnings_are_on_stderr_in_text_and_in_the_json_document() {
         false,
         &["tasks", "tag", "add", "swift-amber", "x"],
     );
-    let json: serde_json::Value = serde_json::from_str(&ran.out).unwrap();
+    let json = ran.value();
     assert_eq!(json["harp_id"], "swift-amber");
     assert_eq!(json["warnings"][0]["code"], "too-many-keys");
     assert_eq!(json["warnings"][0]["origin"], "existing");
@@ -3368,8 +3503,8 @@ fn test_a_writes_warnings_are_on_stderr_in_text_and_in_the_json_document() {
         false,
         &["tasks", "tag", "add", "swift-amber", "x"],
     );
-    let json: serde_json::Value = serde_json::from_str(&ran.out).unwrap();
-    assert!(json.get("warnings").is_none(), "{json}");
+    let json = ran.value();
+    assert_eq!(json["warnings"], serde_json::json!([]), "{json}");
 }
 
 // `--request-id <id>` on every write names the request's key, passed on
@@ -3416,7 +3551,7 @@ fn test_a_write_passes_its_request_id_on_as_given() {
         &["tasks", "set", "swift-amber", "--text", "New"],
     ] {
         let ran = run_on(&mut fake, true, args);
-        assert_eq!(ran.code, 0, "{args:?}: {}", ran.err);
+        assert_eq!(ran.code, 0, "{args:?}: {}", ran.said());
     }
     let added: Vec<_> = fake.added.iter().map(|t| t.request_id.as_deref()).collect();
     assert_eq!(added, [Some("r-1"), None]);
@@ -3446,7 +3581,7 @@ fn test_a_write_passes_its_request_id_on_as_given() {
             " ",
         ],
     );
-    assert_eq!(ran.code, 48, "{}", ran.err);
+    assert_eq!(ran.code, 48, "{}", ran.said());
     assert_eq!((fake.edits.len(), fake.moved.len()), (2, 2));
 }
 
@@ -3533,7 +3668,7 @@ fn test_schema_declare_sends_its_adds_and_removes_as_one_declaration() {
             "--yes",
         ],
     );
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert_eq!(
         fake.declares,
         [tasks_application::Declaration {
@@ -3542,10 +3677,15 @@ fn test_schema_declare_sends_its_adds_and_removes_as_one_declaration() {
             ..Default::default()
         }]
     );
-    let json: serde_json::Value = serde_json::from_str(&ran.out).unwrap();
+    let json = ran.value();
     assert_eq!(
         json,
-        serde_json::json!({"tags": ["tagma.keys-per-item:lang=1"], "changed": true})
+        serde_json::json!({
+            "tags": ["tagma.keys-per-item:lang=1"],
+            "changed": true,
+            "yes_ignored_by_dry_run": false,
+            "would_apply": [],
+        })
     );
 }
 
@@ -3562,7 +3702,7 @@ fn test_schema_init_previews_by_default_and_names_the_command_that_applies_it() 
             "manage", "schema", "init", "--area", "cli", "--area", "my docs",
         ],
     );
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert_eq!(
         fake.inits,
         [tasks_application::SchemaInit {
@@ -3572,11 +3712,11 @@ fn test_schema_init_previews_by_default_and_names_the_command_that_applies_it() 
         }]
     );
     assert!(
-        ran.err.contains(
+        ran.said().contains(
             "taskloom manage schema init --template general --area cli --area 'my docs' --yes"
         ),
         "{}",
-        ran.err
+        ran.said()
     );
 }
 
@@ -3599,13 +3739,13 @@ fn test_a_schema_declare_preview_prints_the_command_that_applies_it() {
             "my rule",
         ],
     );
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert!(
-        ran.err.contains(
+        ran.said().contains(
             "taskloom manage schema declare --add tagma.keys-per-item:lang=1 --remove 'my rule' --yes"
         ),
         "{}",
-        ran.err
+        ran.said()
     );
 }
 
@@ -3620,7 +3760,7 @@ fn test_schema_init_yes_applies_the_template_asked_for() {
         false,
         &["manage", "schema", "init", "--template", "ctxloom", "--yes"],
     );
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert_eq!(
         fake.inits,
         [tasks_application::SchemaInit {
@@ -3629,12 +3769,17 @@ fn test_schema_init_yes_applies_the_template_asked_for() {
             dry_run: false,
         }]
     );
-    let json: serde_json::Value = serde_json::from_str(&ran.out).unwrap();
+    let json = ran.value();
     assert_eq!(
         json,
-        serde_json::json!({"tags": ["tagma.keys-per-item:area=1"], "changed": true})
+        serde_json::json!({
+            "tags": ["tagma.keys-per-item:area=1"],
+            "changed": true,
+            "yes_ignored_by_dry_run": false,
+            "would_apply": [],
+        })
     );
-    assert_eq!(ran.err, "", "an applied init says nothing more");
+    assert_eq!(ran.said(), "", "an applied init says nothing more");
 }
 
 #[test]
@@ -3656,9 +3801,9 @@ fn test_schema_init_dry_run_wins_over_yes_and_says_what_it_would_do() {
             "--dry-run",
         ],
     );
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert!(fake.inits[0].dry_run);
-    let json: serde_json::Value = serde_json::from_str(&ran.out).unwrap();
+    let json = ran.value();
     assert_eq!(json["yes_ignored_by_dry_run"], true);
     assert_eq!(
         json["would_apply"],
@@ -3673,7 +3818,7 @@ fn test_schema_init_dry_run_wins_over_yes_and_says_what_it_would_do() {
         false,
         &["manage", "schema", "init", "--yes", "--dry-run"],
     );
-    let json: serde_json::Value = serde_json::from_str(&ran.out).unwrap();
+    let json = ran.value();
     assert_eq!(
         json["would_apply"],
         serde_json::json!(["declare the general tag set, area: open"])
@@ -3707,7 +3852,7 @@ fn test_schema_init_refuses_an_unknown_template_as_a_usage_error() {
         false,
         &["manage", "schema", "init", "--template", "nope"],
     );
-    assert_eq!(ran.code, 48, "{}", ran.err);
+    assert_eq!(ran.code, 48, "{}", ran.said());
     assert!(fake.inits.is_empty());
 }
 
@@ -3954,7 +4099,7 @@ fn test_import_asks_for_a_report_unless_yes_and_a_dry_run_beats_yes() {
         false,
         &["--project", "pinned", "tasks", "import", "brisk-tall-oak"],
     );
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert_eq!(
         fake.merges,
         [MergeRequest {
@@ -3964,13 +4109,20 @@ fn test_import_asks_for_a_report_unless_yes_and_a_dry_run_beats_yes() {
         }]
     );
     assert!(
-        ran.err
+        ran.said()
             .contains("taskloom tasks import brisk-tall-oak --yes"),
         "{}",
-        ran.err
+        ran.said()
     );
-    let doc: serde_json::Value = serde_json::from_str(&ran.out).unwrap();
-    assert_eq!(doc["applied"], false);
+    let doc = ran.value();
+    assert_eq!(doc.get("applied"), None, "the preview note says it");
+    let note = &ran.envelopes()[0]["notes"][0];
+    assert_eq!(note["code"], "taskloom-previewed");
+    assert_eq!(note["severity_text"], "INFO");
+    assert_eq!(
+        note["ext"]["args"]["apply_command"],
+        "taskloom tasks import brisk-tall-oak --yes"
+    );
     assert_eq!(doc["tasks_added"], 1);
     assert_eq!(doc["events_applied"], 2);
     assert_eq!(doc["tasks"][0]["outcome"], "added");
@@ -4000,14 +4152,14 @@ fn test_import_under_detailed_exitcode_is_17_when_a_report_would_change_and_16_w
         false,
         &["--detailed-exitcode", "tasks", "import", "brisk-tall-oak"],
     );
-    assert_eq!(ran.code, 17, "{}", ran.err);
+    assert_eq!(ran.code, 17, "{}", ran.said());
     fake.merging = Some(Ok(merging(false, &[("swift-amber", Outcome::Already, 0)])));
     let ran = run_on(
         &mut fake,
         false,
         &["--detailed-exitcode", "tasks", "import", "brisk-tall-oak"],
     );
-    assert_eq!(ran.code, 16, "{}", ran.err);
+    assert_eq!(ran.code, 16, "{}", ran.said());
 }
 
 #[test]
@@ -4027,20 +4179,18 @@ fn test_import_with_a_conflict_prints_the_report_then_is_refused_48() {
         false,
         &["tasks", "import", "brisk-tall-oak", "--yes"],
     );
-    assert_eq!(ran.code, 48, "{}", ran.err);
-    let doc: serde_json::Value = serde_json::from_str(&ran.out).unwrap();
+    assert_eq!(ran.code, 48, "{}", ran.said());
+    let doc = ran.value();
     assert_eq!(doc["tasks_conflicting"], 1);
     assert_eq!(
         doc["tasks"][0]["differs"],
         serde_json::json!(["status", "text"])
     );
-    let envelope: serde_json::Value =
-        serde_json::from_str(&ran.err[ran.err.find('{').unwrap()..]).unwrap();
-    assert_eq!(
-        envelope["code"],
-        CliError::ImportConflicts { count: 1 }.code()
-    );
-    assert_eq!(envelope["args"]["count"], 1);
+    // The report is one envelope, the refusal a second, with no value.
+    assert_eq!(ran.envelopes().len(), 2);
+    let error = ran.error();
+    assert_eq!(error["code"], CliError::ImportConflicts { count: 1 }.code());
+    assert_eq!(error["ext"]["args"]["count"], 1);
 }
 
 #[test]
@@ -4061,7 +4211,7 @@ fn test_import_in_text_says_the_counts_and_each_task_but_the_ones_already_there(
         true,
         &["tasks", "import", "brisk-tall-oak", "--yes"],
     );
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert!(
         ran.out.starts_with(
             "Imported from brisk-tall-oak: 1 added, 0 extended, 1 already there, 1 ahead"

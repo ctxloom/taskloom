@@ -390,6 +390,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 
 [[package]]
+name = "cli-output"
+version = "0.1.0"
+dependencies = [
+ "cli-support",
+ "coded-diagnostic",
+ "presentation",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cli-support"
 version = "0.2.0"
 source = "git+https://github.com/benjaminabbitt/rust-support?rev=c1b8e1b66bdb9edc1ceb097aecf27be5b01ea89a#c1b8e1b66bdb9edc1ceb097aecf27be5b01ea89a"
@@ -542,15 +553,6 @@ name = "deranged"
 version = "0.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
-
-[[package]]
-name = "diagnostic-json"
-version = "0.1.0"
-dependencies = [
- "coded-diagnostic",
- "presentation",
- "serde",
-]
 
 [[package]]
 name = "digest"
@@ -1700,9 +1702,9 @@ version = "0.1.0"
 dependencies = [
  "angzarr-embedded",
  "clap",
+ "cli-output",
  "cli-support",
  "coded-diagnostic",
- "diagnostic-json",
  "fluent-syntax",
  "plans-application",
  "presentation",
@@ -1831,9 +1833,9 @@ name = "project-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "cli-output",
  "cli-support",
  "coded-diagnostic",
- "diagnostic-json",
  "fluent-syntax",
  "presentation",
  "project-application",
@@ -2848,9 +2850,9 @@ version = "0.1.0"
 dependencies = [
  "angzarr-embedded",
  "clap",
+ "cli-output",
  "cli-support",
  "coded-diagnostic",
- "diagnostic-json",
  "fluent-syntax",
  "presentation",
  "serde",
@@ -2934,9 +2936,9 @@ dependencies = [
  "angzarr-embedded",
  "base64",
  "clap",
+ "cli-output",
  "cli-support",
  "coded-diagnostic",
- "diagnostic-json",
  "fluent-syntax",
  "os",
  "presentation",

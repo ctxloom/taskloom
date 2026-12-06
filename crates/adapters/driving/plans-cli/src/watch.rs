@@ -31,12 +31,13 @@ use std::io::Write;
 use std::pin::pin;
 use std::task::Poll;
 
-use cli_support::{Exit, ExitClass};
+use cli_output::{Output, View};
+use cli_support::{Exit, ExitClass, Failure};
 use plans_application::{changes, Change, Delta, Event, Plans, Snapshot};
-use presentation::Catalog;
+use presentation::{Catalog, Render};
 use serde_json::{json, Map, Value};
 
-use crate::{report, CliError, Settings};
+use crate::{CliError, Settings};
 
 /// When to look at the files again.
 pub trait Ticks {
@@ -95,10 +96,31 @@ enum Woken {
     Tick,
 }
 
-fn emit(out: &mut dyn Write, line: &Value) -> Result<(), CliError> {
-    presentation::write_json_line(out, line).map_err(|e| CliError::Output {
-        detail: e.to_string(),
-    })
+/// A line of the stream, the value of its envelope.
+struct Streamed<'a>(&'a Value);
+
+impl Render for Streamed<'_> {
+    fn json(&self) -> impl serde::Serialize + '_ {
+        self.0
+    }
+
+    /// Text is the stream's own line, raw.
+    fn text(&self, out: &mut dyn Write) -> std::io::Result<()> {
+        presentation::write_json_line(out, self.0)
+    }
+}
+
+impl View for Streamed<'_> {
+    const TYPE: &'static str = "taskloom.cli.v1.PlanEvent";
+}
+
+fn emit(out: &mut dyn Write, output: &Output<'_>, line: &Value) -> Result<(), CliError> {
+    output
+        .answer(out, &Streamed(line))
+        .and_then(|()| out.flush())
+        .map_err(|e| CliError::Output {
+            detail: e.to_string(),
+        })
 }
 
 /// Stream the plan files' changes to `out`, looking on each of `ticks`,
@@ -113,11 +135,13 @@ pub async fn run<P: Plans>(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Exit {
-    match stream(plans, ticks, stop, catalog, out).await {
+    let output = Output::new(settings.prog, settings.format, catalog).stream();
+    match stream(plans, ticks, stop, &output, out).await {
         Ok(()) => Exit::OK,
         Err(error) => {
-            let _ = report(&error, settings, catalog, err);
-            error.exit()
+            let exit = error.exit();
+            let _ = output.failed(&Failure::of(error), out, err);
+            exit
         }
     }
 }
@@ -126,12 +150,12 @@ async fn stream<P: Plans>(
     plans: &mut P,
     ticks: &mut impl Ticks,
     stop: impl Future<Output = ()>,
-    catalog: &Catalog,
+    output: &Output<'_>,
     out: &mut dyn Write,
 ) -> Result<(), CliError> {
     let failed = |error| CliError::WatchFailed { error };
     let mut emitted: Snapshot = plans.snapshot().map_err(failed)?;
-    emit(out, &priming())?;
+    emit(out, output, &priming())?;
     let mut seen = emitted.clone();
     let mut stop = pin!(stop);
     loop {
@@ -156,7 +180,7 @@ async fn stream<P: Plans>(
         }
         if seen != emitted {
             for change in changes(&emitted, &seen) {
-                emit(out, &line(&change, catalog))?;
+                emit(out, output, &line(&change, output.catalog()))?;
             }
             emitted = seen.clone();
         }

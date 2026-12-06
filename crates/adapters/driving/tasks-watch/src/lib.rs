@@ -1,20 +1,20 @@
 //! `taskloom tasks watch`: a project's task events as a stream, one line
-//! per event, resumable. In JSON (the machine format, JSON Lines) the
-//! lines are, each with `v`, the version of the line and cursor format:
+//! per event, resumable. In JSON (the machine format, JSON Lines) each line
+//! is an envelope (type `taskloom.cli.v1.TaskEvent`) whose value is one of:
 //!
-//! - `{"v":1,"event":"primed","kind":"tasks","project":P,"cursor":C}`,
+//! - `{"event":"primed","kind":"tasks","project":P,"cursor":C}`,
 //!   first, before any change: the cursor is the store's position now, or
 //!   the one asked for with `--since`;
-//! - `{"v":1,"event":"changed","project":P,"stream":S,"sequence":N,
+//! - `{"event":"changed","project":P,"stream":S,"sequence":N,
 //!   "harp_id":H,"task":{"text","status","tags","removed","notes"},
 //!   "cursor":C}` for each event of a task stream, the task as that event
 //!   leaves it, its notes every one it holds (`[]` for none), each as
 //!   `tasks show` writes it;
-//! - `{"v":1,"event":"expired","project":P,"stream":S,"cursor":C}` where a
+//! - `{"event":"expired","project":P,"stream":S,"cursor":C}` where a
 //!   purge (a prune's) closed a stream at or past the cursor's position on
 //!   it: the events it had not seen are deleted. It is reported once, and
 //!   the cursor continues after the purge's tombstone;
-//! - `{"v":1,"event":"heartbeat","project":P,"cursor":C}` after
+//! - `{"event":"heartbeat","project":P,"cursor":C}` after
 //!   `--heartbeat` quiet seconds (default 15, 0: none).
 //!
 //! The field names are a PROPOSAL pending owner review. A cursor on a line
@@ -32,7 +32,7 @@
 //! Windows Ctrl-C, Ctrl-Break or the console's close, logoff or shutdown,
 //! as its long help says; never its stdin closing, since a subscriber
 //! such as the VS Code extension starts it with stdin from /dev/null), or
-//! the watch fails. A failure is reported as every command's is: declined
+//! the watch fails; a failure ends the stream with a line whose `error` holds it, as every command's is: declined
 //! (48) where the cursor is invalid on its own content or the watch ran
 //! against state that forbids it (no such project), failed (32) where it
 //! broke.
@@ -43,13 +43,14 @@ mod error;
 use std::future::{poll_fn, Future};
 use std::io::{self, Write};
 
-use cli_support::{Exit, ExitClass};
+use cli_output::{Output, View};
+use cli_support::{Exit, ExitClass, Failure};
 use std::pin::pin;
 use std::task::Poll;
 use std::time::Duration;
 
 use clap::Subcommand;
-use presentation::{Catalog, Format};
+use presentation::{Catalog, Format, Render};
 use serde::Serialize;
 use tasks_application::{Found, Positions, WatchRequest, WatchService};
 use tasks_presentation::NoteJson;
@@ -94,7 +95,7 @@ pub fn long_about(flavor: os::Flavor) -> String {
 Long-lived: runs until interrupted {stops}; a closed stdin does not\n\
 stop it. A priming line at once, then one line per event with its stream,\n\
 sequence and the task as it is then, each carrying a cursor, e.g.\n\
-{{\"v\":1,\"event\":\"changed\",\"project\":\"swift-amber-falcon\",...,\"cursor\":\"eyJ2...\"}}.\n\
+{{\"event\":\"changed\",\"project\":\"swift-amber-falcon\",...,\"cursor\":\"eyJ2...\"}}.\n\
 Pass a line's cursor as --since to resume after it: the lines you missed are\n\
 replayed, none twice. Cursors are per stream, so no order across tasks is\n\
 promised. A stream pruned since is reported once as expired. A heartbeat\n\
@@ -176,7 +177,6 @@ impl Ticks for Interval {
 /// One JSON line of the stream.
 #[derive(Serialize)]
 struct Line<'a> {
-    v: u64,
     event: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     kind: Option<&'static str>,
@@ -205,7 +205,6 @@ struct TaskLine<'a> {
 impl<'a> Line<'a> {
     fn new(event: &'static str, project: &'a str, cursor: &'a str) -> Line<'a> {
         Line {
-            v: VERSION,
             event,
             kind: None,
             project,
@@ -218,22 +217,41 @@ impl<'a> Line<'a> {
     }
 }
 
+/// A line and the words it is in text: the envelope's value, or the line.
+struct Event<'a> {
+    line: &'a Line<'a>,
+    text: &'a str,
+}
+
+impl Render for Event<'_> {
+    fn json(&self) -> impl Serialize + '_ {
+        self.line
+    }
+
+    fn text(&self, out: &mut dyn Write) -> io::Result<()> {
+        writeln!(out, "{}", self.text)
+    }
+}
+
+impl View for Event<'_> {
+    const TYPE: &'static str = "taskloom.cli.v1.TaskEvent";
+}
+
 /// The stream's lines, in one format, to one writer.
 struct Lines<'a> {
-    format: Format,
+    output: &'a Output<'a>,
     project: &'a str,
     out: &'a mut dyn Write,
 }
 
 impl Lines<'_> {
     fn write(&mut self, line: &Line<'_>, text: &str) -> Result<(), WatchError> {
-        let written = match self.format {
-            Format::Text => writeln!(self.out, "{text}").and_then(|()| self.out.flush()),
-            _ => presentation::write_json_line(self.out, line),
-        };
-        written.map_err(|e| WatchError::Output {
-            detail: e.to_string(),
-        })
+        self.output
+            .answer(self.out, &Event { line, text })
+            .and_then(|()| self.out.flush())
+            .map_err(|e| WatchError::Output {
+                detail: e.to_string(),
+            })
     }
 
     fn primed(&mut self, cursor: &str) -> Result<(), WatchError> {
@@ -305,11 +323,13 @@ pub async fn run<W: WatchService>(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Exit {
-    match stream(service, settings, ticks, stop, out).await {
+    let output = Output::new(settings.prog, settings.format, catalog).stream();
+    match stream(service, settings, ticks, stop, &output, out).await {
         Ok(()) => Exit::OK,
         Err(error) => {
-            let _ = report(&error, settings, catalog, err);
-            error.exit()
+            let exit = error.exit();
+            let _ = output.failed(&Failure::of(error), out, err);
+            exit
         }
     }
 }
@@ -325,6 +345,7 @@ async fn stream<W: WatchService>(
     settings: &Settings,
     ticks: &mut impl Ticks,
     stop: impl Future<Output = ()>,
+    output: &Output<'_>,
     out: &mut dyn Write,
 ) -> Result<(), WatchError> {
     // Invalid on its own content is refused before any state is read.
@@ -350,7 +371,7 @@ async fn stream<W: WatchService>(
         None => service.heads(&watch).await.map_err(WatchError::App)?,
     };
     let mut lines = Lines {
-        format: settings.format,
+        output,
         project: &project,
         out,
     };
@@ -394,21 +415,6 @@ async fn stream<W: WatchService>(
             lines.heartbeat(&encode(&project, &positions))?;
             quiet = 0;
         }
-    }
-}
-
-/// `error` on stderr: its envelope in JSON; in text its catalog message
-/// after the program's name.
-fn report(
-    error: &WatchError,
-    settings: &Settings,
-    catalog: &Catalog,
-    err: &mut dyn Write,
-) -> io::Result<()> {
-    match settings.format {
-        Format::Text => writeln!(err, "{}: {}", settings.prog, catalog.message(error)),
-        // Format is non_exhaustive; JSON is the one other format here.
-        _ => presentation::write_json(err, &diagnostic_json::envelope(catalog, error)),
     }
 }
 

@@ -4,7 +4,8 @@
 use std::io::{self, Write};
 
 use clap::Args;
-use presentation::{Catalog, Format};
+use cli_output::Output;
+use presentation::Render;
 use tasks_application::{
     Declaration, ListQuery, Listing, NewNote, NewTask, NoteEdit, NoteRemoval, PermitChange,
     PermitService, Reach, SchemaInit, SchemaService, Scope, ShowQuery, TagChange, TaskService,
@@ -23,14 +24,13 @@ use crate::render::{
     Added, Changed, Checked, Counted, DeclaredView, Detailed, Exported, Linted, Listed, Noted,
     Permits, Previewed, Schema, Summed, Tagged, Taxonomy, Virtuals, YesIgnored,
 };
-use crate::{notify, output_failed, wrote, CliError, Notice, PROG};
+use crate::{output_failed, wrote, CliError, Notice, PROG};
 
 /// What every task command is handed besides its own arguments: the
-/// global flags, the format, the catalog and the session.
+/// global flags, the output (its format and catalog) and the session.
 pub(crate) struct Ctx<'a> {
     pub project: Option<String>,
-    pub format: Format,
-    pub catalog: &'a Catalog,
+    pub output: &'a Output<'a>,
     pub session: &'a str,
 }
 
@@ -86,14 +86,7 @@ pub(crate) async fn add(
         request_id: args.request_id,
     };
     let written = service.add(task).await.map_err(CliError::App)?;
-    wrote(
-        &written,
-        &Added(&written.task),
-        ctx.format,
-        ctx.catalog,
-        out,
-        err,
-    )
+    wrote(&written, &Added(&written.task), ctx.output, out, err)
 }
 
 #[derive(Args, Debug)]
@@ -143,14 +136,7 @@ pub(crate) async fn set(
     let written = tasks_application::set_task(service, change)
         .await
         .map_err(CliError::App)?;
-    wrote(
-        &written,
-        &Added(&written.task),
-        ctx.format,
-        ctx.catalog,
-        out,
-        err,
-    )
+    wrote(&written, &Added(&written.task), ctx.output, out, err)
 }
 
 #[derive(Args, Debug)]
@@ -187,7 +173,7 @@ pub(crate) async fn tag(
     };
     let written = service.tag(change).await.map_err(CliError::App)?;
     let view = Tagged(&written.task, &written.shown);
-    wrote(&written, &view, ctx.format, ctx.catalog, out, err)
+    wrote(&written, &view, ctx.output, out, err)
 }
 
 #[derive(Args, Debug)]
@@ -307,7 +293,7 @@ fn noted(
         id,
         removed,
     };
-    wrote(written, &view, ctx.format, ctx.catalog, out, err)
+    wrote(written, &view, ctx.output, out, err)
 }
 
 #[derive(Args, Debug)]
@@ -379,13 +365,13 @@ pub(crate) async fn list(
         sort: args.sort,
     };
     let listing = service.list(query).await.map_err(CliError::App)?;
-    listing_notices(&listing, ctx.catalog, err)
+    listing_notices(&listing, ctx.output, err)
         .and_then(|()| {
             let view = Listed {
                 listing: &listing,
                 compact: args.compact,
             };
-            presentation::render(out, ctx.format, &view)
+            ctx.output.answer(out, &view)
         })
         .map_err(output_failed)
 }
@@ -411,8 +397,8 @@ pub(crate) async fn show(
     };
     let details = service.show(query).await.map_err(CliError::App)?;
     let view = Detailed { details: &details };
-    read_in(&details.reach, ctx.catalog, err)
-        .and_then(|()| presentation::render(out, ctx.format, &view))
+    read_in(&details.reach, ctx.output, err)
+        .and_then(|()| ctx.output.answer(out, &view))
         .map_err(output_failed)
 }
 
@@ -488,7 +474,7 @@ pub(crate) async fn permit(
         permitted: &permitted,
         revoked: false,
     };
-    presentation::render(out, ctx.format, &view).map_err(output_failed)
+    ctx.output.answer(out, &view).map_err(output_failed)
 }
 
 /// Remove `args.permit`, or report that it would be: in text, `revoked
@@ -513,22 +499,24 @@ pub(crate) async fn revoke(
         permitted: &permitted,
         revoked: true,
     };
-    presentation::render(out, ctx.format, &Previewed(&view, !applies, ignored))
+    previewed(applies, &command, ctx.output, err)?;
+    ctx.output
+        .answer(out, &Previewed(&view, !applies, ignored))
         .map_err(output_failed)?;
-    previewed(applies, command, ctx.catalog, err)?;
     Ok(apply.exit_after(permitted.changed))
 }
 
-/// After a preview, say on stderr that nothing changed and what applies it.
+/// Before a preview's answer, say as a note that nothing changed and what
+/// applies it.
 fn previewed(
     applies: bool,
-    command: String,
-    catalog: &Catalog,
+    command: &str,
+    output: &Output<'_>,
     err: &mut dyn Write,
 ) -> Result<(), CliError> {
     match applies {
         true => Ok(()),
-        false => notify(&Notice::Preview { command }, catalog, err).map_err(output_failed),
+        false => output.previewed(command, err).map_err(output_failed),
     }
 }
 
@@ -541,14 +529,16 @@ pub(crate) async fn permits(
     out: &mut dyn Write,
 ) -> Result<(), CliError> {
     let list = service.permits().await.map_err(CliError::App)?;
-    presentation::render(out, ctx.format, &Permits(&list)).map_err(output_failed)
+    ctx.output
+        .answer(out, &Permits(&list))
+        .map_err(output_failed)
 }
 
 /// List the virtual tags: in text a line each (`taskloom:<name>`, its
 /// type, its meaning); in JSON an array of `{tag, name, type, meaning}`.
 /// They are the same in every project, so no store is read.
 pub(crate) fn virtual_tags(ctx: Ctx<'_>, out: &mut dyn Write) -> Result<(), CliError> {
-    presentation::render(out, ctx.format, &Virtuals).map_err(output_failed)
+    ctx.output.answer(out, &Virtuals).map_err(output_failed)
 }
 
 /// What `manage schema` does besides its vocabulary groups.
@@ -631,11 +621,12 @@ pub(crate) async fn schema(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<Exit, CliError> {
-    let format = ctx.format;
+    let output = ctx.output;
     match command {
         SchemaCommand::Show => {
             let schema = service.tag_schema().await.map_err(CliError::App)?;
-            presentation::render(out, format, &Schema(&schema))
+            output
+                .answer(out, &Schema(&schema))
                 .map(|()| Exit::OK)
                 .map_err(output_failed)
         }
@@ -646,7 +637,8 @@ pub(crate) async fn schema(
                 .schema_export(ctx.project)
                 .await
                 .map_err(CliError::App)?;
-            presentation::render(out, Format::Text, &Exported(&tags))
+            Exported(&tags)
+                .text(out)
                 .map(|()| Exit::OK)
                 .map_err(output_failed)
         }
@@ -655,7 +647,9 @@ pub(crate) async fn schema(
                 .schema_check(ctx.project)
                 .await
                 .map_err(CliError::App)?;
-            presentation::render(out, format, &Checked(&findings)).map_err(output_failed)?;
+            output
+                .answer(out, &Checked(&findings))
+                .map_err(output_failed)?;
             match findings.len() {
                 0 => Ok(Exit::OK),
                 count => Err(CliError::SchemaFindings { count }),
@@ -694,9 +688,10 @@ async fn declare_rules(
     };
     let declared = service.declare(declaration).await.map_err(CliError::App)?;
     let view = DeclaredView(&declared);
-    presentation::render(out, ctx.format, &Previewed(&view, !applies, ignored))
+    previewed(applies, &command, ctx.output, err)?;
+    ctx.output
+        .answer(out, &Previewed(&view, !applies, ignored))
         .map_err(output_failed)?;
-    previewed(applies, command, ctx.catalog, err)?;
     Ok(apply.exit_after(declared.changed))
 }
 
@@ -720,9 +715,10 @@ async fn init_schema(
     };
     let declared = service.schema_init(request).await.map_err(CliError::App)?;
     let view = DeclaredView(&declared);
-    presentation::render(out, ctx.format, &Previewed(&view, !applies, ignored))
+    previewed(applies, &command, ctx.output, err)?;
+    ctx.output
+        .answer(out, &Previewed(&view, !applies, ignored))
         .map_err(output_failed)?;
-    previewed(applies, command, ctx.catalog, err)?;
     Ok(apply.exit_after(declared.changed))
 }
 
@@ -772,7 +768,9 @@ pub(crate) async fn import_config(
     out: &mut dyn Write,
 ) -> Result<(), CliError> {
     let declared = service.import_config().await.map_err(CliError::App)?;
-    presentation::render(out, ctx.format, &DeclaredView(&declared)).map_err(output_failed)
+    ctx.output
+        .answer(out, &DeclaredView(&declared))
+        .map_err(output_failed)
 }
 
 /// The scope of a read that takes no filter: the work root's project, or
@@ -789,10 +787,10 @@ pub(crate) async fn summary(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<(), CliError> {
-    let (format, catalog) = (ctx.format, ctx.catalog);
+    let output = ctx.output;
     let summary = service.summary(scope(ctx)).await.map_err(CliError::App)?;
-    reached(&summary.reach, catalog, err)
-        .and_then(|()| presentation::render(out, format, &Summed(&summary)))
+    reached(&summary.reach, output, err)
+        .and_then(|()| output.answer(out, &Summed(&summary)))
         .map_err(output_failed)
 }
 
@@ -802,16 +800,16 @@ pub(crate) async fn statuses(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<(), CliError> {
-    let (format, catalog) = (ctx.format, ctx.catalog);
+    let output = ctx.output;
     let statuses = service.statuses(scope(ctx)).await.map_err(CliError::App)?;
     // With no project the defaults are still the answer: only a read of
     // every project for want of one is worth saying.
     let noticed = match statuses.reach {
-        Reach::Every { .. } => reached(&statuses.reach, catalog, err),
+        Reach::Every { .. } => reached(&statuses.reach, output, err),
         Reach::Project(_) | Reach::NoProject => Ok(()),
     };
     noticed
-        .and_then(|()| presentation::render(out, format, &Taxonomy(&statuses)))
+        .and_then(|()| output.answer(out, &Taxonomy(&statuses)))
         .map_err(output_failed)
 }
 
@@ -845,8 +843,8 @@ pub(crate) async fn tags(
         ..ListQuery::default()
     };
     let vocabulary = service.tags(query).await.map_err(CliError::App)?;
-    reached(&vocabulary.reach, ctx.catalog, err)
-        .and_then(|()| presentation::render(out, ctx.format, &Counted(&vocabulary)))
+    reached(&vocabulary.reach, ctx.output, err)
+        .and_then(|()| ctx.output.answer(out, &Counted(&vocabulary)))
         .map_err(output_failed)
 }
 
@@ -858,14 +856,14 @@ pub(crate) async fn check(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<(), CliError> {
-    let (format, catalog) = (ctx.format, ctx.catalog);
+    let output = ctx.output;
     let report = service.lint(scope(ctx)).await.map_err(CliError::App)?;
     let view = Linted {
         report: &report,
-        catalog,
+        output,
     };
-    reached(&report.reach, catalog, err)
-        .and_then(|()| presentation::render(out, format, &view))
+    reached(&report.reach, output, err)
+        .and_then(|()| output.answer(out, &view))
         .map_err(output_failed)?;
     if report.checked_targets == 0 {
         return Err(CliError::LintCheckedNothing);
@@ -915,12 +913,14 @@ pub(crate) async fn prune(
         tag_query: args.tag_query,
         apply: args.apply.applies(),
     };
-    let (format, catalog) = (ctx.format, ctx.catalog);
+    let output = ctx.output;
     let pruning = service.prune(request).await.map_err(CliError::App)?;
     if pruning.project.is_none() {
-        notify(&Notice::NothingToPrune, catalog, err).map_err(output_failed)?;
+        output
+            .notice(&Notice::NothingToPrune, err)
+            .map_err(output_failed)?;
     }
-    dead_lettered(&pruning.dead_letters, err).map_err(output_failed)?;
+    dead_lettered(&pruning.dead_letters, output, err).map_err(output_failed)?;
     let report = PruneReport(&pruning);
     let ignored = apply_args.ignored(|| {
         pruning
@@ -934,44 +934,39 @@ pub(crate) async fn prune(
             })
             .collect()
     });
+    let exit = apply_args.exit_after(!pruning.pruned.is_empty());
+    if !pruning.applied && !pruning.pruned.is_empty() {
+        output.previewed(&apply, err).map_err(output_failed)?;
+    }
     match ignored {
-        Some(ignored) => {
-            presentation::render(out, format, &Previewed(&report, true, Some(ignored)))
-        }
-        None => presentation::render(out, format, &report),
+        Some(ignored) => output.answer(out, &Previewed(&report, true, Some(ignored))),
+        None => output.answer(out, &report),
     }
     .map_err(output_failed)?;
-    let exit = apply_args.exit_after(!pruning.pruned.is_empty());
-    if pruning.applied || pruning.pruned.is_empty() {
-        return Ok(exit);
-    }
-    let report_only = Notice::ReportOnly { command: apply };
-    notify(&report_only, catalog, err).map_err(output_failed)?;
     Ok(exit)
 }
 
 /// Say on stderr which project a read was in: the one here, by name, or
 /// why it was not.
-pub(crate) fn read_in(reach: &Reach, catalog: &Catalog, err: &mut dyn Write) -> io::Result<()> {
+pub(crate) fn read_in(reach: &Reach, output: &Output<'_>, err: &mut dyn Write) -> io::Result<()> {
     match reach {
-        Reach::Project(project) => notify(&Notice::project(project), catalog, err),
-        Reach::NoProject | Reach::Every { .. } => reached(reach, catalog, err),
+        Reach::Project(project) => output.notice(&Notice::project(project), err),
+        Reach::NoProject | Reach::Every { .. } => reached(reach, output, err),
     }
 }
 
 /// Say on stderr where a read went when it is not the project here: no
 /// project, or every project for want of one.
-pub(crate) fn reached(reach: &Reach, catalog: &Catalog, err: &mut dyn Write) -> io::Result<()> {
+pub(crate) fn reached(reach: &Reach, output: &Output<'_>, err: &mut dyn Write) -> io::Result<()> {
     match reach {
-        Reach::NoProject => notify(&Notice::NoProject, catalog, err),
+        Reach::NoProject => output.notice(&Notice::NoProject, err),
         Reach::Every {
             fallback: Some(directory),
             ..
-        } => notify(
+        } => output.notice(
             &Notice::EveryProject {
                 directory: directory.clone(),
             },
-            catalog,
             err,
         ),
         Reach::Project(_) | Reach::Every { fallback: None, .. } => Ok(()),
@@ -981,10 +976,10 @@ pub(crate) fn reached(reach: &Reach, catalog: &Catalog, err: &mut dyn Write) -> 
 /// Where the listing was read, if not here; why its ranking by priority
 /// means little; what the default view hid of a search's matches; and
 /// what the limit left out.
-fn listing_notices(listing: &Listing, catalog: &Catalog, err: &mut dyn Write) -> io::Result<()> {
-    reached(&listing.reach, catalog, err)?;
+fn listing_notices(listing: &Listing, output: &Output<'_>, err: &mut dyn Write) -> io::Result<()> {
+    reached(&listing.reach, output, err)?;
     for note in &listing.priority_notes {
-        notify(note, catalog, err)?;
+        output.notice(note, err)?;
     }
     let hidden = listing.hidden;
     if listing.searched && hidden.total() > 0 {
@@ -993,13 +988,13 @@ fn listing_notices(listing: &Listing, catalog: &Catalog, err: &mut dyn Write) ->
             completed: hidden.completed,
             deferred: hidden.deferred,
         };
-        notify(&notice, catalog, err)?;
+        output.notice(&notice, err)?;
     }
     if listing.omitted > 0 {
         let notice = Notice::Omitted {
             omitted: listing.omitted,
         };
-        notify(&notice, catalog, err)?;
+        output.notice(&notice, err)?;
     }
     Ok(())
 }

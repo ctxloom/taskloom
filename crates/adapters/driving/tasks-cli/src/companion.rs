@@ -7,6 +7,7 @@
 use std::io::{self, Write};
 use std::str::FromStr;
 
+use cli_output::View;
 use presentation::{Format, Render, UnknownFormat};
 use serde::Serialize;
 
@@ -60,6 +61,10 @@ impl Render for VersionJson<'_> {
     fn text(&self, out: &mut dyn Write) -> io::Result<()> {
         writeln!(out, "{}", self.version)
     }
+}
+
+impl View for VersionJson<'_> {
+    const TYPE: &'static str = "taskloom.cli.v1.Version";
 }
 
 /// Print the loadout, unless another format than yaml was asked for (a

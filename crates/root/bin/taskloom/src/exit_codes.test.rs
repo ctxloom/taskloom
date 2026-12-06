@@ -10,7 +10,7 @@ use super::{project_with_store, Env, Jq, Ran, NEWER_THAN_THE_BUILD};
 const SESSION: &str = "exit-codes-harp";
 
 fn exits(ran: &Ran, code: i32, what: &str) {
-    assert_eq!(ran.code, code, "{what}: {}{}", ran.stdout, ran.stderr);
+    assert_eq!(ran.code, code, "{what}: {}{}", ran.stdout, ran.said());
 }
 
 #[test]

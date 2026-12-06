@@ -10,11 +10,13 @@
 //! mounts these into its own, beside whatever else it carries, and
 //! [`parse`] answers help and usage errors as the task commands do, and
 //! refuses the removed spellings ([`removed`]). Text on a terminal, JSON
-//! otherwise, unless `--format` says; stdout holds the answer alone (one
-//! JSON document), and notices, such as the project a write went to, go to
-//! stderr. Exit 0; 1 when the command ran against state and the answer was
-//! negative (no such task, a `check` finding), with the error on stderr:
-//! its catalog message in text, its envelope in JSON; 2 when the request
+//! otherwise, unless `--format` says. In text the answer is on stdout and
+//! notices, such as the project a write went to, go to stderr. In JSON
+//! everything is on stdout, as the family's envelope: the answer is its
+//! `value`, the notices its `notes` and a failure its `error`, with no
+//! value. Exit 0; 1 when the command ran against state and the answer was
+//! negative (no such task, a `check` finding), with the error on stderr in
+//! text and in the envelope's `error` in JSON; 2 when the request
 //! is invalid on its own content (bad arguments, a tag no permit admits,
 //! a removed command).
 
@@ -33,10 +35,10 @@ use std::ffi::OsString;
 use std::io::{self, Write};
 
 use clap::{Args, Parser, Subcommand};
+use cli_output::{Output, View};
 use cli_support::{
-    detailed_exitcode_arg, exit_statuses, usage_exit, Exit, ExitClass, ExitStatuses,
+    detailed_exitcode_arg, exit_statuses, usage_exit, Exit, ExitClass, ExitStatuses, Failure,
 };
-use coded_diagnostic::Diagnostic;
 use presentation::{Catalog, CatalogError, Format, Render, Source, UnknownFormat};
 /// What a service serves beyond the always-there verbs: the prune verb in
 /// the `purge` flavour, nothing in the default one.
@@ -272,6 +274,7 @@ impl Globals {
         &self,
         context: &Context,
         catalog: &Catalog,
+        out: &mut dyn Write,
         err: &mut dyn Write,
     ) -> Result<Format, Exit> {
         let asked = match self.format {
@@ -279,7 +282,8 @@ impl Globals {
                 let refused = CliError::Format(UnknownFormat {
                     value: "yaml".to_string(),
                 });
-                return Err(finish(Err(refused), self.fallback(context), catalog, err));
+                let output = Output::new(PROG, self.fallback(context), catalog);
+                return Err(finish(Err(refused), &output, out, err));
             }
             Some(Asked::Format(format)) => Some(format),
             None => None,
@@ -289,6 +293,10 @@ impl Globals {
 
     /// The format an error is reported in when `--format` gave none: JSON
     /// off a terminal.
+    pub fn reporting_format(&self, context: &Context) -> Format {
+        self.fallback(context)
+    }
+
     fn fallback(&self, context: &Context) -> Format {
         Format::choose(false, None, context.stdout_is_terminal)
     }
@@ -338,8 +346,10 @@ pub fn parse<P: Parser>(
 ) -> Result<(P, ExitStatuses), u8> {
     let args: Vec<OsString> = args.into_iter().collect();
     if let Some(refusal) = removed(&args) {
-        let _ = report(&refusal, asked_format(&args, context), catalog, err);
-        return Err(ExitStatuses::new(asked_detailed(&args)).code(refusal.exit()));
+        let output = Output::new(PROG, asked_format(&args, context), catalog);
+        let exit = refusal.exit();
+        let _ = report(refusal, &output, out, err);
+        return Err(ExitStatuses::new(asked_detailed(&args)).code(exit));
     }
     let command = without_help_command(
         P::command()
@@ -375,7 +385,8 @@ pub fn parse<P: Parser>(
                 let usage = CliError::Usage {
                     detail: e.render().to_string(),
                 };
-                let _ = report(&usage, asked_format(&args, context), catalog, err);
+                let output = Output::new(PROG, asked_format(&args, context), catalog);
+                let _ = report(usage, &output, out, err);
                 usage_exit(&e)
             }
         };
@@ -489,16 +500,17 @@ where
     if let Command::Loadout = command {
         // Printed in its own format.
         let printed = companion::loadout(globals.format, out);
-        return finish(printed, globals.fallback(context), catalog, err);
+        let output = Output::new(PROG, globals.fallback(context), catalog);
+        return finish(printed, &output, out, err);
     }
-    let format = match globals.format(context, catalog, err) {
+    let format = match globals.format(context, catalog, out, err) {
         Ok(format) => format,
         Err(code) => return code,
     };
+    let output = Output::new(PROG, format, catalog);
     let ctx = commands::Ctx {
         project: globals.project,
-        format,
-        catalog,
+        output: &output,
         session: &context.session,
     };
     let result = match command {
@@ -550,11 +562,11 @@ where
             Vocabulary::Virtual(VirtualCommand::List) => done(commands::virtual_tags(ctx, out)),
         },
         Command::ImportConfig => done(commands::import_config(ctx, service, out).await),
-        Command::Version => done(version(context, format, out)),
+        Command::Version => done(version(context, &output, out)),
         // Answered above: it has its own format.
         Command::Loadout => Ok(Exit::OK),
     };
-    finish_with(result, format, catalog, err)
+    finish_with(result, &output, out, err)
 }
 
 /// A command that ends well, ends ok.
@@ -562,23 +574,23 @@ fn done(result: Result<(), CliError>) -> Result<Exit, CliError> {
     result.map(|()| Exit::OK)
 }
 
-/// The exit of `result`, its error reported in `format`, after any dead
-/// letters the use case that failed carries.
+/// The exit of `result`, its error reported through `output`, after any
+/// dead letters the use case that failed carries.
 pub(crate) fn finish(
     result: Result<(), CliError>,
-    format: Format,
-    catalog: &Catalog,
+    output: &Output<'_>,
+    out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Exit {
-    finish_with(done(result), format, catalog, err)
+    finish_with(done(result), output, out, err)
 }
 
 /// [`finish`], for a command that ends well with an exit of its own (a
 /// preview that would change something).
 pub(crate) fn finish_with(
     result: Result<Exit, CliError>,
-    format: Format,
-    catalog: &Catalog,
+    output: &Output<'_>,
+    out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Exit {
     match result {
@@ -586,97 +598,129 @@ pub(crate) fn finish_with(
         Err(error) => {
             // A failed use case's dead letters are said before its error.
             if let CliError::App(failed) = &error {
-                let _ = dead_lettered(failed.dead_letters(), err);
+                let _ = dead_lettered(failed.dead_letters(), output, err);
             }
-            let _ = report(&error, format, catalog, err);
-            error.exit()
+            let exit = error.exit();
+            let _ = report(error, output, out, err);
+            exit
         }
     }
 }
 
-/// `error` on stderr: its envelope in JSON; in text its catalog message
-/// after the program's name, or a usage error as clap words it.
-fn report(
-    error: &CliError,
+/// A failure of the binary's own, after its command line was parsed (the
+/// wiring that could not be built, a store that would not close), said as
+/// every command's is: on stderr in text, in JSON the envelope on stdout.
+pub fn fail(
+    cause: impl coded_diagnostic::Diagnostic + 'static,
+    exit: Exit,
     format: Format,
     catalog: &Catalog,
+) {
+    let output = Output::new(PROG, format, catalog);
+    let failure = Failure::new(cause, exit);
+    let _ = output.failed(&failure, &mut io::stdout().lock(), &mut io::stderr().lock());
+}
+
+/// `error`, the command's failure: in text on stderr, its catalog message
+/// after the program's name (a usage error as clap words it); otherwise
+/// the envelope that carries it as its `error`.
+fn report(
+    error: CliError,
+    output: &Output<'_>,
+    out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> io::Result<()> {
-    match (format, error) {
-        (Format::Text, CliError::Usage { .. }) => write!(err, "{}", catalog.message(error)),
-        (Format::Text, _) => writeln!(err, "{PROG}: {}", catalog.message(error)),
-        (_, _) => presentation::write_json(err, &diagnostic_json::envelope(catalog, error)),
+    match (output.format(), &error) {
+        (Format::Text, CliError::Usage { .. }) => {
+            write!(err, "{}", output.catalog().message(&error))
+        }
+        _ => output.failed(&Failure::of(error), out, err),
     }
 }
 
-/// `notice` on stderr, after the program's name.
-pub(crate) fn notify(
-    notice: &dyn Diagnostic,
-    catalog: &Catalog,
-    err: &mut dyn Write,
-) -> io::Result<()> {
-    writeln!(err, "{PROG}: {}", catalog.message(notice))
-}
-
-/// Say each dead letter the kernel wrote on stderr, as its line
+/// Say each dead letter the kernel wrote, as its line
 /// ([`dead_letter_line`]: keys and values, never English): almost
 /// certainly a bug, so never left unsaid.
-pub(crate) fn dead_lettered(letters: &[DeadLetter], err: &mut dyn Write) -> io::Result<()> {
-    letters
-        .iter()
-        .try_for_each(|letter| writeln!(err, "{PROG}: {}", dead_letter_line(&letter.letter)))
+pub(crate) fn dead_lettered(
+    letters: &[DeadLetter],
+    output: &Output<'_>,
+    err: &mut dyn Write,
+) -> io::Result<()> {
+    letters.iter().try_for_each(|letter| {
+        let line = dead_letter_line(&letter.letter);
+        output.notice(&Notice::DeadLetter { line }, err)
+    })
 }
 
-/// Name the project on stderr, and any dead letter, then render the task.
-/// What the store's rules found already wrong with it (tagma's `Existing`
-/// findings, which never refuse a write) is said too: on stderr, one a
-/// line, as every notice is; and in JSON in the document as well, as
-/// `warnings`, tagma's §13 shape.
-pub(crate) fn wrote(
+/// Name the project, and any dead letter, then render the task. What the
+/// store's rules found already wrong with it (tagma's `Existing` findings,
+/// which never refuse a write) is said too, one a line, as every notice is;
+/// and in JSON in the value as well, as `warnings` (`[]` for none), tagma's
+/// §13 shape.
+pub(crate) fn wrote<V: View>(
     written: &Written,
-    view: &impl Render,
-    format: Format,
-    catalog: &Catalog,
+    view: &V,
+    output: &Output<'_>,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<(), CliError> {
-    notify(&Notice::project(&written.project), catalog, err)
-        .and_then(|()| dead_lettered(&written.dead_letters, err))
+    output
+        .notice(&Notice::project(&written.project), err)
+        .and_then(|()| dead_lettered(&written.dead_letters, output, err))
         .and_then(|()| {
             written
                 .warnings()
                 .iter()
-                .try_for_each(|w| notify(&RuleWarning(w.clone()), catalog, err))
+                .try_for_each(|w| output.notice(&RuleWarning(w.clone()), err))
         })
-        .and_then(|()| match (format, written.warnings().is_empty()) {
-            (Format::Json, false) => {
-                let doc = Warned {
-                    doc: view.json(),
-                    warnings: tasks_presentation::FindingJson::all(written.warnings()),
-                };
-                presentation::write_json(out, &doc)
-            }
-            _ => presentation::render(out, format, view),
+        .and_then(|()| {
+            let warned = Warned {
+                view,
+                warnings: tasks_presentation::FindingJson::all(written.warnings()),
+            };
+            output.answer(out, &warned)
         })
         .map_err(output_failed)
 }
 
 /// A written task's document with the warnings beside its fields.
-#[derive(serde::Serialize)]
-struct Warned<T: serde::Serialize> {
-    #[serde(flatten)]
-    doc: T,
+struct Warned<'a, V> {
+    view: &'a V,
     warnings: Vec<tasks_presentation::FindingJson>,
 }
 
+#[derive(serde::Serialize)]
+struct WarnedJson<'a, T: serde::Serialize> {
+    #[serde(flatten)]
+    doc: T,
+    warnings: &'a [tasks_presentation::FindingJson],
+}
+
+impl<V: View> Render for Warned<'_, V> {
+    fn json(&self) -> impl serde::Serialize + '_ {
+        WarnedJson {
+            doc: self.view.json(),
+            warnings: &self.warnings,
+        }
+    }
+
+    fn text(&self, out: &mut dyn Write) -> io::Result<()> {
+        self.view.text(out)
+    }
+}
+
+impl<V: View> View for Warned<'_, V> {
+    const TYPE: &'static str = V::TYPE;
+}
+
 /// The version, as ctxloom's boot probe reads it.
-fn version(context: &Context, format: Format, out: &mut dyn Write) -> Result<(), CliError> {
+fn version(context: &Context, output: &Output<'_>, out: &mut dyn Write) -> Result<(), CliError> {
     let version = VersionJson {
         name: PROG,
         version: &context.version,
         lock_protocol: context.lock_protocol,
     };
-    presentation::render(out, format, &version).map_err(output_failed)
+    output.answer(out, &version).map_err(output_failed)
 }
 
 pub(crate) fn output_failed(error: io::Error) -> CliError {

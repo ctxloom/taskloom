@@ -131,8 +131,7 @@ first, closes it, then opens the target. Nothing in the source is touched.
 
 `--format json`, one document (prune's style):
 
-    {"applied": false,
-     "source": {"project_id": "...", "store": "..."},
+    {"source": {"project_id": "...", "store": "..."},
      "target": {"project_id": "..."},
      "tasks_added": 3, "tasks_extended": 1, "tasks_already": 0,
      "tasks_ahead": 0, "tasks_removed": 0, "tasks_conflicting": 0,

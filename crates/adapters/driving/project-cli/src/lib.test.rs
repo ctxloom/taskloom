@@ -119,8 +119,15 @@ const STORE: (&str, &str) = (
     "fake-store-damaged = from the catalog: { $first } (+{ $more })\n",
 );
 
+/// The program's own message of a preview's note.
+const PROGRAM: (&str, &str) = (
+    "taskloom",
+    "taskloom-previewed = changed nothing; to apply exactly this, run { $apply_command }\n",
+);
+
 fn catalog() -> Catalog {
-    Catalog::en_us(&[project_application::EN_US, super::EN_US, STORE]).expect("the catalog loads")
+    Catalog::en_us(&[project_application::EN_US, super::EN_US, STORE, PROGRAM])
+        .expect("the catalog loads")
 }
 
 fn damage() -> Report {
@@ -165,9 +172,31 @@ fn ran(args: &[&str], json: bool, projects: &mut Projects<Fake, FakeCheck>) -> R
     }
 }
 
+/// The envelope the command printed on stdout, its stderr empty.
+fn envelope(ran: &Ran) -> Value {
+    assert_eq!(ran.err, "", "everything is on stdout under json");
+    serde_json::from_str(&ran.out).expect("one JSON document")
+}
+
+/// The value of the answer the command printed, in an envelope with no
+/// error.
 fn document(ran: &Ran) -> Value {
     assert_eq!(ran.code, 0, "{}", ran.err);
-    serde_json::from_str(&ran.out).expect("one JSON document")
+    let envelope = envelope(ran);
+    assert_eq!(envelope["tidemark"], 1);
+    assert_eq!(envelope["source"], "taskloom");
+    assert_eq!(envelope["error"], Value::Null);
+    envelope["value"].clone()
+}
+
+/// The codes of the notes of the envelope the command printed.
+fn note_codes(ran: &Ran) -> Vec<String> {
+    envelope(ran)["notes"]
+        .as_array()
+        .expect("notes")
+        .iter()
+        .map(|note| note["code"].as_str().expect("a code").to_string())
+        .collect()
 }
 
 #[test]
@@ -303,7 +332,6 @@ fn test_heal_reports_and_changes_only_with_yes() {
     assert_eq!(
         document(&would),
         json!({
-            "applied": false,
             "changes": [
                 {"kind": "register", "project_id": "m", "path": "/w"},
                 {"kind": "unregister", "project_id": "a", "path": "/w"},
@@ -311,6 +339,13 @@ fn test_heal_reports_and_changes_only_with_yes() {
             "unresolved": [],
             "previous": null,
         })
+    );
+    assert_eq!(note_codes(&would), ["taskloom-previewed"]);
+    let preview = envelope(&would)["notes"][0].clone();
+    assert_eq!(preview["severity_text"], "INFO");
+    assert_eq!(
+        preview["ext"]["args"]["apply_command"],
+        "taskloom manage doctor heal --yes"
     );
     let made = ran(&["doctor", "heal", "--yes"], false, &mut projects);
     assert_eq!(made.code, 0);
@@ -325,19 +360,18 @@ fn test_heal_reports_and_changes_only_with_yes() {
 fn test_heal_reports_damage_from_the_catalog_in_one_document_or_a_line() {
     let mut projects = checked(Checked::Damaged(damage()));
     let found = ran(&["doctor", "heal"], true, &mut projects);
+    let unresolved = &document(&found)["unresolved"];
+    assert_eq!(unresolved[0]["kind"], "damaged");
+    assert_eq!(unresolved[0]["project_id"], "m");
+    assert_eq!(unresolved[0]["database"], database("m/state.db"));
+    let damage = &unresolved[0]["damage"];
+    assert_eq!(damage["code"], "fake-store-damaged");
     assert_eq!(
-        document(&found)["unresolved"],
-        json!([{
-            "kind": "damaged",
-            "project_id": "m",
-            "database": database("m/state.db"),
-            "damage": {
-                "code": "fake-store-damaged",
-                "args": {"first": "row 2 missing from index i", "more": 1},
-                "message": "from the catalog: row 2 missing from index i (+1)",
-            },
-        }])
+        damage["message"],
+        "from the catalog: row 2 missing from index i (+1)"
     );
+    assert_eq!(damage["severity_text"], "ERROR");
+    assert_eq!(damage["ext"]["args"]["more"], 1);
     let found = ran(&["doctor", "heal"], false, &mut projects);
     assert_eq!(found.code, 0);
     assert!(
@@ -367,13 +401,14 @@ fn test_unbind_previews_by_default_and_applies_with_yes() {
     let mut projects = projects();
     let preview = ran(&["doctor", "unbind", "t"], true, &mut projects);
     let doc = document(&preview);
-    assert_eq!(doc["applied"], false);
+    assert_eq!(note_codes(&preview), ["taskloom-previewed"]);
     assert_eq!(doc["changes"][0]["kind"], "unregister");
     assert_eq!(doc["changes"][0]["project_id"], "a");
     assert_eq!(doc["changes"][0]["path"], "/w");
     assert!(projects.admin().applied.is_empty());
     let made = ran(&["doctor", "unbind", "t", "--yes"], true, &mut projects);
-    assert_eq!(document(&made)["applied"], true);
+    assert_eq!(note_codes(&made), Vec::<String>::new(), "a change made");
+    assert_eq!(document(&made)["changes"][0]["kind"], "unregister");
     assert_eq!(
         projects.admin().applied,
         [vec![Change::Unregister {
@@ -393,6 +428,7 @@ fn test_unbind_dry_run_wins_over_yes() {
     );
     let doc = document(&ran);
     assert_eq!(doc["yes_ignored_by_dry_run"], true);
+    assert_eq!(note_codes(&ran), ["taskloom-previewed"]);
     assert!(projects.admin().applied.is_empty());
 }
 
@@ -408,19 +444,24 @@ fn test_a_refused_command_exits_48_naming_the_program() {
 }
 
 #[test]
-fn test_in_json_a_refused_command_writes_its_envelope_on_stderr() {
+fn test_in_json_a_refused_command_is_the_error_of_an_envelope_with_no_value() {
     let ran = ran(&["doctor", "repoint", "tpyo"], true, &mut projects());
     assert_eq!(ran.code, 48);
-    assert_eq!(ran.out, "");
-    let envelope: Value = serde_json::from_str(&ran.err).expect("one JSON document");
+    assert_eq!(ran.err, "", "everything is on stdout under json");
+    let envelope = envelope(&ran);
+    assert_eq!(envelope["value"], Value::Null);
+    assert_eq!(envelope["type"], Value::Null);
+    let error = &envelope["error"];
     assert_eq!(
-        envelope,
-        json!({
-            "code": project_application::ProjectError::UnknownProject { id: String::new() }.code(),
-            "args": {"id": "tpyo"},
-            "message": "no project tpyo is registered or has a database: nothing to repoint to",
-        })
+        error["code"],
+        project_application::ProjectError::UnknownProject { id: String::new() }.code()
     );
+    assert_eq!(
+        error["message"],
+        "no project tpyo is registered or has a database: nothing to repoint to"
+    );
+    assert_eq!(error["ext"]["args"]["id"], "tpyo");
+    assert_eq!(error["severity_text"], "ERROR");
 }
 
 #[test]
@@ -444,7 +485,12 @@ fn test_orphans_are_listed_and_removed_by_name() {
         true,
         &mut projects,
     );
-    assert_eq!(document(&removed)["applied"], true);
+    assert_eq!(
+        note_codes(&removed),
+        Vec::<String>::new(),
+        "made, not previewed"
+    );
+    assert_eq!(document(&removed)["changes"][0]["kind"], "remove-database");
     assert_eq!(
         projects_applied(&projects),
         [vec![Change::RemoveDatabase {
@@ -519,9 +565,8 @@ fn test_output_that_cannot_be_written_exits_32() {
             );
             let err = String::from_utf8(err).unwrap();
             if json {
-                let envelope: Value = serde_json::from_str(&err).expect("an envelope");
-                assert_eq!(envelope["code"], code!("output"));
-                assert_eq!(envelope["message"], "cannot write the output: broken pipe");
+                // The envelope would go where the answer could not.
+                assert_eq!(err, "");
             } else {
                 assert_eq!(err, "p: cannot write the output: broken pipe\n");
             }
@@ -562,23 +607,23 @@ fn test_project_is_refused_by_every_command_but_show() {
                 &mut out,
                 &mut err,
             );
-            let err = String::from_utf8(err).unwrap();
+            let (out, err) = (
+                String::from_utf8(out).unwrap(),
+                String::from_utf8(err).unwrap(),
+            );
             assert_eq!(code.code(false), 48, "{args:?}");
-            assert!(out.is_empty(), "{args:?}");
             let expected = format!(
                 "--project is not taken by manage doctor {command}, which acts on this directory's project: only manage project show takes it"
             );
             if json {
-                let envelope: Value = serde_json::from_str(&err).expect("one JSON document");
-                assert_eq!(
-                    envelope,
-                    json!({
-                        "code": code!("project-not-taken"),
-                        "args": {"command": command},
-                        "message": expected,
-                    })
-                );
+                assert_eq!(err, "", "{args:?}");
+                let envelope: Value = serde_json::from_str(&out).expect("one JSON document");
+                assert_eq!(envelope["value"], Value::Null);
+                assert_eq!(envelope["error"]["code"], code!("project-not-taken"));
+                assert_eq!(envelope["error"]["ext"]["args"]["command"], command);
+                assert_eq!(envelope["error"]["message"], expected);
             } else {
+                assert!(out.is_empty(), "{args:?}");
                 assert_eq!(err, format!("taskloom: {expected}\n"));
             }
             assert!(projects.admin().pinned.is_empty(), "nothing surveyed");

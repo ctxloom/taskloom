@@ -144,7 +144,7 @@ fn primed(line: &str, project: &str) -> Value {
     assert!(cursor.as_str().is_some_and(|c| !c.is_empty()), "{line}");
     assert_eq!(
         line,
-        serde_json::json!({"v": 1, "event": "primed", "kind": "tasks", "project": project, "cursor": null})
+        serde_json::json!({"event": "primed", "kind": "tasks", "project": project, "cursor": null})
     );
     cursor
 }
@@ -155,7 +155,6 @@ fn primed(line: &str, project: &str) -> Value {
 /// naming no task).
 fn changed(line: &str, project: &str, text: &str) -> Value {
     let line = one_document(line);
-    assert_eq!(line["v"], 1, "{line}");
     assert_eq!(line["event"], "changed", "{line}");
     assert_eq!(line["project"], project, "{line}");
     assert_eq!(line["sequence"], 0, "{line}");
@@ -180,7 +179,7 @@ fn test_watch_writes_a_line_at_once_and_one_for_a_task_another_process_adds() {
     primed(&watching.line(), &project);
 
     let added = env.run(&["tasks", "add", "After"]);
-    assert!(added.ok, "{}", added.stderr);
+    assert!(added.ok, "{}", added.said());
     changed(&watching.line(), &project, "After");
 
     if let Some(status) = watching.stop("INT") {
@@ -243,9 +242,9 @@ fn test_watch_where_there_is_no_project_says_so_and_binds_none() {
     let env = Env::new("watch-none-harp");
     let ran = env.run(&["tasks", "watch", "--format", "text"]);
     assert!(!ran.ok);
-    assert_eq!(ran.stdout, "");
+    assert!(!ran.answered());
     assert_eq!(
-        ran.stderr,
+        ran.said(),
         "taskloom: no project here yet; add a task first (taskloom tasks add \"<task text>\")\n"
     );
     assert!(
@@ -255,11 +254,8 @@ fn test_watch_where_there_is_no_project_says_so_and_binds_none() {
 
     let ran = env.run(&["tasks", "watch", "--format", "json"]);
     assert!(!ran.ok);
-    assert_eq!(ran.stdout, "", "an error leaves stdout empty");
-    assert_eq!(
-        one_document(&ran.stderr)["code"],
-        super::codes::watch_no_project()
-    );
+    assert!(!ran.answered(), "an error leaves stdout empty");
+    assert_eq!(ran.error()["code"], super::codes::watch_no_project());
 }
 
 #[test]
@@ -273,7 +269,7 @@ fn test_watch_with_stdin_from_dev_null_stays_up_and_answers_each_change() {
     assert_eq!(one_document(&watching.line())["event"], "primed");
 
     let added = env.run(&["tasks", "add", "Another"]);
-    assert!(added.ok, "{}", added.stderr);
+    assert!(added.ok, "{}", added.said());
     assert_eq!(one_document(&watching.line())["event"], "changed");
     assert!(watching.alive(), "a closed stdin does not end the watch");
 
@@ -295,7 +291,7 @@ fn test_watch_writes_a_line_with_the_tasks_notes_for_a_note_only_change() {
     assert_eq!(one_document(&watching.line())["event"], "primed");
 
     let noted = env.run(&["tasks", "note", "add", &harp, "Checked the lock file"]);
-    assert!(noted.ok, "{}", noted.stderr);
+    assert!(noted.ok, "{}", noted.said());
     let line = one_document(&watching.line());
     assert_eq!(line["event"], "changed", "{line}");
     assert_eq!(line["harp_id"], harp.as_str(), "{line}");

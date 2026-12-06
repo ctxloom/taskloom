@@ -384,7 +384,7 @@ fn test_the_import_agrees_with_gos_fold_of_every_fixture() {
         ]
     );
     assert_eq!(
-        unparseable["lost"][1]["why"]["args"]["tag"], "area/cli",
+        unparseable["lost"][1]["why"]["ext"]["args"]["tag"], "area/cli",
         "each names its tag"
     );
     assert_eq!(compared["unparseable-tags"].go_tags, 5);
@@ -515,7 +515,7 @@ fn test_the_import_agrees_with_gos_fold_of_real_logs() {
                 || *why == super::codes::tag_operator_word()
                 || *why == super::codes::tag_reserved_namespace()),
         "everything else imported: {}",
-        ran.stderr
+        ran.said()
     );
     assert_eq!(ran.ok, all_lost.is_empty());
 }

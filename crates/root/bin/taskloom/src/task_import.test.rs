@@ -39,7 +39,7 @@ impl Pair {
         let mut args = args.to_vec();
         args.extend(["--format", "json"]);
         let ran = self.in_source(session, &args);
-        assert!(ran.ok, "{args:?}: {}", ran.stderr);
+        assert!(ran.ok, "{args:?}: {}", ran.said());
         ran.json()
     }
 
@@ -47,7 +47,7 @@ impl Pair {
         let mut args = args.to_vec();
         args.extend(["--format", "json"]);
         let ran = self.env.run(&args);
-        assert!(ran.ok, "{args:?}: {}", ran.stderr);
+        assert!(ran.ok, "{args:?}: {}", ran.said());
         ran.json()
     }
 
@@ -68,7 +68,7 @@ impl Pair {
                 "json",
             ],
         );
-        assert!(declared.ok, "{}", declared.stderr);
+        assert!(declared.ok, "{}", declared.said());
     }
 
     fn source_id(&self) -> String {
@@ -179,9 +179,10 @@ fn test_an_import_reports_then_with_yes_adds_each_task_whole_and_the_source_is_u
 
     // A report changes nothing.
     let report = pair.import(&source, &[]);
-    assert!(report.ok, "{}", report.stderr);
+    assert!(report.ok, "{}", report.said());
     let document = one_document(&report.stdout);
-    assert_eq!(document["applied"], false);
+    assert!(report.previewed());
+    assert_eq!(document.get("applied"), None);
     assert_eq!(document["source"]["project_id"], source.as_str());
     assert_eq!(document["tasks_added"], 3);
     assert_eq!(outcomes(&document), {
@@ -195,25 +196,25 @@ fn test_an_import_reports_then_with_yes_adds_each_task_whole_and_the_source_is_u
     });
     assert!(
         report
-            .stderr
+            .said()
             .contains(&format!("taskloom tasks import {source} --yes")),
         "the report names the command that applies it: {}",
-        report.stderr
+        report.said()
     );
     assert_eq!(pair.target_tasks().len(), 1, "a report adds nothing");
 
     // --dry-run wins over --yes, as prune's does.
     let dry = pair.import(&source, &["--yes", "--dry-run"]);
-    assert!(dry.ok, "{}", dry.stderr);
-    assert_eq!(one_document(&dry.stdout)["applied"], false);
+    assert!(dry.ok, "{}", dry.said());
+    assert!(dry.previewed(), "--dry-run previews");
     assert_eq!(pair.target_tasks().len(), 1);
 
     // --yes applies: every task whole, harp ids, text, status, trigger,
     // tags, origin session and the instants preserved.
     let applied = pair.import(&source, &["--yes"]);
-    assert!(applied.ok, "{}", applied.stderr);
+    assert!(applied.ok, "{}", applied.said());
     let document = one_document(&applied.stdout);
-    assert_eq!(document["applied"], true);
+    assert!(!applied.previewed());
     assert_eq!(document["tasks_added"], 3);
     let target = pair.target_tasks();
     assert_eq!(target.len(), 4, "the target's own task, and the three");
@@ -252,7 +253,7 @@ fn test_a_report_is_17_under_detailed_exitcode_when_it_would_change_and_16_when_
         "--format",
         "json",
     ]);
-    assert_eq!(would.code, 17, "{}", would.stderr);
+    assert_eq!(would.code, 17, "{}", would.said());
 
     assert!(pair.import(&source, &["--yes"]).ok);
     let nothing = pair.env.run(&[
@@ -263,7 +264,7 @@ fn test_a_report_is_17_under_detailed_exitcode_when_it_would_change_and_16_when_
         "--format",
         "json",
     ]);
-    assert_eq!(nothing.code, 16, "{}", nothing.stderr);
+    assert_eq!(nothing.code, 16, "{}", nothing.said());
     assert_eq!(one_document(&nothing.stdout)["tasks_added"], 0);
 }
 
@@ -276,7 +277,7 @@ fn test_a_second_import_adds_nothing_and_a_third_brings_only_what_the_source_did
     assert!(pair.import(&source, &["--yes"]).ok);
 
     let again = pair.import(&source, &["--yes"]);
-    assert!(again.ok, "{}", again.stderr);
+    assert!(again.ok, "{}", again.said());
     let document = one_document(&again.stdout);
     assert_eq!(document["tasks_added"], 0);
     assert_eq!(document["tasks_extended"], 0);
@@ -293,7 +294,7 @@ fn test_a_second_import_adds_nothing_and_a_third_brings_only_what_the_source_did
     );
     let second = pair.add_source("filing-session", &["Second"]);
     let more = pair.import(&source, &["--yes"]);
-    assert!(more.ok, "{}", more.stderr);
+    assert!(more.ok, "{}", more.said());
     let document = one_document(&more.stdout);
     assert_eq!(document["tasks_added"], 1);
     assert_eq!(document["tasks_extended"], 1);
@@ -319,7 +320,7 @@ fn test_a_task_the_target_has_since_moved_on_is_ahead_and_left_as_it_is() {
     pair.target_ok(&["tasks", "set", &harp, "--status", "In Progress"]);
 
     let ran = pair.import(&source, &["--yes"]);
-    assert!(ran.ok, "{}", ran.stderr);
+    assert!(ran.ok, "{}", ran.said());
     let document = one_document(&ran.stdout);
     assert_eq!(outcomes(&document), [(harp.clone(), "ahead".to_string())]);
     assert_eq!(find(&pair.target_tasks(), &harp)["status"], "In Progress");
@@ -340,9 +341,9 @@ fn test_a_task_both_sides_changed_is_a_conflict_left_alone_while_the_rest_is_imp
     let fresh = pair.add_source("filing-session", &["Fresh"]);
 
     let ran = pair.import(&source, &["--yes"]);
-    assert_eq!(ran.code, 48, "a conflict is a decline: {}", ran.stderr);
+    assert_eq!(ran.code, 48, "a conflict is a decline: {}", ran.said());
     let document = one_document(&ran.stdout);
-    assert_eq!(document["applied"], true, "what could be merged was");
+    assert!(!ran.previewed(), "asked to apply: what could be merged was");
     assert_eq!(outcomes(&document), {
         let mut rows = vec![
             (shared.clone(), "conflict".to_string()),
@@ -358,12 +359,8 @@ fn test_a_task_both_sides_changed_is_a_conflict_left_alone_while_the_rest_is_imp
         .find(|t| t["harp_id"] == shared.as_str())
         .unwrap();
     assert_eq!(conflict["differs"], json!(["status", "text"]));
-    // The project written to is said first, then the refusal's envelope.
-    let envelope = &ran.stderr[ran.stderr.find('{').expect("an envelope")..];
-    assert_eq!(
-        one_document(envelope)["code"],
-        super::codes::task_import_conflicts()
-    );
+    // The project written to is a note of the report; the refusal ends it.
+    assert_eq!(ran.error()["code"], super::codes::task_import_conflicts());
     let target = pair.target_tasks();
     assert_eq!(find(&target, &shared)["text"], "Shared, edited here");
     assert_eq!(find(&target, &shared)["status"], "To Do");
@@ -377,7 +374,7 @@ fn test_a_path_to_a_projects_database_is_a_source_as_its_id_is() {
     let store = pair.source_store();
 
     let ran = pair.import(store.to_str().unwrap(), &["--yes"]);
-    assert!(ran.ok, "{}", ran.stderr);
+    assert!(ran.ok, "{}", ran.said());
     let document = one_document(&ran.stdout);
     assert_eq!(document["source"]["project_id"], pair.source_id().as_str());
     assert_eq!(outcomes(&document), [(harp.clone(), "added".to_string())]);
@@ -394,7 +391,7 @@ fn test_an_import_where_the_target_has_no_project_yet_mints_it_as_an_add_does() 
     let source = pair.source_id();
 
     let ran = pair.import(&source, &["--yes"]);
-    assert!(ran.ok, "{}", ran.stderr);
+    assert!(ran.ok, "{}", ran.said());
     assert_eq!(pair.target_tasks().len(), 1);
     assert_eq!(pair.target_tasks()[0]["harp_id"], harp.as_str());
     assert_ne!(
@@ -414,10 +411,10 @@ fn test_an_import_refuses_the_projects_own_log_and_a_source_nobody_has() {
         .to_string();
 
     let same = pair.import(&me, &["--yes"]);
-    assert_eq!(same.code, 48, "{}", same.stderr);
-    assert_eq!(same.stdout, "");
+    assert_eq!(same.code, 48, "{}", same.said());
+    assert!(!same.answered());
     assert_eq!(
-        one_document(&same.stderr),
+        same.error_shape(),
         json!({
             "code": super::codes::task_import_same_project(),
             "args": {"project": me},
@@ -426,11 +423,14 @@ fn test_an_import_refuses_the_projects_own_log_and_a_source_nobody_has() {
     );
 
     let unknown = pair.import("no-such-project", &["--yes"]);
-    assert_eq!(unknown.code, 48, "{}", unknown.stderr);
-    assert_eq!(unknown.stdout, "");
-    let envelope = one_document(&unknown.stderr);
+    assert_eq!(unknown.code, 48, "{}", unknown.said());
+    assert!(!unknown.answered());
+    let envelope = unknown.error();
     assert_eq!(envelope["code"], super::codes::task_import_no_source());
-    assert_eq!(envelope["args"], json!({"source": "no-such-project"}));
+    assert_eq!(
+        envelope["ext"]["args"],
+        json!({"source": "no-such-project"})
+    );
     assert_eq!(pair.target_tasks().len(), 1, "a refusal writes nothing");
 }
 
@@ -450,7 +450,7 @@ fn migrated_project_with_a_removed_task(pair: &Pair, project: &str) {
     let ran = pair
         .env
         .run_outside(&["manage", "migrate", "tasks", "--format", "json"]);
-    assert!(ran.ok, "{}", ran.stderr);
+    assert!(ran.ok, "{}", ran.said());
 }
 
 #[test]
@@ -460,7 +460,7 @@ fn test_a_task_removed_in_the_source_is_reported_removed_and_never_brought_over(
     migrated_project_with_a_removed_task(&pair, "quiet-ember-heron");
 
     let ran = pair.import("quiet-ember-heron", &["--yes"]);
-    assert!(ran.ok, "{}", ran.stderr);
+    assert!(ran.ok, "{}", ran.said());
     let document = one_document(&ran.stdout);
     assert_eq!(
         outcomes(&document),
@@ -502,7 +502,7 @@ fn test_a_forked_copy_of_the_target_is_recognised_by_its_events_and_extends_it()
 
     // Its tasks are the target's own: nothing to bring.
     let first = pair.import(fork, &["--yes"]);
-    assert!(first.ok, "{}", first.stderr);
+    assert!(first.ok, "{}", first.said());
     let document = one_document(&first.stdout);
     assert_eq!(
         outcomes(&document),
@@ -522,9 +522,9 @@ fn test_a_forked_copy_of_the_target_is_recognised_by_its_events_and_extends_it()
         "--format",
         "json",
     ]);
-    assert!(moved.ok, "{}", moved.stderr);
+    assert!(moved.ok, "{}", moved.said());
     let next = pair.import(fork, &["--yes"]);
-    assert!(next.ok, "{}", next.stderr);
+    assert!(next.ok, "{}", next.said());
     assert_eq!(
         outcomes(&one_document(&next.stdout)),
         [(shared.clone(), "extended".to_string())]

@@ -9,7 +9,7 @@ fn add(env: &Env, args: &[&str]) -> String {
     let mut args = [&["tasks", "add"][..], args, &["--format", "json"]].concat();
     args.retain(|a| !a.is_empty());
     let added = env.run(&args);
-    assert!(added.ok, "{}", added.stderr);
+    assert!(added.ok, "{}", added.said());
     one_document(&added.stdout)["harp_id"]
         .as_str()
         .unwrap()
@@ -18,7 +18,7 @@ fn add(env: &Env, args: &[&str]) -> String {
 
 fn every_harp(env: &Env) -> Vec<String> {
     let listed = env.run(&["tasks", "list", "--all", "--format", "json"]);
-    assert!(listed.ok, "{}", listed.stderr);
+    assert!(listed.ok, "{}", listed.said());
     one_document(&listed.stdout)
         .as_array()
         .unwrap()
@@ -48,9 +48,9 @@ fn test_a_prune_reports_then_with_yes_removes_and_purges_and_names_what_dangles(
 
     // A cut of a nanosecond back takes every Done task already recorded.
     let report = env.run(&["tasks", "prune", "--older-than", "1ns", "--format", "json"]);
-    assert!(report.ok, "{}", report.stderr);
+    assert!(report.ok, "{}", report.said());
     let document = one_document(&report.stdout);
-    assert_eq!(document["applied"], false);
+    assert!(report.previewed());
     assert_eq!(document["statuses"], serde_json::json!(["Done"]));
     assert_eq!(document["pruned"][0]["harp_id"], done.as_str());
     assert_eq!(document["tasks_pruned"], 1);
@@ -75,17 +75,17 @@ fn test_a_prune_reports_then_with_yes_removes_and_purges_and_names_what_dangles(
     );
     assert!(
         report
-            .stderr
-            .contains("removed nothing: this was a report, not a removal"),
+            .said()
+            .contains("changed nothing: this was a preview"),
         "{}",
-        report.stderr
+        report.said()
     );
     assert!(
         report
-            .stderr
+            .said()
             .contains("taskloom tasks prune --older-than 1ns --status Done --yes"),
         "{}",
-        report.stderr
+        report.said()
     );
     assert!(every_harp(&env).contains(&done), "a report changes nothing");
 
@@ -98,21 +98,21 @@ fn test_a_prune_reports_then_with_yes_removes_and_purges_and_names_what_dangles(
         "--format",
         "json",
     ]);
-    assert!(applied.ok, "{}", applied.stderr);
+    assert!(applied.ok, "{}", applied.said());
     let document = one_document(&applied.stdout);
-    assert_eq!(document["applied"], true);
+    assert!(!applied.previewed());
     assert_eq!(document["pruned"][0]["harp_id"], done.as_str());
     assert_eq!(
         document["events_removed"], 2,
         "as the store reports the purge"
     );
-    assert_eq!(applied.stderr, "", "nothing to say after taking it");
+    assert_eq!(applied.said(), "", "nothing to say after taking it");
     let left = every_harp(&env);
     assert!(!left.contains(&done), "{left:?}");
     assert_eq!(left.len(), 2);
 
     let again = env.run(&["tasks", "prune", "--older-than", "1ns", "--format", "text"]);
-    assert!(again.ok, "{}", again.stderr);
+    assert!(again.ok, "{}", again.said());
     assert!(
         again.stdout.contains("Nothing to prune (status Done, "),
         "{}",
@@ -124,10 +124,10 @@ fn test_a_prune_reports_then_with_yes_removes_and_purges_and_names_what_dangles(
 fn test_a_prune_where_there_is_no_project_creates_nothing() {
     let env = Env::new("prune-nowhere-harp");
     let ran = env.run(&["tasks", "prune", "--yes", "--format", "json"]);
-    assert!(ran.ok, "{}", ran.stderr);
+    assert!(ran.ok, "{}", ran.said());
     assert_eq!(one_document(&ran.stdout)["pruned"], serde_json::json!([]));
     assert_eq!(
-        ran.stderr,
+        ran.said(),
         "taskloom: no project here yet: nothing to prune\n"
     );
     assert!(!disk::exists(env.home.path().join(".ctxloom")));
@@ -139,8 +139,8 @@ fn test_a_refused_prune_is_an_envelope_and_leaves_stdout_empty() {
     let env = Env::new("prune-refused-harp");
     let ran = env.run(&["tasks", "prune", "--older-than", "soon", "--format", "json"]);
     assert!(!ran.ok);
-    assert_eq!(ran.stdout, "");
-    let envelope = one_document(&ran.stderr);
+    assert!(!ran.answered());
+    let envelope = ran.error();
     assert_eq!(envelope["code"], super::codes::prune_age_unreadable());
-    assert_eq!(envelope["args"]["age"], "soon");
+    assert_eq!(envelope["ext"]["args"]["age"], "soon");
 }

@@ -105,10 +105,17 @@ fn lines(script: Vec<Snapshot>, ticks: usize) -> (u8, Vec<Value>, String) {
         &mut out,
         &mut err,
     ));
+    assert!(err.is_empty(), "everything is on stdout under json");
     let lines = String::from_utf8(out)
         .unwrap()
         .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
+        .map(|l| {
+            let envelope: Value = serde_json::from_str(l).unwrap();
+            assert_eq!(envelope["tidemark"], 1);
+            assert_eq!(envelope["type"], "taskloom.cli.v1.PlanEvent");
+            assert_eq!(envelope["error"], Value::Null);
+            envelope["value"].clone()
+        })
         .collect();
     (code.code(false), lines, String::from_utf8(err).unwrap())
 }
@@ -119,6 +126,40 @@ fn the_first_line_is_the_priming_one_and_a_stop_ends_with_exit_0() {
     let (code, lines, err) = lines(vec![watched("draft", "# P\n")], 0);
     assert_eq!(code, 0, "{err}");
     assert_eq!(lines, [json!({"event": "changed", "kind": "plans"})]);
+}
+
+#[test]
+fn a_stream_that_fails_under_json_ends_with_a_line_carrying_the_error() {
+    let settings = Settings {
+        format: Format::Json,
+        session: String::new(),
+        prog: "taskloom",
+    };
+    let catalog = Catalog::en_us(&[crate::EN_US, plans_application::EN_US]).unwrap();
+    let mut plans = Scripted {
+        snapshots: VecDeque::from([Err(PlanError::NoChange)]),
+        taken: 0,
+    };
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = ready(super::run(
+        &mut plans,
+        &settings,
+        &mut Ticking(1),
+        std::future::pending::<()>(),
+        &catalog,
+        &mut out,
+        &mut err,
+    ));
+    assert_eq!(code.code(false), 48);
+    assert!(err.is_empty(), "everything is on stdout under json");
+    let out = String::from_utf8(out).unwrap();
+    let lines: Vec<Value> = out
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 1, "the failure is the only line");
+    assert_eq!(lines[0]["value"], Value::Null);
+    assert_eq!(lines[0]["error"]["code"], "plans-cli-watch-failed");
 }
 
 #[test]
@@ -186,10 +227,17 @@ fn after_ticks(script: Vec<Snapshot>, ticks: usize) -> (u8, Vec<Value>) {
         &mut out,
         &mut err,
     ));
+    assert!(err.is_empty(), "everything is on stdout under json");
     let lines = String::from_utf8(out)
         .unwrap()
         .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
+        .map(|l| {
+            let envelope: Value = serde_json::from_str(l).unwrap();
+            assert_eq!(envelope["tidemark"], 1);
+            assert_eq!(envelope["type"], "taskloom.cli.v1.PlanEvent");
+            assert_eq!(envelope["error"], Value::Null);
+            envelope["value"].clone()
+        })
         .collect();
     (code.code(false), lines)
 }

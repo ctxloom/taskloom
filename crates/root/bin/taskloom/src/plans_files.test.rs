@@ -84,14 +84,14 @@ fn ok(env: &Env, args: &[&str]) -> Value {
     let mut args = args.to_vec();
     args.extend(["--format", "json"]);
     let ran = env.run(&args);
-    assert!(ran.ok, "{args:?}: {}{}", ran.stdout, ran.stderr);
+    assert!(ran.ok, "{args:?}: {}{}", ran.stdout, ran.said());
     ran.json()
 }
 
 /// `args` which must exit `code`.
 fn exits(env: &Env, args: &[&str], code: i32) -> Ran {
     let ran = env.run(args);
-    assert_eq!(ran.code, code, "{args:?}: {}{}", ran.stdout, ran.stderr);
+    assert_eq!(ran.code, code, "{args:?}: {}{}", ran.stdout, ran.said());
     ran
 }
 
@@ -267,7 +267,7 @@ fn test_plan_roots_is_comma_separated_in_the_environment() {
         &["plans", "list", "--format", "json"],
         &[("TASKLOOM_CONFIG_PLAN_ROOTS", &roots)],
     );
-    assert!(ran.ok, "{}", ran.stderr);
+    assert!(ran.ok, "{}", ran.said());
     let names = strings(&Value::Array(
         ran.json()
             .as_array()
@@ -334,7 +334,7 @@ fn test_a_blank_plan_root_is_refused_with_exit_48_from_every_source() {
         &["plans", "list", "--format", "json"],
         &[("TASKLOOM_CONFIG_PLAN_ROOTS", &good)],
     );
-    assert!(ran.ok, "{}", ran.stderr);
+    assert!(ran.ok, "{}", ran.said());
 
     for blank in [
         format!("{good},,{good}"),
@@ -343,12 +343,12 @@ fn test_a_blank_plan_root_is_refused_with_exit_48_from_every_source() {
     ] {
         let set = format!("plan_roots={blank}");
         let ran = exits(&env, &["plans", "list", "--config-set", &set], 48);
-        assert_eq!(ran.stdout, "", "{blank:?}");
+        assert!(!ran.answered(), "{blank:?}");
         let ran = env.run_with(
             &["plans", "list"],
             &[("TASKLOOM_CONFIG_PLAN_ROOTS", &blank)],
         );
-        assert_eq!(ran.code, 48, "env {blank:?}: {}", ran.stderr);
+        assert_eq!(ran.code, 48, "env {blank:?}: {}", ran.said());
     }
 
     disk::create_dir_all(env.project.path().join(".taskloom")).unwrap();
@@ -720,7 +720,7 @@ fn test_show_takes_an_id_or_a_path_and_a_plan_not_found_is_exit_48() {
 
     // Its text is the file, raw.
     let raw = env.run(&["plans", "show", "quiet-amber-falcon", "--format", "text"]);
-    assert!(raw.ok, "{}", raw.stderr);
+    assert!(raw.ok, "{}", raw.said());
     assert_eq!(raw.stdout, read(&file));
 
     exits(&env, &["plans", "show", "no-such-plan"], 48);
@@ -778,7 +778,7 @@ fn test_set_changes_status_and_title_and_an_unknown_status_is_exit_48_leaving_th
         &["plans", "set", "quiet-amber-falcon", "--status", "nonsense"],
         48,
     );
-    assert!(refused.stderr.contains("nonsense"), "{}", refused.stderr);
+    assert!(refused.said().contains("nonsense"), "{}", refused.said());
     assert_eq!(read(&file), before);
 }
 
@@ -811,7 +811,7 @@ fn test_a_tag_no_permit_admits_is_exit_48_and_the_file_is_untouched() {
         &["plans", "tag", "add", "quiet-amber-falcon", "repo:tagma"],
         48,
     );
-    assert!(refused.stderr.contains("repo:tagma"), "{}", refused.stderr);
+    assert!(refused.said().contains("repo:tagma"), "{}", refused.said());
     assert_eq!(read(&file), before);
 }
 
@@ -840,9 +840,9 @@ fn test_the_retired_ctxloom_plan_tag_is_exit_48_on_a_plan_too() {
         48,
     );
     assert!(
-        refused.stderr.contains("ctxloom:plan"),
+        refused.said().contains("ctxloom:plan"),
         "{}",
-        refused.stderr
+        refused.said()
     );
     assert_eq!(read(&file), before);
 }
@@ -1005,7 +1005,7 @@ fn test_tasks_show_no_longer_prints_a_plans_line() {
         "the plan governs the task"
     );
     let text = env.run(&["tasks", "show", &task, "--format", "text"]);
-    assert!(text.ok, "{}", text.stderr);
+    assert!(text.ok, "{}", text.said());
     assert!(!text.stdout.contains("plans:"), "{}", text.stdout);
     let json = ok(&env, &["tasks", "show", &task]);
     assert!(!json.to_string().contains("plans"), "{json}");
@@ -1385,7 +1385,11 @@ impl Watching {
             .recv_timeout(PATIENCE)
             .unwrap_or_else(|e| panic!("no line from plans watch: {e}"));
         self.said.borrow_mut().push(line.clone());
-        serde_json::from_str(&line).unwrap_or_else(|e| panic!("not JSON ({e}): {line:?}"))
+        let envelope: Value =
+            serde_json::from_str(&line).unwrap_or_else(|e| panic!("not JSON ({e}): {line:?}"));
+        assert_eq!(envelope["type"], "taskloom.cli.v1.PlanEvent", "{line}");
+        assert_eq!(envelope["error"], Value::Null, "{line}");
+        envelope["value"].clone()
     }
 
     /// The lines up to and including the first for `path`.
@@ -1607,7 +1611,7 @@ fn test_stamp_plan_reads_the_harp_from_the_session_resource_name() {
         &payload(&file),
         Some("projects/p/sessions/brisk-copper-moth"),
     );
-    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert_eq!(
         ok(&env, &["plans", "show", "quiet-amber-falcon"])["sessions"],
         json!(["brisk-copper-moth"])
@@ -1637,7 +1641,7 @@ fn test_stamp_plan_stamps_nothing_for_a_malformed_session_or_the_retired_variabl
             &payload(&file),
             Some(bad),
         );
-        assert_eq!(ran.code, 0, "{bad}: {}", ran.stderr);
+        assert_eq!(ran.code, 0, "{bad}: {}", ran.said());
         assert_eq!(read(&file), before, "{bad} stamps nothing");
     }
     let mut command = Command::new(binary());
@@ -1658,7 +1662,7 @@ fn test_stamp_plan_stamps_nothing_for_a_malformed_session_or_the_retired_variabl
         .write_all(payload(&file).as_bytes())
         .unwrap();
     let ran = Ran::of(child.wait_with_output().unwrap());
-    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert_eq!(read(&file), before, "the retired variable stamps nothing");
 }
 
@@ -1675,7 +1679,7 @@ fn test_stamp_plan_appends_the_session_to_sessions_once_and_is_idempotent() {
         ),
     );
     let ran = stamp(&env, &file, Some("this-session-harp"));
-    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     let once = read(&file);
     assert_eq!(
         ok(&env, &["plans", "show", "quiet-amber-falcon"])["sessions"],
@@ -1701,7 +1705,7 @@ fn test_stamp_plan_through_the_same_editor_mints_an_id_creates_the_key_and_keeps
     let body = "# Plan\n\nBody.\n";
     let file = write_plan(&env, "docs/p.plan.md", body);
     let ran = stamp(&env, &file, Some("this-session-harp"));
-    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     let written = read(&file);
     let inside = written
         .strip_prefix("---\n")
@@ -1742,7 +1746,7 @@ fn test_stamp_plan_is_a_no_op_without_the_session_variable() {
     );
     let before = read(&file);
     let ran = stamp(&env, &file, None);
-    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert_eq!(read(&file), before);
 }
 
@@ -1763,7 +1767,7 @@ fn test_stamp_plan_is_a_no_op_for_a_file_that_is_not_a_plan() {
     let notes = write_plan(&env, "docs/notes.md", "---\ntitle: notes\n---\n# n\n");
     let before = read(&notes);
     let ran = stamp(&env, &notes, Some("this-session-harp"));
-    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    assert_eq!(ran.code, 0, "{}", ran.said());
     assert_eq!(read(&notes), before);
 }
 
@@ -1970,8 +1974,8 @@ fn test_stamp_plan_warns_and_exits_0_on_a_malformed_or_empty_payload() {
             input,
             Some("this-session-harp"),
         );
-        assert_eq!(ran.code, 0, "{input:?}: {}", ran.stderr);
-        assert!(!ran.stderr.trim().is_empty(), "{input:?} warns on stderr");
+        assert_eq!(ran.code, 0, "{input:?}: {}", ran.said());
+        assert!(!ran.said().trim().is_empty(), "{input:?} warns on stderr");
         assert_eq!(read(&file), before);
     }
 }

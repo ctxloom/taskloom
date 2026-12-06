@@ -222,9 +222,102 @@ impl Ran {
         }
     }
 
+    /// The envelopes stdout holds, one a document, when it holds any: the
+    /// structured form of an answer, its notes and its error.
+    fn envelopes(&self) -> Vec<Value> {
+        serde_json::Deserializer::from_str(&self.stdout)
+            .into_iter::<Value>()
+            .filter_map(Result::ok)
+            .filter(|document| document.get("tidemark").is_some())
+            .collect()
+    }
+
+    /// The value of the answer, in an envelope with no error.
     fn json(&self) -> Value {
-        serde_json::from_str(&self.stdout)
-            .unwrap_or_else(|e| panic!("not JSON ({e}): {:?}", self.stdout))
+        let envelopes = self.envelopes();
+        let first = envelopes.first().unwrap_or_else(|| {
+            panic!(
+                "no envelope on stdout: {:?} (stderr {:?})",
+                self.stdout, self.stderr
+            )
+        });
+        assert_eq!(first["tidemark"], 1);
+        assert_eq!(first["source"], "taskloom");
+        assert_eq!(first["error"], Value::Null, "an answer, not a failure");
+        first["value"].clone()
+    }
+
+    /// The `error` of the failure the command ended with: the last
+    /// envelope on stdout, which has no value; stderr is empty.
+    fn error(&self) -> Value {
+        assert_eq!(self.stderr, "", "everything is on stdout under json");
+        let envelopes = self.envelopes();
+        let last = envelopes
+            .last()
+            .unwrap_or_else(|| panic!("no envelope on stdout: {:?}", self.stdout));
+        assert_eq!(last["value"], Value::Null);
+        assert_eq!(last["type"], Value::Null);
+        assert!(!last["error"].is_null(), "no error: {last}");
+        last["error"].clone()
+    }
+
+    /// The failure's code, args and message, as the refusal tests hold
+    /// them: the rest of its line is the voice's.
+    fn error_shape(&self) -> Value {
+        let error = self.error();
+        serde_json::json!({
+            "code": error["code"],
+            "args": error["ext"]["args"],
+            "message": error["message"],
+        })
+    }
+
+    /// Whether stdout carries an answer: some envelope has a value (a
+    /// failure's has none).
+    fn answered(&self) -> bool {
+        !self.stdout.is_empty()
+            && self
+                .envelopes()
+                .iter()
+                .any(|envelope| !envelope["value"].is_null())
+    }
+
+    /// Whether the command said it was a preview: a note coded
+    /// `taskloom-previewed`, which replaces every `applied: false`.
+    fn previewed(&self) -> bool {
+        self.notes()
+            .iter()
+            .any(|note| note["code"] == "taskloom-previewed")
+    }
+
+    /// The notes of the envelopes on stdout, as lines.
+    fn notes(&self) -> Vec<Value> {
+        self.envelopes()
+            .iter()
+            .flat_map(|envelope| envelope["notes"].as_array().expect("notes").clone())
+            .collect()
+    }
+
+    /// What was said besides the answer, as a person reads it on stderr:
+    /// under text stderr itself; under JSON, where stderr is empty, the
+    /// notes and the error of the envelopes, a line each after the
+    /// program's name.
+    fn said(&self) -> String {
+        let envelopes = self.envelopes();
+        if envelopes.is_empty() {
+            return self.stderr.clone();
+        }
+        assert_eq!(self.stderr, "", "everything is on stdout under json");
+        let mut said = String::new();
+        for envelope in &envelopes {
+            let notes = envelope["notes"].as_array().expect("notes");
+            let error = &envelope["error"];
+            for line in notes.iter().chain(Some(error).filter(|e| !e.is_null())) {
+                let message = line["message"].as_str().expect("a message");
+                said.push_str(&format!("taskloom: {message}\n"));
+            }
+        }
+        said
     }
 }
 
@@ -288,7 +381,7 @@ impl Env {
     /// The final listing, read by one process alone.
     fn list(&self) -> Vec<Value> {
         let ran = self.run(&["tasks", "list", "--format", "json"]);
-        assert!(ran.ok, "list failed: {}", ran.stderr);
+        assert!(ran.ok, "list failed: {}", ran.said());
         ran.json().as_array().expect("an array").clone()
     }
 
@@ -296,7 +389,7 @@ impl Env {
     /// store created and migrated. The task's JSON.
     fn seed(&self, text: &str) -> Value {
         let added = self.run(&["tasks", "add", text, "--format", "json"]);
-        assert!(added.ok, "seed: {}", added.stderr);
+        assert!(added.ok, "seed: {}", added.said());
         added.json()
     }
 
@@ -315,7 +408,7 @@ impl Env {
             "--format",
             "json",
         ]);
-        assert!(ran.ok, "permit every tag: {}", ran.stderr);
+        assert!(ran.ok, "permit every tag: {}", ran.said());
     }
 
     /// The registry's entries, as `project_id` lines.
@@ -409,7 +502,7 @@ fn test_concurrent_adds_at_first_sight_bind_one_project_and_lose_no_task() {
         ]
     });
     for (i, r) in ran.iter().enumerate() {
-        assert!(r.ok, "process {i} failed: {}", r.stderr);
+        assert!(r.ok, "process {i} failed: {}", r.said());
     }
 
     let tasks = env.list();
@@ -470,14 +563,14 @@ fn test_readers_during_writes_see_whole_listings() {
         .collect();
     assert_eq!(last.len(), writers + 1, "every add, and the seed");
     for (i, r) in ran.iter().enumerate() {
-        assert!(r.ok, "process {i} failed: {}", r.stderr);
+        assert!(r.ok, "process {i} failed: {}", r.said());
         if i < writers {
             continue;
         }
         assert!(
-            !r.stderr.contains("no project here"),
+            !r.said().contains("no project here"),
             "reader {i} found the seeded project: {}",
-            r.stderr
+            r.said()
         );
         let rows = r.json();
         let rows = rows.as_array().expect("an array");
@@ -502,9 +595,9 @@ fn test_readers_at_first_sight_answer_while_the_store_is_made() {
     let env = Env::new("first-sight-reader-harp");
     let before = env.run(&["tasks", "list"]);
     assert!(
-        before.ok && before.stderr.contains("no project here"),
+        before.ok && before.said().contains("no project here"),
         "{}",
-        before.stderr
+        before.said()
     );
     let (writers, readers) = (20, 10);
     let ran = concurrently(&env, writers + readers, |i| {
@@ -524,7 +617,7 @@ fn test_readers_at_first_sight_answer_while_the_store_is_made() {
         }
     });
     for (i, r) in ran.iter().enumerate() {
-        assert!(r.ok, "process {i} failed: {}", r.stderr);
+        assert!(r.ok, "process {i} failed: {}", r.said());
         if i >= writers {
             assert!(r.json().is_array(), "reader {i}: {}", r.stdout);
         }
@@ -553,7 +646,7 @@ fn test_concurrent_tags_of_one_task_lose_no_tag() {
         ]
     });
     for (i, r) in ran.iter().enumerate() {
-        assert!(r.ok, "tag process {i} failed: {}", r.stderr);
+        assert!(r.ok, "tag process {i} failed: {}", r.said());
     }
 
     let tasks = env.list();
@@ -581,13 +674,13 @@ fn test_a_task_added_is_listed_in_text_with_its_project() {
         "--format",
         "text",
     ]);
-    assert!(added.ok, "{}", added.stderr);
+    assert!(added.ok, "{}", added.said());
     let fields: Vec<&str> = added.stdout.trim_end().split('\t').collect();
     assert_eq!(fields[1..], ["To Do", "Ship it"]);
     assert!(
-        added.stderr.starts_with("taskloom: project "),
+        added.said().starts_with("taskloom: project "),
         "{}",
-        added.stderr
+        added.said()
     );
     let listed = env.run(&["tasks", "list", "--format", "text"]);
     assert!(listed.stdout.starts_with("Project: "), "{}", listed.stdout);
@@ -621,7 +714,7 @@ fn test_a_value_given_empty_is_refused_never_read_as_left_out() {
     let done = env.run(&[
         "tasks", "set", &harp, "--status", "Done", "--format", "json",
     ]);
-    assert!(done.ok, "{}", done.stderr);
+    assert!(done.ok, "{}", done.said());
     for (args, code) in [
         (vec!["tasks", "add", "x", "--status", ""], codes::blank()),
         (vec!["tasks", "add", "x", "--trigger", " "], codes::blank()),
@@ -672,8 +765,8 @@ fn test_a_value_given_empty_is_refused_never_read_as_left_out() {
         args.extend(["--format", "json"]);
         let ran = env.run(&args);
         assert!(!ran.ok, "{args:?}: {}", ran.stdout);
-        assert_eq!(ran.stdout, "", "{args:?}");
-        let envelope: Value = serde_json::from_str(&ran.stderr).unwrap();
+        assert!(!ran.answered(), "{args:?}");
+        let envelope = ran.error();
         assert_eq!(envelope["code"], code, "{args:?}: {envelope}");
     }
     let listed = env
@@ -689,12 +782,12 @@ fn test_a_value_given_empty_is_refused_never_read_as_left_out() {
 
     let unset = [("CTXLOOM_SESSION", ""), ("CTXLOOM_PROJECT_ID", "")];
     let added = env.run_with(&["tasks", "add", "x", "--format", "json"], &unset);
-    assert!(added.ok, "{}", added.stderr);
+    assert!(added.ok, "{}", added.said());
     assert_eq!(added.json()["origin_session"], "", "{}", added.stdout);
     assert!(
-        added.stderr.contains(&*seeded_project(&env)),
+        added.said().contains(&*seeded_project(&env)),
         "{}",
-        added.stderr
+        added.said()
     );
 }
 
@@ -718,7 +811,7 @@ fn test_taskloom_home_is_the_data_directory_though_home_is_a_sessions() {
         &["tasks", "add", "kept in the real home"],
         &[("TASKLOOM_HOME", data_text)],
     );
-    assert!(added.ok, "{}", added.stderr);
+    assert!(added.ok, "{}", added.said());
     assert!(
         disk::exists(data.join("projects")),
         "the store is in TASKLOOM_HOME"
@@ -731,7 +824,7 @@ fn test_taskloom_home_is_the_data_directory_though_home_is_a_sessions() {
         &["tasks", "list", "--format", "json"],
         &[("TASKLOOM_HOME", data_text)],
     );
-    assert!(listed.ok, "{}", listed.stderr);
+    assert!(listed.ok, "{}", listed.said());
     assert!(
         listed.stdout.contains("kept in the real home"),
         "{}",
@@ -743,7 +836,7 @@ fn test_taskloom_home_is_the_data_directory_though_home_is_a_sessions() {
 fn test_a_list_of_a_project_never_written_creates_nothing() {
     let env = Env::new("tpyo-harp");
     let listed = env.run(&["tasks", "list", "--project", "tpyo", "--format", "json"]);
-    assert!(listed.ok, "{}", listed.stderr);
+    assert!(listed.ok, "{}", listed.said());
     assert_eq!(listed.json(), serde_json::json!([]));
     assert!(
         !disk::exists(env.home.path().join(".ctxloom")),
@@ -758,9 +851,9 @@ fn test_a_tag_where_there_is_no_project_fails_and_binds_none() {
     let tagged = env.run(&["tasks", "tag", "add", "swift-amber", "x"]);
     assert!(!tagged.ok);
     assert!(
-        tagged.stderr.contains("no project here yet"),
+        tagged.said().contains("no project here yet"),
         "{}",
-        tagged.stderr
+        tagged.said()
     );
     assert!(!disk::exists(env.home.path().join(".ctxloom")));
     assert!(!disk::exists(env.project.path().join(".project-id")));
@@ -798,15 +891,15 @@ fn test_a_deleted_working_directory_fails_only_the_commands_that_need_it() {
     let env = Env::new("gone-cwd-harp");
     let run = |args: &[&str]| run_where_the_working_directory_is_gone(&env, env.home.path(), args);
     let version = run(&["manage", "version"]);
-    assert!(version.ok, "{}", version.stderr);
+    assert!(version.ok, "{}", version.said());
     let loadout = run(&["loadout", "--format", "yaml"]);
-    assert!(loadout.ok, "{}", loadout.stderr);
+    assert!(loadout.ok, "{}", loadout.said());
     let list = run(&["tasks", "list"]);
     assert!(!list.ok, "{}", list.stdout);
     assert!(
-        list.stderr.contains("the working directory cannot be read"),
+        list.said().contains("the working directory cannot be read"),
         "{}",
-        list.stderr
+        list.said()
     );
 }
 
@@ -828,15 +921,15 @@ fn test_a_relative_path_is_never_resolved_against_the_top_when_the_cwd_is_gone()
     assert!(!added.ok, "{}", added.stdout);
     assert!(
         added
-            .stderr
+            .said()
             .contains("taskloom-relative-home/.ctxloom/projects/jolly-mute-magma")
             && added
-                .stderr
+                .said()
                 .contains(coded_diagnostic::Diagnostic::code(&file_system::CwdError {
                     reason: String::new()
                 })),
         "{}",
-        added.stderr
+        added.said()
     );
     assert!(
         !disk::exists(Path::new("/").join(home)),
@@ -857,7 +950,7 @@ fn test_a_read_spans_every_project_outside_any_work_root_and_one_by_its_id() {
         &["tasks", "add", "in the repo", "--format", "json"],
         &[],
     );
-    assert!(added.ok, "{}", added.stderr);
+    assert!(added.ok, "{}", added.said());
 
     let here = env.run(&["tasks", "list", "--format", "json"]);
     assert_eq!(
@@ -872,17 +965,17 @@ fn test_a_read_spans_every_project_outside_any_work_root_and_one_by_its_id() {
     );
     let id = there.json()["project_id"].as_str().unwrap().to_string();
     let other = env.run(&["tasks", "list", "--project", &id, "--format", "json"]);
-    assert!(other.ok, "{}", other.stderr);
+    assert!(other.ok, "{}", other.said());
     let rows = other.json().as_array().unwrap().clone();
     assert_eq!(texts(&rows, "text"), ["in the repo"]);
 
     let fallback = env.run_outside(&["tasks", "list", "--format", "json"]);
-    assert!(fallback.ok, "{}", fallback.stderr);
+    assert!(fallback.ok, "{}", fallback.said());
     assert_eq!(fallback.json().as_array().unwrap().len(), 2);
     assert!(
-        fallback.stderr.contains("so this reads every project"),
+        fallback.said().contains("so this reads every project"),
         "{}",
-        fallback.stderr
+        fallback.said()
     );
     let text = env.run_outside(&["tasks", "list", "--format", "text"]);
     assert!(
@@ -898,9 +991,9 @@ fn test_a_read_spans_every_project_outside_any_work_root_and_one_by_its_id() {
     );
     assert_eq!(in_repo.json(), serde_json::json!([]));
     assert!(
-        in_repo.stderr.contains("no project here yet"),
+        in_repo.said().contains("no project here yet"),
         "{}",
-        in_repo.stderr
+        in_repo.said()
     );
     assert!(!disk::exists(outside_every_work_root().join(".project-id")));
     assert!(!disk::exists(empty_repo.path().join(".project-id")));
@@ -922,18 +1015,18 @@ fn test_a_checkout_above_a_tests_directory_is_not_its_project() {
 
     let listed = env.run_in(&dir, &["tasks", "list", "--format", "json"], &[]);
     assert!(
-        listed.stderr.contains("no project here yet"),
+        listed.said().contains("no project here yet"),
         "{}",
-        listed.stderr
+        listed.said()
     );
     let added = env.run_in(&dir, &["tasks", "add", "enclosed", "--format", "json"], &[]);
-    assert!(added.ok, "{}", added.stderr);
+    assert!(added.ok, "{}", added.said());
     let shown = env.run_in(
         &dir,
         &["manage", "project", "show", "--format", "json"],
         &[],
     );
-    assert!(shown.ok, "{}", shown.stderr);
+    assert!(shown.ok, "{}", shown.said());
     let shown = shown.json();
     assert_ne!(shown["project_id"], "jolly-mute-magma", "{shown}");
     assert_eq!(shown["work_root"], dir.display().to_string(), "{shown}");
@@ -1073,49 +1166,57 @@ fn test_annals_has_left_the_workspace() {
     );
 }
 
-/// stdout as exactly one JSON document, as jq reads it.
+/// stdout as one JSON document, as jq reads it: the envelope of an answer,
+/// and its value. A command whose answer is also a refusal (a check that
+/// found something) ends with a second document, the failure, which has no
+/// value; no other follows.
 fn one_document(text: &str) -> Value {
     let mut documents = serde_json::Deserializer::from_str(text).into_iter::<Value>();
-    let first = documents
+    let envelope = documents
         .next()
         .unwrap_or_else(|| panic!("no JSON: {text:?}"))
         .unwrap_or_else(|e| panic!("not JSON ({e}): {text:?}"));
-    assert!(
-        documents.next().is_none(),
-        "more than one document: {text:?}"
-    );
-    first
+    if let Some(failure) = documents.next() {
+        let failure = failure.unwrap_or_else(|e| panic!("not JSON ({e}): {text:?}"));
+        assert_eq!(failure["value"], Value::Null, "{text:?}");
+        assert!(!failure["error"].is_null(), "{text:?}");
+        assert!(documents.next().is_none(), "more than two: {text:?}");
+    }
+    assert_eq!(envelope["tidemark"], 1, "{text:?}");
+    assert_eq!(envelope["source"], "taskloom", "{text:?}");
+    assert_eq!(envelope["error"], Value::Null, "an answer: {text:?}");
+    envelope["value"].clone()
 }
 
 #[test]
 fn test_in_json_each_command_writes_one_document_and_errors_an_envelope() {
     let env = Env::new("jq-harp");
     let added = env.run(&["tasks", "add", "Ship", "it", "--format", "json"]);
-    assert!(added.ok, "{}", added.stderr);
+    assert!(added.ok, "{}", added.said());
     let task = one_document(&added.stdout);
     let harp = task["harp_id"].as_str().expect("harp_id").to_string();
     assert!(
-        added.stderr.starts_with("taskloom: project "),
+        added.said().starts_with("taskloom: project "),
         "notices on stderr: {}",
-        added.stderr
+        added.said()
     );
     env.permit_every_tag();
     let tagged = env.run(&["tasks", "tag", "add", &harp, "x", "--format", "json"]);
-    assert!(tagged.ok, "{}", tagged.stderr);
+    assert!(tagged.ok, "{}", tagged.said());
     assert_eq!(
         one_document(&tagged.stdout)["tags"],
         serde_json::json!(["x"])
     );
     let listed = env.run(&["tasks", "list", "--format", "json"]);
-    assert!(listed.ok, "{}", listed.stderr);
+    assert!(listed.ok, "{}", listed.said());
     assert_eq!(one_document(&listed.stdout)[0]["harp_id"], harp.as_str());
     let queried = env.run(&["tasks", "list", "--tag-query", "x", "--format", "json"]);
-    assert!(queried.ok, "{}", queried.stderr);
+    assert!(queried.ok, "{}", queried.said());
     assert_eq!(one_document(&queried.stdout)[0]["harp_id"], harp.as_str());
     let unread = env.run(&["tasks", "list", "--tag-query", "x/and", "--format", "json"]);
     assert!(!unread.ok);
-    assert_eq!(unread.stdout, "", "an error leaves stdout empty");
-    assert_eq!(one_document(&unread.stderr)["code"], codes::tag_query());
+    assert!(!unread.answered(), "an error leaves stdout empty");
+    assert_eq!(unread.error()["code"], codes::tag_query());
 
     let failed = env.run(&[
         "tasks",
@@ -1127,15 +1228,15 @@ fn test_in_json_each_command_writes_one_document_and_errors_an_envelope() {
         "json",
     ]);
     assert!(!failed.ok);
-    assert_eq!(failed.stdout, "", "an error leaves stdout empty");
-    let envelope = one_document(&failed.stderr);
+    assert!(!failed.answered(), "an error leaves stdout empty");
+    let envelope = failed.error();
     assert!(envelope["code"].is_string(), "{envelope}");
-    assert!(envelope["args"].is_object(), "{envelope}");
+    assert!(envelope["ext"]["args"].is_object(), "{envelope}");
     assert!(envelope["message"].is_string(), "{envelope}");
 
     let usage = env.run(&["frobnicate", "--format", "json"]);
     assert!(!usage.ok);
-    assert_eq!(one_document(&usage.stderr)["code"], codes::usage());
+    assert_eq!(usage.error()["code"], codes::usage());
 
     let logs = env.home.path().join(".ctxloom/tasks");
     disk::create_dir_all(&logs).unwrap();
@@ -1145,7 +1246,7 @@ fn test_in_json_each_command_writes_one_document_and_errors_an_envelope() {
     )
     .unwrap();
     let imported = env.run(&["manage", "migrate", "tasks", "--format", "json"]);
-    assert!(imported.ok, "{}", imported.stderr);
+    assert!(imported.ok, "{}", imported.said());
     assert_eq!(one_document(&imported.stdout)["complete"], true);
 
     let incomplete = env.run(&[
@@ -1163,10 +1264,7 @@ fn test_in_json_each_command_writes_one_document_and_errors_an_envelope() {
         report["projects"][0]["failed"]["code"],
         codes::no_jsonl_log()
     );
-    assert_eq!(
-        one_document(&incomplete.stderr)["code"],
-        codes::import_incomplete()
-    );
+    assert_eq!(incomplete.error()["code"], codes::import_incomplete());
 }
 
 /// A project with one task added, for a command's JSON to be checked.
@@ -1189,7 +1287,7 @@ impl Jq {
     /// `args`' answer: it succeeded, and wrote one JSON document.
     fn ok(&self, args: &[&str]) -> Value {
         let ran = self.env.run(args);
-        assert!(ran.ok, "{args:?}: {}", ran.stderr);
+        assert!(ran.ok, "{args:?}: {}", ran.said());
         one_document(&ran.stdout)
     }
 
@@ -1197,8 +1295,8 @@ impl Jq {
     fn refused(&self, args: &[&str], code: &str) {
         let ran = self.env.run(args);
         assert!(!ran.ok, "{args:?}");
-        assert_eq!(ran.stdout, "", "{args:?}: an error leaves stdout empty");
-        assert_eq!(one_document(&ran.stderr)["code"], code, "{args:?}");
+        assert!(!ran.answered(), "{args:?}: an error leaves stdout empty");
+        assert_eq!(ran.error()["code"], code, "{args:?}");
     }
 }
 
@@ -1310,14 +1408,16 @@ fn test_list_selects_deferrals_by_the_hours_deferred_and_text_says_how_long() {
     ]);
     assert!(!refused.ok, "{}", refused.stdout);
     assert!(
-        refused.stderr.contains("tag-reserved-namespace"),
+        refused.error()["code"]
+            .as_str()
+            .is_some_and(|code| code.contains("tag-reserved-namespace")),
         "{}",
-        refused.stderr
+        refused.said()
     );
     let text = jq
         .env
         .run(&["tasks", "list", "--status", "Deferred", "--format", "text"]);
-    assert!(text.ok, "{}", text.stderr);
+    assert!(text.ok, "{}", text.said());
     assert!(
         text.stdout.contains("(trigger: later, deferred 0m)"),
         "{}",
@@ -1674,7 +1774,7 @@ fn test_in_json_a_check_writes_one_document_and_a_finding_an_envelope() {
     assert!(!ran.ok, "a violation exits 1");
     let report = one_document(&ran.stdout);
     assert_eq!(report["violations"][0]["harp_id"], harp);
-    assert_eq!(one_document(&ran.stderr)["code"], codes::lint_violations());
+    assert_eq!(ran.error()["code"], codes::lint_violations());
 }
 
 #[test]
@@ -1714,7 +1814,7 @@ fn test_a_list_sorted_by_priority_ranks_the_projects_tasks_through_its_store() {
 fn test_in_json_a_stream_writes_one_document_a_line() {
     let env = Env::new("jq-watch-harp");
     let added = env.run(&["tasks", "add", "Ship", "it", "--format", "json"]);
-    assert!(added.ok, "{}", added.stderr);
+    assert!(added.ok, "{}", added.said());
     env.permit_every_tag();
     let watching = watch::Watching::start(&env, &["--format", "json"]);
     // Priming line, then a change (owner-authorised with slice D approval
@@ -1724,7 +1824,7 @@ fn test_in_json_a_stream_writes_one_document_a_line() {
     assert_eq!(primed["kind"], "tasks");
     let harp = one_document(&added.stdout)["harp_id"].to_string();
     let tagged = env.run(&["tasks", "tag", "add", harp.trim_matches('"'), "x"]);
-    assert!(tagged.ok, "{}", tagged.stderr);
+    assert!(tagged.ok, "{}", tagged.said());
     assert_eq!(one_document(&watching.line())["event"], "changed");
     if let Some(status) = watching.stop("INT") {
         assert!(status.success(), "SIGINT is a clean end: {status}");
@@ -1735,9 +1835,9 @@ fn test_in_json_a_stream_writes_one_document_a_line() {
 fn test_in_json_each_project_command_writes_one_document_and_errors_an_envelope() {
     let env = Env::new("jq-project-harp");
     let added = env.run(&["tasks", "add", "Ship", "it", "--format", "json"]);
-    assert!(added.ok, "{}", added.stderr);
+    assert!(added.ok, "{}", added.said());
     let shown = env.run(&["manage", "project", "show", "--format", "json"]);
-    assert!(shown.ok, "{}", shown.stderr);
+    assert!(shown.ok, "{}", shown.said());
     let project = one_document(&shown.stdout)["project_id"]
         .as_str()
         .expect("the project added to")
@@ -1748,7 +1848,7 @@ fn test_in_json_each_project_command_writes_one_document_and_errors_an_envelope(
         &["manage", "doctor", "repoint", &project, "--format", "json"],
     ] {
         let ran = env.run(args);
-        assert!(ran.ok, "{args:?}: {}", ran.stderr);
+        assert!(ran.ok, "{args:?}: {}", ran.said());
         one_document(&ran.stdout);
     }
     let refused = env.run(&[
@@ -1760,11 +1860,8 @@ fn test_in_json_each_project_command_writes_one_document_and_errors_an_envelope(
         "json",
     ]);
     assert!(!refused.ok);
-    assert_eq!(refused.stdout, "", "an error leaves stdout empty");
-    assert_eq!(
-        one_document(&refused.stderr)["code"],
-        codes::unknown_project()
-    );
+    assert!(!refused.answered(), "an error leaves stdout empty");
+    assert_eq!(refused.error()["code"], codes::unknown_project());
 }
 
 /// A store as the e996ea4 build wrote one, migration 0005 pending (see
@@ -1828,12 +1925,12 @@ fn test_a_store_an_older_generation_wrote_is_read_by_every_command() {
     let env = Env::new("old-generation-harp");
     let store = project_with_store(&env, OLD_GENERATION);
     let listed = env.run(&["tasks", "list", "--format", "json"]);
-    assert!(listed.ok, "{}", listed.stderr);
+    assert!(listed.ok, "{}", listed.said());
     assert_eq!(listed.json().as_array().unwrap().len(), 2, "both tasks");
     let shown = env.run(&["manage", "schema", "show", "--format", "json"]);
-    assert!(shown.ok, "{}", shown.stderr);
+    assert!(shown.ok, "{}", shown.said());
     let added = env.run(&["tasks", "add", "one more", "--format", "json"]);
-    assert!(added.ok, "{}", added.stderr);
+    assert!(added.ok, "{}", added.said());
     assert_eq!(env.list().len(), 3, "written beside the legacy pages");
     let backups: Vec<_> = tree(store.parent().unwrap())
         .into_iter()
@@ -1855,7 +1952,7 @@ fn test_with_the_old_store_moved_aside_the_project_starts_a_new_one() {
     let store = project_with_store(&env, OLD_GENERATION);
     disk::rename(&store, store.with_file_name("state.db.archive-2026-11-07")).unwrap();
     let added = env.run(&["tasks", "add", "afresh", "--format", "json"]);
-    assert!(added.ok, "{}", added.stderr);
+    assert!(added.ok, "{}", added.said());
     assert_eq!(env.list().len(), 1, "only the new store's task");
 }
 
@@ -1867,7 +1964,7 @@ fn test_a_read_of_a_store_this_generation_wrote_migrates_and_backs_it_up_and_lis
     let env = Env::new("before-0005-harp");
     let store = project_with_store(&env, THIS_GENERATION_BEFORE_0005);
     let listed = env.run(&["tasks", "list", "--format", "json"]);
-    assert!(listed.ok, "{}", listed.stderr);
+    assert!(listed.ok, "{}", listed.said());
     assert_eq!(listed.json().as_array().unwrap().len(), 2, "both tasks");
     let backups: Vec<PathBuf> = disk::read_dir(store.parent().unwrap())
         .unwrap()
@@ -1935,7 +2032,7 @@ fn test_every_command_closes_its_store_before_it_exits() {
         (&["plans", "list", "--format", "json"], false),
     ] {
         let ran = env.run(args);
-        assert!(ran.ok, "{args:?}: {}", ran.stderr);
+        assert!(ran.ok, "{args:?}: {}", ran.said());
         assert!(!logged(), "{args:?}: the log holds nothing");
         if writes {
             assert_eq!(beside(), Vec::<&str>::new(), "{args:?}: nothing beside it");

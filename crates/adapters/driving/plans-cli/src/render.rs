@@ -6,8 +6,10 @@
 
 use std::io::{self, Write};
 
+use cli_output::{Output, View};
 use plans_application::{CheckReport, Plan, PlanText};
-use presentation::{Catalog, Render};
+use presentation::line::Line;
+use presentation::Render;
 use serde::Serialize;
 
 /// A plan as JSON.
@@ -79,6 +81,22 @@ impl Render for Written<'_> {
 /// `plans list`'s answer.
 pub struct Listed<'a>(pub &'a [Plan]);
 
+impl View for Written<'_> {
+    const TYPE: &'static str = "taskloom.cli.v1.Plan";
+}
+
+impl View for Listed<'_> {
+    const TYPE: &'static str = "taskloom.cli.v1.PlanList";
+}
+
+impl View for Shown<'_> {
+    const TYPE: &'static str = "taskloom.cli.v1.PlanShown";
+}
+
+impl View for Checked<'_> {
+    const TYPE: &'static str = "taskloom.cli.v1.PlanCheck";
+}
+
 impl Render for Listed<'_> {
     fn json(&self) -> impl Serialize + '_ {
         self.0.iter().map(PlanJson::of).collect::<Vec<_>>()
@@ -116,14 +134,14 @@ impl Render for Shown<'_> {
 #[derive(Serialize)]
 struct CheckJson {
     ok: bool,
-    findings: Vec<diagnostic_json::Envelope>,
+    findings: Vec<Line>,
 }
 
 /// `plans check`'s answer: each finding as a diagnostic, its catalog
-/// message in text, its envelope (code, args, message) in JSON.
+/// message in text, a line (code, message, args under `ext`) in JSON.
 pub struct Checked<'a> {
     pub report: &'a CheckReport,
-    pub catalog: &'a Catalog,
+    pub output: &'a Output<'a>,
 }
 
 impl Render for Checked<'_> {
@@ -134,7 +152,7 @@ impl Render for Checked<'_> {
                 .report
                 .findings
                 .iter()
-                .map(|finding| diagnostic_json::envelope(self.catalog, finding))
+                .map(|finding| self.output.line(finding))
                 .collect(),
         }
     }
@@ -146,7 +164,7 @@ impl Render for Checked<'_> {
         self.report
             .findings
             .iter()
-            .try_for_each(|finding| writeln!(out, "{}", self.catalog.message(finding)))
+            .try_for_each(|finding| writeln!(out, "{}", self.output.catalog().message(finding)))
     }
 }
 

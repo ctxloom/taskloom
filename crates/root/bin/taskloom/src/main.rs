@@ -203,12 +203,13 @@ fn closing(
     runtime: &tokio::runtime::Runtime,
     held: impl Close,
     exit: Exit,
+    format: presentation::Format,
     catalog: &presentation::Catalog,
 ) -> Exit {
     match runtime.block_on(held.close()) {
         Ok(()) => exit,
         Err(e) => {
-            eprintln!("{}: {}", tasks_cli::PROG, catalog.message(&e));
+            tasks_cli::fail(e, Exit::FAILED, format, catalog);
             exit.worst(Exit::FAILED)
         }
     }
@@ -232,7 +233,7 @@ fn import(
         &mut io::stdout().lock(),
         &mut io::stderr().lock(),
     ));
-    closing(runtime, importer, exit, catalog)
+    closing(runtime, importer, exit, format, catalog)
 }
 
 /// `taskloom tasks watch`: the project's task events on stdout, polled every
@@ -279,6 +280,7 @@ fn store_group(
     taskloom: &Taskloom,
     command: store_cli::Command,
     project: Option<String>,
+    format: presentation::Format,
     catalog: &presentation::Catalog,
 ) -> Exit {
     let mut projects = taskloom.projects();
@@ -301,7 +303,7 @@ fn store_group(
         &mut io::stderr().lock(),
     ));
     // The projects' check and export close the stores they open.
-    closing(runtime, tasks, exit, catalog)
+    closing(runtime, tasks, exit, format, catalog)
 }
 
 /// The project commands, over the project registry and the SQLite store's
@@ -376,6 +378,7 @@ fn stamp_plan(
     settings: &plans_cli::Settings,
     catalog: &presentation::Catalog,
 ) -> Exit {
+    let format = settings.format;
     let mut payload = String::new();
     // A payload that cannot be read is the hook's to say, as an empty one.
     let _ = io::stdin().lock().read_to_string(&mut payload);
@@ -387,7 +390,7 @@ fn stamp_plan(
         &mut plans,
         &mut io::stderr().lock(),
     );
-    closing(runtime, plans, exit, catalog)
+    closing(runtime, plans, exit, format, catalog)
 }
 
 /// The `plans` group, over the plans use cases: the plan files wherever
@@ -400,6 +403,7 @@ fn plan_group(
     settings: &plans_cli::Settings,
     catalog: &presentation::Catalog,
 ) -> Exit {
+    let format = settings.format;
     let mut plans = taskloom.plans(project);
     let exit = runtime.block_on(plans_cli::run(
         group,
@@ -409,7 +413,7 @@ fn plan_group(
         &mut io::stdout().lock(),
         &mut io::stderr().lock(),
     ));
-    closing(runtime, plans, exit, catalog)
+    closing(runtime, plans, exit, format, catalog)
 }
 
 /// The harp of the session `CTXLOOM_SESSION` names: its resource name,
@@ -485,13 +489,14 @@ fn main() -> ExitCode {
     // The working directory, HOME, CTXLOOM_ROOT, CTXLOOM_PROJECT_ID and
     // the variables, read once; an unreadable working directory fails
     // only the commands that need it.
+    let reporting = globals.reporting_format(&context);
     let built = tasks_lib::Builder::from_process()
         .config_set(globals.config_set.clone())
         .build();
     let taskloom = match built {
         Ok(taskloom) => taskloom,
         Err(e) => {
-            eprintln!("{}: {}", tasks_cli::PROG, catalog.message(&e));
+            tasks_cli::fail(e, Exit::FAILED, reporting, &catalog);
             return ExitStatuses::new(false).process(Exit::FAILED);
         }
     };
@@ -513,7 +518,7 @@ fn main() -> ExitCode {
         &mut stdout.lock(),
         &mut stderr.lock(),
     ));
-    statuses.process(closing(&runtime, service, exit, &catalog))
+    statuses.process(closing(&runtime, service, exit, reporting, &catalog))
 }
 
 /// The commands that are no task use case's: `manage migrate tasks`, `tasks
@@ -526,7 +531,12 @@ fn mounted(
     context: &Context,
     catalog: &presentation::Catalog,
 ) -> Exit {
-    let format = match globals.format(context, catalog, &mut io::stderr().lock()) {
+    let format = match globals.format(
+        context,
+        catalog,
+        &mut io::stdout().lock(),
+        &mut io::stderr().lock(),
+    ) {
         Ok(format) => format,
         Err(exit) => return exit,
     };
@@ -546,7 +556,9 @@ fn mounted(
             };
             project_group(taskloom, group, &settings, catalog)
         }
-        Mounted::Store(command) => store_group(runtime, taskloom, command, project, catalog),
+        Mounted::Store(command) => {
+            store_group(runtime, taskloom, command, project, format, catalog)
+        }
         Mounted::Plans(group) => {
             plan_group(runtime, taskloom, group, project, &plan_settings(), catalog)
         }
@@ -559,7 +571,7 @@ fn mounted(
                 &plan_settings(),
                 catalog,
             );
-            closing(runtime, plans, exit, catalog)
+            closing(runtime, plans, exit, format, catalog)
         }
         Mounted::StampPlan => stamp_plan(runtime, taskloom, project, &plan_settings(), catalog),
         Mounted::Watch(args) => {
@@ -578,7 +590,7 @@ fn mounted(
                 &settings,
                 catalog,
             );
-            closing(runtime, service, exit, catalog)
+            closing(runtime, service, exit, format, catalog)
         }
     }
 }

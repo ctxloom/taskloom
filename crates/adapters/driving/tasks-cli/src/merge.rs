@@ -6,6 +6,7 @@
 use std::io::{self, Write};
 
 use clap::Args;
+use cli_output::View;
 use cli_support::Exit;
 use presentation::{text, Render};
 use serde::Serialize;
@@ -13,7 +14,7 @@ use tasks_application::{MergeRequest, MergeService, Merging, Outcome};
 
 use crate::commands::{ApplyArgs, Ctx};
 use crate::shell::shell_word;
-use crate::{dead_lettered, notify, output_failed, CliError, Notice, PROG};
+use crate::{dead_lettered, output_failed, CliError, Notice, PROG};
 
 /// `tasks import`'s arguments.
 #[derive(Args, Debug)]
@@ -45,23 +46,26 @@ pub(crate) async fn import(
         source: args.source,
         apply: args.apply.applies(),
     };
-    let (format, catalog) = (ctx.format, ctx.catalog);
+    let output = ctx.output;
     let merging = service.merge(request).await.map_err(CliError::App)?;
-    dead_lettered(&merging.dead_letters, err).map_err(output_failed)?;
+    dead_lettered(&merging.dead_letters, output, err).map_err(output_failed)?;
     if let (Some(target), true) = (&merging.target, merging.applied) {
-        notify(&Notice::project(target), catalog, err).map_err(output_failed)?;
+        output
+            .notice(&Notice::project(target), err)
+            .map_err(output_failed)?;
     }
-    presentation::render(out, format, &MergeReport(&merging)).map_err(output_failed)?;
+    if !merging.applied && merging.would_change() {
+        let command = format!("{PROG} tasks import {} --yes", shell_word(&apply.source));
+        output.previewed(&command, err).map_err(output_failed)?;
+    }
+    output
+        .answer(out, &MergeReport(&merging))
+        .map_err(output_failed)?;
     let conflicting = merging.count(Outcome::Conflict);
     if conflicting > 0 {
         return Err(CliError::ImportConflicts { count: conflicting });
     }
-    let exit = args.apply.exit_after(merging.would_change());
-    if !merging.applied && merging.would_change() {
-        let command = format!("{PROG} tasks import {} --yes", shell_word(&apply.source));
-        notify(&Notice::Preview { command }, catalog, err).map_err(output_failed)?;
-    }
-    Ok(exit)
+    Ok(args.apply.exit_after(merging.would_change()))
 }
 
 /// A merge's report: JSON its fields in this order; text a line of counts
@@ -70,7 +74,6 @@ pub struct MergeReport<'a>(pub &'a Merging);
 
 #[derive(Serialize)]
 struct ReportJson<'a> {
-    applied: bool,
     source: SourceJson<'a>,
     target: Option<TargetJson<'a>>,
     tasks_added: usize,
@@ -99,15 +102,17 @@ struct TaskJson<'a> {
     harp_id: &'a str,
     outcome: &'static str,
     events: usize,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     differs: &'a Vec<&'static str>,
+}
+
+impl View for MergeReport<'_> {
+    const TYPE: &'static str = "taskloom.cli.v1.TaskMerge";
 }
 
 impl Render for MergeReport<'_> {
     fn json(&self) -> impl Serialize + '_ {
         let merging = self.0;
         ReportJson {
-            applied: merging.applied,
             source: SourceJson {
                 project_id: &merging.source.id,
                 store: merging.source.store.display().to_string(),

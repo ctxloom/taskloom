@@ -48,17 +48,22 @@ impl World {
 
     /// `taskloom args --json` in `cwd`, which must succeed: its document.
     fn json(&self, cwd: &Path, args: &[&str]) -> Value {
+        self.ran_json(cwd, args).json()
+    }
+
+    /// [`World::json`], the whole run: for what it said besides the answer.
+    fn ran_json(&self, cwd: &Path, args: &[&str]) -> Ran {
         let mut args = args.to_vec();
         args.extend(["--format", "json"]);
         let ran = self.run(cwd, &args);
-        assert!(ran.ok, "{args:?}: {}", ran.stderr);
-        ran.json()
+        assert!(ran.ok, "{args:?}: {}", ran.said());
+        ran
     }
 
     /// Add a task in `cwd`: the project it went to.
     fn add(&self, cwd: &Path, text: &str) -> String {
         let ran = self.run(cwd, &["tasks", "add", text, "--format", "json"]);
-        assert!(ran.ok, "add: {}", ran.stderr);
+        assert!(ran.ok, "add: {}", ran.said());
         self.json(cwd, &["manage", "project", "show"])["project_id"]
             .as_str()
             .expect("a project")
@@ -147,8 +152,9 @@ fn test_a_second_clone_with_the_committed_marker_shares_the_project_by_design() 
     );
 
     // heal registers the second tree beside the first, and that is all.
-    let healed = world.json(&second, &["manage", "doctor", "heal", "--yes"]);
-    assert_eq!(healed["applied"], true);
+    let ran = world.ran_json(&second, &["manage", "doctor", "heal", "--yes"]);
+    assert!(!ran.previewed());
+    let healed = ran.json();
     assert_eq!(
         healed["changes"],
         serde_json::json!([{"kind": "register", "project_id": id, "path": second.display().to_string()}])
@@ -184,19 +190,20 @@ fn test_a_tree_that_forked_is_repointed_and_its_own_database_orphaned_then_remov
     let refused = world.run(&copy, &["manage", "doctor", "repoint", &kept, "--yes"]);
     assert!(!refused.ok);
     assert!(
-        refused.stderr.contains("pass --share"),
+        refused.said().contains("pass --share"),
         "{}",
-        refused.stderr
+        refused.said()
     );
-    let would = world.json(&copy, &["manage", "doctor", "repoint", &kept, "--share"]);
-    assert_eq!(would["applied"], false);
+    let would = world.ran_json(&copy, &["manage", "doctor", "repoint", &kept, "--share"]);
+    assert!(would.previewed());
     assert_eq!(world.texts(&copy), ["the copy's task"], "only reported");
 
-    let made = world.json(
+    let made = world.ran_json(
         &copy,
         &["manage", "doctor", "repoint", &kept, "--share", "--yes"],
     );
-    assert_eq!(made["applied"], true);
+    assert!(!made.previewed());
+    let made = made.json();
     assert_eq!(made["previous"], forked.as_str());
     assert_eq!(world.texts(&copy), ["the original's task"], "found again");
     assert_eq!(
@@ -216,14 +223,14 @@ fn test_a_tree_that_forked_is_repointed_and_its_own_database_orphaned_then_remov
         &["manage", "doctor", "orphans", "remove", &kept, "--yes"],
     );
     assert!(!not_orphaned.ok, "a live database is refused");
-    let reported = world.json(&copy, &["manage", "doctor", "orphans", "remove", &forked]);
-    assert_eq!(reported["applied"], false);
+    let reported = world.ran_json(&copy, &["manage", "doctor", "orphans", "remove", &forked]);
+    assert!(reported.previewed());
     assert!(disk::exists(world.database(&forked)), "only reported");
-    let removed = world.json(
+    let removed = world.ran_json(
         &copy,
         &["manage", "doctor", "orphans", "remove", &forked, "--yes"],
     );
-    assert_eq!(removed["applied"], true);
+    assert!(!removed.previewed());
     assert!(!disk::exists(world.database(&forked)));
     assert!(disk::exists(world.database(&kept).join("state.db")));
     assert_eq!(world.texts(&original), ["the original's task"]);
@@ -256,7 +263,7 @@ fn test_a_lost_marker_is_shown_and_healed_from_the_registry() {
         &tree,
         &["manage", "doctor", "heal", "--yes", "--format", "text"],
     );
-    assert!(text.ok, "{}", text.stderr);
+    assert!(text.ok, "{}", text.said());
     assert!(text.stdout.starts_with("Changed:\n"), "{}", text.stdout);
     assert_eq!(
         disk::read_to_string(tree.join(".project-id")).unwrap(),
@@ -328,7 +335,7 @@ fn test_every_project_command_answers_as_text_too() {
         &["manage", "doctor", "orphans"],
     ] {
         let ran = world.run(&tree, &[args, &["--format", "text"]].concat());
-        assert!(ran.ok, "{args:?}: {}", ran.stderr);
+        assert!(ran.ok, "{args:?}: {}", ran.said());
         assert!(
             serde_json::from_str::<Value>(&ran.stdout).is_err(),
             "{}",
@@ -392,9 +399,11 @@ fn test_heal_reports_a_damaged_database_from_the_catalog_and_leaves_it_damaged()
         damage["code"],
         angzarr_embedded::angzarr_store_sqlite::damage_sample().code()
     );
-    let first = damage["args"]["first"].as_str().expect("the first problem");
+    let first = damage["ext"]["args"]["first"]
+        .as_str()
+        .expect("the first problem");
     assert!(first.contains("events_by_command"), "{damage}");
-    assert!(damage["args"]["more"].is_u64(), "{damage}");
+    assert!(damage["ext"]["args"]["more"].is_u64(), "{damage}");
     assert!(
         damage["message"]
             .as_str()
@@ -404,7 +413,7 @@ fn test_heal_reports_a_damaged_database_from_the_catalog_and_leaves_it_damaged()
     );
 
     let text = world.run(&tree, &["manage", "doctor", "heal", "--format", "text"]);
-    assert!(text.ok, "{}", text.stderr);
+    assert!(text.ok, "{}", text.said());
     assert!(
         text.stdout.contains(&format!(
             "Not resolved:\n  - {}, the database of {id}: the database file is damaged: {first}",

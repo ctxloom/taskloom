@@ -1,9 +1,9 @@
-//! What a command tells the person besides its answer, on stderr: never
-//! on stdout, which stays one JSON document.
+//! What a command tells the person besides its answer: in text on stderr,
+//! in JSON the notes of the envelope.
 
 use std::fmt;
 
-use coded_diagnostic::{code, Arg, Diagnostic};
+use coded_diagnostic::{code, Arg, Diagnostic, Severity};
 use tasks_application::Project;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -29,12 +29,8 @@ pub enum Notice {
     Omitted { omitted: usize },
     /// A prune found no project here, so prunes nothing.
     NothingToPrune,
-    /// A prune reported what it would take, and took nothing: `command`
-    /// takes it.
-    ReportOnly { command: String },
-    /// A change reported what it would do, and changed nothing: `command`
-    /// does it.
-    Preview { command: String },
+    /// A line the kernel wrote to its dead letters, as it is said.
+    DeadLetter { line: String },
 }
 
 impl Notice {
@@ -66,8 +62,14 @@ impl Diagnostic for Notice {
             Notice::Hidden { .. } => code!("hidden"),
             Notice::Omitted { .. } => code!("omitted"),
             Notice::NothingToPrune => code!("nothing-to-prune"),
-            Notice::ReportOnly { .. } => code!("report-only"),
-            Notice::Preview { .. } => code!("preview"),
+            Notice::DeadLetter { .. } => code!("dead-letter"),
+        }
+    }
+
+    fn severity(&self) -> Severity {
+        match self {
+            Notice::Project { .. } | Notice::UnrootedProject { .. } => Severity::Info,
+            _ => Severity::Warn,
         }
     }
 
@@ -88,9 +90,7 @@ impl Diagnostic for Notice {
                 ("deferred", (*deferred).into()),
             ],
             Notice::Omitted { omitted } => vec![("omitted", (*omitted).into())],
-            Notice::ReportOnly { command } | Notice::Preview { command } => {
-                vec![("command", command.as_str().into())]
-            }
+            Notice::DeadLetter { line } => vec![("line", line.as_str().into())],
             Notice::NoProject | Notice::NothingToPrune => Vec::new(),
         }
     }

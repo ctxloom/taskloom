@@ -818,9 +818,11 @@ restarted on a freed harp is under "Where it stands".
   command's contract, not how many results came back: a command whose
   request can name only one item answers a bare object; a command that can
   take or return several (`show`, `list`, any query) always answers an
-  array, even when it holds one. An error in JSON is a
-  `{code, args, message}` envelope on stderr, a nested cause an envelope in
-  its turn, and the exit code is 32 or 48 by what ended it; in text it is the catalog message.
+  array, even when it holds one. An error in JSON is the
+  `error` of the envelope on stdout (a line: code, message, args under
+  `ext`; a nested cause stays a `{code, args, message}` arg), and the exit
+  code is 32 or 48 by what ended it; in text it is the catalog message on
+  stderr.
 - Presentation (Decided 10). Formats are not core ports: the core returns
   typed values and `TaskService` is the driving seam (`WatchService` is
   polled for whether the store changed, not pushed into a presenter).

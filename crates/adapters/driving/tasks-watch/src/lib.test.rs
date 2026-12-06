@@ -187,12 +187,35 @@ struct Streamed {
 }
 
 impl Streamed {
-    /// The lines as JSON documents.
-    fn json(&self) -> Vec<Value> {
+    /// The envelopes the lines are, one JSON document a line.
+    fn envelopes(&self) -> Vec<Value> {
         self.lines
             .iter()
             .map(|l| serde_json::from_str(l).expect("one JSON document a line"))
             .collect()
+    }
+
+    /// The values of the lines that are answers: each in an envelope of
+    /// the event's type.
+    fn json(&self) -> Vec<Value> {
+        self.envelopes()
+            .into_iter()
+            .filter(|envelope| envelope["error"].is_null())
+            .map(|envelope| {
+                assert_eq!(envelope["tidemark"], 1);
+                assert_eq!(envelope["type"], "taskloom.cli.v1.TaskEvent");
+                envelope["value"].clone()
+            })
+            .collect()
+    }
+
+    /// The error the stream ended with: the last line, with no value.
+    fn error(&self) -> Value {
+        let last = self.envelopes().pop().expect("a last line");
+        assert_eq!(last["value"], Value::Null);
+        assert_eq!(last["type"], Value::Null);
+        assert_eq!(self.err, "", "everything is on stdout under json");
+        last["error"].clone()
     }
 }
 
@@ -239,12 +262,14 @@ fn test_the_priming_line_is_written_at_once_with_the_heads_as_the_cursor() {
     service.heads = [(stream_of(A), 3), (stream_of(B), 1)].into();
     let streamed = stream(&mut service, &json_settings(), 0);
     assert_eq!(streamed.code, 0, "{}", streamed.err);
-    assert_eq!(
-        streamed.lines,
-        [format!(
-            r#"{{"v":1,"event":"primed","kind":"tasks","project":"jolly-mute-magma","cursor":"{}"}}"#,
+    assert_eq!(streamed.lines.len(), 1);
+    assert!(
+        streamed.lines[0].contains(&format!(
+            r#""value":{{"event":"primed","kind":"tasks","project":"jolly-mute-magma","cursor":"{}"}}"#,
             cursor(&[(A, 3), (B, 1)])
-        )]
+        )),
+        "{}",
+        streamed.lines[0]
     );
     assert_eq!(service.polled, 0, "stopped before any tick");
     assert!(service.scanned.is_empty(), "no replay without a cursor");
@@ -283,14 +308,14 @@ fn test_each_event_is_a_line_with_its_stream_sequence_task_and_the_cursor_after_
     assert_eq!(streamed.code, 0, "{}", streamed.err);
     let lines = streamed.json();
     assert_eq!(lines.len(), 4, "{lines:?}");
-    assert_eq!(
-        streamed.lines[1],
-        format!(
-            r#"{{"v":1,"event":"changed","project":"jolly-mute-magma","stream":"{}","sequence":0,"harp_id":"swift-amber","task":{{"text":"Alpha","status":"To Do","tags":[],"removed":false,"notes":[]}},"cursor":"{}"}}"#,
+    assert!(
+        streamed.lines[1].contains(&format!(
+            r#""value":{{"event":"changed","project":"jolly-mute-magma","stream":"{}","sequence":0,"harp_id":"swift-amber","task":{{"text":"Alpha","status":"To Do","tags":[],"removed":false,"notes":[]}},"cursor":"{}"}}"#,
             name(&stream_of(A)),
             cursor(&[(A, 1)])
-        ),
-        "field order is fixed"
+        )),
+        "field order is fixed: {}",
+        streamed.lines[1]
     );
     assert_eq!(lines[2]["task"]["tags"], json!(["area:cli"]));
     assert_eq!(lines[2]["sequence"], 1);
@@ -335,14 +360,14 @@ fn test_an_event_line_carries_the_tasks_notes_whole() {
         .scanning(vec![vec![event(A, 0, "swift-amber", "Alpha", &[]), noted]]);
     let streamed = stream(&mut service, &json_settings(), 1);
     assert_eq!(streamed.code, 0, "{}", streamed.err);
-    assert_eq!(
-        streamed.lines[2],
-        format!(
-            r#"{{"v":1,"event":"changed","project":"jolly-mute-magma","stream":"{}","sequence":1,"harp_id":"swift-amber","task":{{"text":"Alpha","status":"To Do","tags":[],"removed":false,"notes":[{{"id":1,"text":"Checked the lock file","origin_session":"calm-otter","created_at":"2026-06-10T02:35:21Z","edited_at":"2026-06-10T02:35:23Z","edited_session":"brisk-heron"}}]}},"cursor":"{}"}}"#,
+    assert!(
+        streamed.lines[2].contains(&format!(
+            r#""value":{{"event":"changed","project":"jolly-mute-magma","stream":"{}","sequence":1,"harp_id":"swift-amber","task":{{"text":"Alpha","status":"To Do","tags":[],"removed":false,"notes":[{{"id":1,"text":"Checked the lock file","origin_session":"calm-otter","created_at":"2026-06-10T02:35:21Z","edited_at":"2026-06-10T02:35:23Z","edited_session":"brisk-heron"}}]}},"cursor":"{}"}}"#,
             name(&stream_of(A)),
             cursor(&[(A, 2)])
-        ),
-        "the notes last in the task"
+        )),
+        "the notes last in the task: {}",
+        streamed.lines[2]
     );
     assert_eq!(streamed.json()[1]["task"]["notes"], json!([]), "none: []");
 }
@@ -401,13 +426,14 @@ fn test_an_expired_stream_is_a_line_and_the_cursor_resumes_after_its_tombstone()
     service.heads = [(stream_of(A), 5), (stream_of(B), 2)].into();
     let streamed = stream(&mut service, &json_settings(), 1);
     let lines = streamed.json();
-    assert_eq!(
-        streamed.lines[1],
-        format!(
-            r#"{{"v":1,"event":"expired","project":"jolly-mute-magma","stream":"{}","cursor":"{}"}}"#,
+    assert!(
+        streamed.lines[1].contains(&format!(
+            r#""value":{{"event":"expired","project":"jolly-mute-magma","stream":"{}","cursor":"{}"}}"#,
             name(&stream_of(A)),
             cursor(&[(A, 3), (B, 2)])
-        )
+        )),
+        "{}",
+        streamed.lines[1]
     );
     // Continued after the tombstone: the cursor holds the new event.
     assert_eq!(lines[2]["cursor"], cursor(&[(A, 4), (B, 2)]));
@@ -470,7 +496,7 @@ fn test_a_cursor_invalid_on_its_own_content_is_exit_48_before_the_store_is_asked
         };
         let streamed = stream(&mut service, &resumed, 3);
         assert_eq!(streamed.code, 48, "{bad:?}: {}", streamed.err);
-        assert!(streamed.lines.is_empty(), "{bad:?}: no priming line");
+        assert!(streamed.json().is_empty(), "{bad:?}: no priming line");
         assert_eq!(service.requests, [], "{bad:?}: no state was read");
     }
 }
@@ -491,10 +517,10 @@ fn test_an_unknown_version_names_the_supported_one() {
     };
     let streamed = stream(&mut Scripted::of(vec![]), &resumed, 0);
     assert_eq!(streamed.code, 48);
-    let envelope: Value = serde_json::from_str(&streamed.err).unwrap();
-    assert_eq!(envelope["code"], code!("cursor-version"));
-    assert_eq!(envelope["args"]["found"], 999);
-    assert_eq!(envelope["args"]["supported"], 1);
+    let error = streamed.error();
+    assert_eq!(error["code"], code!("cursor-version"));
+    assert_eq!(error["ext"]["args"]["found"], 999);
+    assert_eq!(error["ext"]["args"]["supported"], 1);
 }
 
 fn base64_decode(text: &str) -> Vec<u8> {
@@ -516,13 +542,12 @@ fn test_another_projects_cursor_is_exit_48_before_any_stream_is_read() {
     };
     let streamed = stream(&mut service, &resumed, 3);
     assert_eq!(streamed.code, 48, "{}", streamed.err);
-    assert!(streamed.lines.is_empty());
+    assert!(streamed.json().is_empty());
     assert_eq!(
         (service.headed, service.scanned.len(), service.polled),
         (0, 0, 0)
     );
-    let envelope: Value = serde_json::from_str(&streamed.err).unwrap();
-    assert_eq!(envelope["code"], code!("cursor-foreign"));
+    assert_eq!(streamed.error()["code"], code!("cursor-foreign"));
 }
 
 #[test]
@@ -531,10 +556,10 @@ fn test_a_project_with_no_store_is_exit_48_with_no_priming_line() {
     service.no_store = true;
     let streamed = stream(&mut service, &json_settings(), 3);
     assert_eq!(streamed.code, 48);
-    assert!(streamed.lines.is_empty());
-    let envelope: Value = serde_json::from_str(&streamed.err).unwrap();
-    assert_eq!(envelope["code"], code!("unknown-project"));
-    assert_eq!(envelope["args"]["project"], "jolly-mute-magma");
+    assert!(streamed.json().is_empty());
+    let error = streamed.error();
+    assert_eq!(error["code"], code!("unknown-project"));
+    assert_eq!(error["ext"]["args"]["project"], "jolly-mute-magma");
 
     // A cursor of its own does not change that (it is another's only once
     // the project is known).
@@ -560,8 +585,7 @@ fn test_a_watch_where_there_is_no_project_says_so_and_writes_no_line() {
     assert_eq!(service.polled, 0);
 
     let streamed = stream(&mut Scripted::default(), &json_settings(), 3);
-    let envelope: Value = serde_json::from_str(&streamed.err).expect("an envelope");
-    assert_eq!(envelope["code"], code!("no-project"));
+    assert_eq!(streamed.error()["code"], code!("no-project"));
 }
 
 #[test]
@@ -589,9 +613,8 @@ fn test_a_watch_a_poll_or_a_scan_that_fails_ends_the_stream_with_why() {
     };
     let streamed = stream(&mut service, &json_settings(), 3);
     assert_eq!(streamed.code, 32);
-    assert!(streamed.lines.is_empty());
-    let envelope: Value = serde_json::from_str(&streamed.err).unwrap();
-    assert_eq!(envelope["code"], AppError::NoProject.code());
+    assert!(streamed.json().is_empty());
+    assert_eq!(streamed.error()["code"], AppError::NoProject.code());
 
     let mut service = Scripted::of(vec![false]);
     service.polls.push_back(Err(why.clone()));
@@ -604,7 +627,12 @@ fn test_a_watch_a_poll_or_a_scan_that_fails_ends_the_stream_with_why() {
     service.scans.push_back(Err(why.clone()));
     let streamed = stream(&mut service, &json_settings(), 3);
     assert_eq!(streamed.code, 32);
-    assert_eq!(streamed.lines.len(), 1);
+    assert_eq!(streamed.json().len(), 1, "what was written stays written");
+    assert_eq!(
+        streamed.envelopes().len(),
+        2,
+        "and the error ends the stream"
+    );
 
     // The replay of a resume fails the same way.
     let mut service = Scripted::of(vec![]);
@@ -630,12 +658,13 @@ fn test_a_heartbeat_comes_after_that_many_quiet_ticks_with_the_current_cursor() 
     let lines = streamed.json();
     // Priming, then a beat at the third and sixth quiet tick.
     assert_eq!(lines.len(), 3, "{lines:?}");
-    assert_eq!(
-        streamed.lines[1],
-        format!(
-            r#"{{"v":1,"event":"heartbeat","project":"jolly-mute-magma","cursor":"{}"}}"#,
+    assert!(
+        streamed.lines[1].contains(&format!(
+            r#""value":{{"event":"heartbeat","project":"jolly-mute-magma","cursor":"{}"}}"#,
             cursor(&[(A, 3)])
-        )
+        )),
+        "{}",
+        streamed.lines[1]
     );
     assert_eq!(lines[2]["event"], "heartbeat");
 }
@@ -755,8 +784,8 @@ fn test_a_stream_no_one_reads_ends_with_why() {
         &mut err,
     ));
     assert_eq!(code.code(false), 32, "an output that is gone is a failure");
-    let envelope: Value = serde_json::from_str(&String::from_utf8(err).unwrap()).unwrap();
-    assert_eq!(envelope["code"], code!("output"));
+    // The envelope would go where the lines could not.
+    assert!(err.is_empty());
     assert_eq!(service.polled, 0);
 }
 

@@ -47,13 +47,13 @@ impl World {
 fn the_retired_ctxloom_plan_tag_is_refused_on_write() {
     let world = World::new();
     let added = world.run(&["tasks", "add", "Seed", "--format", "json"]);
-    assert!(added.ok, "{}", added.stderr);
+    assert!(added.ok, "{}", added.said());
     let harp = added.json()["harp_id"].as_str().unwrap().to_string();
     let refused = world.run(&["tasks", "tag", "add", &harp, "ctxloom:plan=\"x.plan.md\""]);
     assert!(!refused.ok);
     assert!(
-        refused.stderr.contains("ctxloom:plan"),
+        refused.said().contains("ctxloom:plan"),
         "{}",
-        refused.stderr
+        refused.said()
     );
 }

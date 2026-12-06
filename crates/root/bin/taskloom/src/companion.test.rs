@@ -79,8 +79,10 @@ fn probe(home: &std::path::Path) -> Ran {
 fn test_the_version_probe_parses_as_go_ctxloom_parses_it() {
     let home = Temp::new();
     let ran = probe(home.path());
-    assert!(ran.ok, "the probe failed: {}", ran.stderr);
-    let info = parse(ran.stdout.as_bytes()).unwrap_or_else(|e| panic!("{e}: {:?}", ran.stdout));
+    assert!(ran.ok, "the probe failed: {}", ran.said());
+    // The probe's document is the envelope's value.
+    let info = parse(ran.json().to_string().as_bytes())
+        .unwrap_or_else(|e| panic!("{e}: {:?}", ran.stdout));
     assert_eq!(info.name, "taskloom");
     assert_stamped(&info.version);
     assert_eq!(predates_the_recheck(&info), None, "{info:?}");
@@ -122,7 +124,7 @@ fn test_the_version_flag_prints_gos_line_the_extension_parses() {
             .output()
             .expect("taskloom runs");
         let ran = Ran::of(output);
-        assert!(ran.ok, "{flag} failed: {}", ran.stderr);
+        assert!(ran.ok, "{flag} failed: {}", ran.said());
         let version = extension_parse(&ran.stdout);
         assert_stamped(&version);
         assert_eq!(
@@ -130,7 +132,7 @@ fn test_the_version_flag_prints_gos_line_the_extension_parses() {
             format!("taskloom version {version}\n"),
             "{flag}"
         );
-        assert_eq!(ran.stderr, "", "{flag}");
+        assert_eq!(ran.said(), "", "{flag}");
         let written = disk::read_dir(home.path()).unwrap();
         assert_eq!(written.len(), 0, "{flag} writes nothing: {written:?}");
     }
@@ -158,7 +160,7 @@ fn test_the_loadout_probe_prints_gos_document_reviewed() {
         .output()
         .expect("taskloom runs");
     let ran = Ran::of(output);
-    assert!(ran.ok, "{}", ran.stderr);
+    assert!(ran.ok, "{}", ran.said());
     assert!(
         ran.stdout == reviewed::loadout(),
         "the loadout differs from Go's, reviewed"

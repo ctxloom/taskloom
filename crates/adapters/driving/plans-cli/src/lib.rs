@@ -17,7 +17,8 @@
 //! that is none, a tag no rule admits, a blank plan root, a link naming
 //! nothing, a supersede cycle); 1 when it ran against state and the answer
 //! was negative (no such plan or task, a `check` finding), with the error
-//! on stderr (its catalog message in text, its envelope in JSON).
+//! on stderr in text; in JSON the answer, its notes and the error are the
+//! one envelope on stdout.
 //!
 //! The VS Code extension's contract (ctxloom-vscode `plans-data.ts`):
 //! `plans list --format json` is an array of objects each with `path`
@@ -28,12 +29,13 @@ mod hook;
 mod render;
 mod watch;
 
-use std::io::{self, Write};
+use std::io::Write;
 
 use clap::{Args, Subcommand};
-use cli_support::{Exit, ExitClass};
+use cli_output::{Output, View};
+use cli_support::{Exit, ExitClass, Failure};
 use plans_application::{Link, NewPlan, PlanQuery, SetPlan};
-use presentation::{Catalog, Format, Render};
+use presentation::{Catalog, Format};
 
 #[cfg(any(test, feature = "test-support"))]
 pub use error::diagnostic_samples;
@@ -203,33 +205,20 @@ pub async fn run<P: Plans>(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Exit {
-    match answer(command, settings, catalog, plans, out).await {
+    let output = Output::new(settings.prog, settings.format, catalog);
+    match answer(command, &output, plans, out).await {
         Ok(true) => Exit::FATAL_FINDINGS,
         Ok(false) => Exit::OK,
         Err(error) => {
-            let _ = report(&error, settings, catalog, err);
-            error.exit()
+            let exit = error.exit();
+            let _ = output.failed(&Failure::of(error), out, err);
+            exit
         }
     }
 }
 
-/// `error` on stderr: its envelope in JSON; in text its catalog message
-/// after the program's name.
-fn report(
-    error: &CliError,
-    settings: &Settings,
-    catalog: &Catalog,
-    err: &mut dyn Write,
-) -> io::Result<()> {
-    match settings.format {
-        Format::Text => writeln!(err, "{}: {}", settings.prog, catalog.message(error)),
-        // Format is non_exhaustive; JSON is the one other format here.
-        _ => presentation::write_json(err, &diagnostic_json::envelope(catalog, error)),
-    }
-}
-
-fn rendered(out: &mut dyn Write, format: Format, view: &impl Render) -> Result<(), CliError> {
-    presentation::render(out, format, view).map_err(|e| CliError::Output {
+fn rendered(out: &mut dyn Write, output: &Output<'_>, view: &impl View) -> Result<(), CliError> {
+    output.answer(out, view).map_err(|e| CliError::Output {
         detail: e.to_string(),
     })
 }
@@ -238,12 +227,10 @@ fn rendered(out: &mut dyn Write, format: Format, view: &impl Render) -> Result<(
 /// which is fatal findings (49).
 async fn answer<P: Plans>(
     command: Command,
-    settings: &Settings,
-    catalog: &Catalog,
+    output: &Output<'_>,
     plans: &mut P,
     out: &mut dyn Write,
 ) -> Result<bool, CliError> {
-    let format = settings.format;
     let plan_error = CliError::Plan;
     match command {
         Command::Add(args) => {
@@ -254,7 +241,7 @@ async fn answer<P: Plans>(
                 governs: args.governs,
             };
             let plan = plans.add(new).await.map_err(plan_error)?;
-            rendered(out, format, &Written(&plan))?;
+            rendered(out, output, &Written(&plan))?;
         }
         Command::List(args) => {
             let query = PlanQuery {
@@ -263,11 +250,11 @@ async fn answer<P: Plans>(
                 tag_query: args.tag_query,
             };
             let listed = plans.list(&query).await.map_err(plan_error)?;
-            rendered(out, format, &Listed(&listed))?;
+            rendered(out, output, &Listed(&listed))?;
         }
         Command::Show(args) => {
             let shown = plans.show(&args.plan).await.map_err(plan_error)?;
-            rendered(out, format, &Shown(&shown))?;
+            rendered(out, output, &Shown(&shown))?;
         }
         Command::Set(args) => {
             let change = SetPlan {
@@ -275,26 +262,26 @@ async fn answer<P: Plans>(
                 status: args.status,
             };
             let plan = plans.set(&args.plan, change).await.map_err(plan_error)?;
-            rendered(out, format, &Written(&plan))?;
+            rendered(out, output, &Written(&plan))?;
         }
         Command::Tag(TagCommand::Add(args)) => {
             let plan = plans.tag(&args.plan, &args.tag, true).await;
-            rendered(out, format, &Written(&plan.map_err(plan_error)?))?;
+            rendered(out, output, &Written(&plan.map_err(plan_error)?))?;
         }
         Command::Tag(TagCommand::Remove(args)) => {
             let plan = plans.tag(&args.plan, &args.tag, false).await;
-            rendered(out, format, &Written(&plan.map_err(plan_error)?))?;
+            rendered(out, output, &Written(&plan.map_err(plan_error)?))?;
         }
-        Command::Link(args) => linking(args, true, plans, out, format).await?,
-        Command::Unlink(args) => linking(args, false, plans, out, format).await?,
+        Command::Link(args) => linking(args, true, plans, out, output).await?,
+        Command::Unlink(args) => linking(args, false, plans, out, output).await?,
         Command::Check => {
             let report = plans.check().await.map_err(plan_error)?;
             rendered(
                 out,
-                format,
+                output,
                 &Checked {
                     report: &report,
-                    catalog,
+                    output,
                 },
             )?;
             return Ok(report.failed());
@@ -310,7 +297,7 @@ async fn linking<P: Plans>(
     linking: bool,
     plans: &mut P,
     out: &mut dyn Write,
-    format: Format,
+    output: &Output<'_>,
 ) -> Result<(), CliError> {
     let command = if linking { "link" } else { "unlink" };
     let mut links: Vec<Link> = args.governs.into_iter().map(Link::Governs).collect();
@@ -328,7 +315,7 @@ async fn linking<P: Plans>(
         );
     }
     match &last {
-        Some(plan) => rendered(out, format, &Written(plan)),
+        Some(plan) => rendered(out, output, &Written(plan)),
         None => Ok(()),
     }
 }

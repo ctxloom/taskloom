@@ -9,7 +9,8 @@
 //! global flags (the format, the pinned project), and hands the [`Command`],
 //! those and its catalog (with this crate's [`EN_US`], the use cases' and
 //! the store's, whose damage `heal` reports) to [`run`]. Exit 0, or 1 with
-//! the error on stderr: its catalog message in text, its envelope in JSON.
+//! the error on stderr: its catalog message in text; in JSON everything,
+//! the answer, its notes and the error, is the one envelope on stdout.
 //! Only `show` takes the pinned project; the others act on this
 //! directory's and refuse one. A change (`heal`, `repoint`, `unbind`, `orphans
 //! remove`) only reports what it would do unless `--yes` applies it;
@@ -21,7 +22,8 @@ mod render;
 use std::io::{self, Write};
 
 use clap::Subcommand;
-use cli_support::{Exit, ExitClass};
+use cli_output::Output;
+use cli_support::{Exit, ExitClass, Failure};
 use presentation::{Catalog, Format};
 use project_application::{ProjectAdmin, Projects, StoreCheck};
 
@@ -141,36 +143,24 @@ pub fn run<A: ProjectAdmin, C: StoreCheck>(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Exit {
-    match answer(command, settings, catalog, projects, out) {
+    let output = Output::new(settings.prog, settings.format, catalog);
+    match answer(command, settings, &output, projects, out, err) {
         Ok(exit) => exit,
         Err(error) => {
-            let _ = report(&error, settings, catalog, err);
-            error.exit()
+            let exit = error.exit();
+            let _ = output.failed(&Failure::of(error), out, err);
+            exit
         }
-    }
-}
-
-/// `error` on stderr: its envelope in JSON; in text its catalog message
-/// after the program's name.
-fn report(
-    error: &CliError,
-    settings: &Settings,
-    catalog: &Catalog,
-    err: &mut dyn Write,
-) -> io::Result<()> {
-    match settings.format {
-        Format::Text => writeln!(err, "{}: {}", settings.prog, catalog.message(error)),
-        // Format is non_exhaustive; JSON is the one other format here.
-        _ => presentation::write_json(err, &diagnostic_json::envelope(catalog, error)),
     }
 }
 
 fn answer<A: ProjectAdmin, C: StoreCheck>(
     command: Command,
     settings: &Settings,
-    catalog: &Catalog,
+    output: &Output<'_>,
     projects: &mut Projects<A, C>,
     out: &mut dyn Write,
+    err: &mut dyn Write,
 ) -> Result<Exit, CliError> {
     let unpinned = match &command {
         Command::Project(ProjectCommand::Show) => None,
@@ -189,11 +179,12 @@ fn answer<A: ProjectAdmin, C: StoreCheck>(
             let shown = projects
                 .show(settings.project.as_deref())
                 .map_err(CliError::Project)?;
-            presentation::render(out, settings.format, &Show(&shown, catalog)).map(|()| Exit::OK)
+            output.answer(out, &Show(&shown, output)).map(|()| Exit::OK)
         }
         Command::Doctor(DoctorCommand::Heal { yes, dry_run }) => {
             let plan = projects.heal(yes && !dry_run).map_err(CliError::Project)?;
-            planned(out, settings, catalog, &plan, yes && dry_run)
+            let apply = format!("{} manage doctor heal --yes", settings.prog);
+            planned(out, err, output, &plan, Asked::of(yes, dry_run, &apply))
         }
         Command::Doctor(DoctorCommand::Repoint {
             project_id,
@@ -204,7 +195,12 @@ fn answer<A: ProjectAdmin, C: StoreCheck>(
             let plan = projects
                 .repoint(&project_id, share, yes && !dry_run)
                 .map_err(CliError::Project)?;
-            planned(out, settings, catalog, &plan, yes && dry_run)
+            let share = if share { " --share" } else { "" };
+            let apply = format!(
+                "{} manage doctor repoint {project_id}{share} --yes",
+                settings.prog
+            );
+            planned(out, err, output, &plan, Asked::of(yes, dry_run, &apply))
         }
         Command::Doctor(DoctorCommand::Unbind {
             project_id,
@@ -214,11 +210,12 @@ fn answer<A: ProjectAdmin, C: StoreCheck>(
             let plan = projects
                 .unbind(&project_id, yes && !dry_run)
                 .map_err(CliError::Project)?;
-            planned(out, settings, catalog, &plan, yes && dry_run)
+            let apply = format!("{} manage doctor unbind {project_id} --yes", settings.prog);
+            planned(out, err, output, &plan, Asked::of(yes, dry_run, &apply))
         }
         Command::Doctor(DoctorCommand::Orphans { action: None }) => {
             let orphans = projects.orphans().map_err(CliError::Project)?;
-            presentation::render(out, settings.format, &Orphans(&orphans)).map(|()| Exit::OK)
+            output.answer(out, &Orphans(&orphans)).map(|()| Exit::OK)
         }
         Command::Doctor(DoctorCommand::Orphans {
             action:
@@ -231,23 +228,51 @@ fn answer<A: ProjectAdmin, C: StoreCheck>(
             let plan = projects
                 .remove_orphans(&project_ids, yes && !dry_run)
                 .map_err(CliError::Project)?;
-            planned(out, settings, catalog, &plan, yes && dry_run)
+            let apply = format!(
+                "{} manage doctor orphans remove {} --yes",
+                settings.prog,
+                project_ids.join(" ")
+            );
+            planned(out, err, output, &plan, Asked::of(yes, dry_run, &apply))
         }
     };
     wrote.map_err(output_failed)
 }
 
-/// A plan, written; if `--yes` was overruled by `--dry-run`, saying so.
+/// What a change was asked: whether `--yes` applies it (`--dry-run` wins),
+/// whether `--yes` was overruled, and the command that applies it.
+struct Asked<'a> {
+    applies: bool,
+    ignored: bool,
+    command: &'a str,
+}
+
+impl<'a> Asked<'a> {
+    fn of(yes: bool, dry_run: bool, command: &'a str) -> Asked<'a> {
+        Asked {
+            applies: yes && !dry_run,
+            ignored: yes && dry_run,
+            command,
+        }
+    }
+}
+
+/// A plan, written; if `--yes` was overruled by `--dry-run`, saying so. A
+/// change not asked to be made is a preview, and says so as a note before
+/// the plan (in text the plan's own words already say it).
 fn planned(
     out: &mut dyn Write,
-    settings: &Settings,
-    catalog: &Catalog,
+    err: &mut dyn Write,
+    output: &Output<'_>,
     plan: &project_application::Plan,
-    yes_ignored: bool,
+    asked: Asked<'_>,
 ) -> io::Result<Exit> {
-    match yes_ignored {
-        true => presentation::render(out, settings.format, &YesIgnored(plan, catalog)),
-        false => presentation::render(out, settings.format, &Planned(plan, catalog)),
+    if !asked.applies && output.format() != Format::Text {
+        output.previewed(asked.command, err)?;
+    }
+    match asked.ignored {
+        true => output.answer(out, &YesIgnored(plan, output)),
+        false => output.answer(out, &Planned(plan, output)),
     }
     .map(|()| after(plan))
 }

@@ -5,7 +5,7 @@
 
 use serde_json::{json, Value};
 
-use super::{one_document, Jq};
+use super::Jq;
 
 const BLOCKER: &str = "waiting on the legal sign-off";
 
@@ -89,8 +89,8 @@ fn test_blocking_without_a_trigger_is_refused_by_the_store_whichever_way_it_is_a
         args.extend(["--format", "json"]);
         let ran = jq.env.run(&args);
         assert_eq!(ran.code, 48, "{args:?}: {}", ran.stdout);
-        assert_eq!(ran.stdout, "", "{args:?}");
-        one_document(&ran.stderr)
+        assert!(!ran.answered(), "{args:?}");
+        ran.error_shape()
     };
     let expected = json!({
         "code": super::codes::blocker_required(),
@@ -263,7 +263,7 @@ fn test_text_names_the_blocker_as_the_trigger_with_no_deferral_age() {
     let jq = Jq::new("blocked-text-harp");
     blocked(&jq);
     let text = jq.env.run(&["tasks", "list", "--format", "text"]);
-    assert!(text.ok, "{}", text.stderr);
+    assert!(text.ok, "{}", text.said());
     assert!(
         text.stdout.contains(&format!("(trigger: {BLOCKER})")),
         "{}",

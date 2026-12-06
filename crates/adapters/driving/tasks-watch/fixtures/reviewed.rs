@@ -17,7 +17,7 @@ pub const ON_UNIX: &str =
 Long-lived: runs until interrupted (Ctrl-C / SIGTERM); a closed stdin does not
 stop it. A priming line at once, then one line per event with its stream,
 sequence and the task as it is then, each carrying a cursor, e.g.
-{\"v\":1,\"event\":\"changed\",\"project\":\"swift-amber-falcon\",...,\"cursor\":\"eyJ2...\"}.
+{\"event\":\"changed\",\"project\":\"swift-amber-falcon\",...,\"cursor\":\"eyJ2...\"}.
 Pass a line's cursor as --since to resume after it: the lines you missed are
 replayed, none twice. Cursors are per stream, so no order across tasks is
 promised. A stream pruned since is reported once as expired. A heartbeat

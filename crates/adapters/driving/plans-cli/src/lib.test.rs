@@ -2,6 +2,7 @@
 //! and what it writes, as text and as JSON, the VS Code fields included.
 
 use std::future::Future;
+use std::io;
 
 use angzarr_embedded::testing::block_on_ready as ready;
 use clap::Parser;
@@ -189,10 +190,22 @@ fn run_as(format: Format, args: &[&str], fake: &mut Fake) -> Ran {
     }
 }
 
+/// The envelope printed on stdout, with nothing on stderr.
+fn envelope_of(ran: &Ran) -> Value {
+    assert_eq!(ran.err, "", "everything is on stdout under json");
+    let envelope: Value = serde_json::from_str(&ran.out).unwrap();
+    assert_eq!(envelope["tidemark"], 1);
+    assert_eq!(envelope["source"], "taskloom");
+    envelope
+}
+
+/// The value of the answer, in an envelope with no error.
 fn json_of(args: &[&str], fake: &mut Fake) -> Value {
     let ran = run_as(Format::Json, args, fake);
     assert_eq!(ran.code, 0, "{}", ran.err);
-    serde_json::from_str(&ran.out).unwrap()
+    let envelope = envelope_of(&ran);
+    assert_eq!(envelope["error"], Value::Null);
+    envelope["value"].clone()
 }
 
 #[test]
@@ -326,7 +339,13 @@ fn link_makes_one_call_per_link_and_unlink_unmakes() {
     );
     let none = run_as(Format::Json, &["link", "p"], &mut fake);
     assert_eq!(none.code, 48);
-    assert!(none.err.contains("--governs"), "{}", none.err);
+    assert!(
+        envelope_of(&none)["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("--governs")),
+        "{}",
+        none.out
+    );
     assert_eq!(fake.asked.len(), 4, "nothing asked");
 }
 
@@ -366,8 +385,12 @@ fn the_use_cases_refusals_exit_48_whether_invalid_on_their_own_content_or_forbid
         &mut fake,
     );
     assert_eq!(json.code, 48);
-    let envelope: Value = serde_json::from_str(&json.err).unwrap();
-    assert_eq!(envelope["code"], "plans-application-unknown-status");
+    let envelope = envelope_of(&json);
+    assert_eq!(envelope["value"], Value::Null);
+    assert_eq!(
+        envelope["error"]["code"],
+        "plans-application-unknown-status"
+    );
 
     fake.failure = Some(PlanError::NoSuchPlan("p".into()));
     for args in [
@@ -386,9 +409,10 @@ fn check_is_exit_0_and_clean_or_exit_49_naming_each_finding() {
     let clean = run_as(Format::Json, &["check"], &mut fake);
     assert_eq!(clean.code, 0);
     assert_eq!(
-        serde_json::from_str::<Value>(&clean.out).unwrap(),
+        envelope_of(&clean)["value"],
         json!({"ok": true, "findings": []})
     );
+    assert_eq!(envelope_of(&clean)["type"], "taskloom.cli.v1.PlanCheck");
     fake.report = CheckReport {
         findings: vec![Finding::Frontmatter {
             path: "/tree/bad.plan.md".into(),
@@ -397,13 +421,16 @@ fn check_is_exit_0_and_clean_or_exit_49_naming_each_finding() {
     };
     let found = run_as(Format::Json, &["check"], &mut fake);
     assert_eq!(found.code, 49);
-    let doc: Value = serde_json::from_str(&found.out).unwrap();
+    let doc = envelope_of(&found)["value"].clone();
     assert_eq!(doc["ok"], false);
     assert_eq!(
         doc["findings"][0]["code"],
         "plans-application-finding-frontmatter"
     );
-    assert_eq!(doc["findings"][0]["args"]["path"], "/tree/bad.plan.md");
+    assert_eq!(
+        doc["findings"][0]["ext"]["args"]["path"],
+        "/tree/bad.plan.md"
+    );
     let text = run_as(Format::Text, &["check"], &mut fake);
     assert_eq!(text.code, 49);
     assert!(text.out.contains("/tree/bad.plan.md"), "{}", text.out);
@@ -441,8 +468,8 @@ fn a_write_that_cannot_be_made_to_the_output_is_exit_32() {
         &mut err,
     ));
     assert_eq!(code.code(false), 32);
-    let envelope: Value = serde_json::from_slice(&err).unwrap();
-    assert_eq!(envelope["code"], "plans-cli-output");
+    // The envelope would go where the answer could not.
+    assert!(err.is_empty());
 }
 
 #[test]

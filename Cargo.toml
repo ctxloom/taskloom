@@ -104,7 +104,7 @@ tasks-lib = { path = "crates/root/lib/tasks-lib" }
 tasks-presentation = { path = "crates/adapters/driving/tasks-presentation" }
 tasks-watch = { path = "crates/adapters/driving/tasks-watch" }
 project-cli = { path = "crates/adapters/driving/project-cli" }
-diagnostic-json = { path = "crates/adapters/driving/diagnostic-json" }
+cli-output = { path = "crates/adapters/driving/cli-output" }
 plans-cli = { path = "crates/adapters/driving/plans-cli" }
 store-cli = { path = "crates/adapters/driving/store-cli" }
 

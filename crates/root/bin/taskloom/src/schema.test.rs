@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use serde_json::{json, Value};
+use serde_json::json;
 
 use super::{disk, Env};
 
@@ -16,11 +16,9 @@ fn configure(dir: &Path, yaml: &str) {
     disk::write(dir.join(".taskloom/config.yaml"), yaml).unwrap();
 }
 
-/// The `code` of the JSON error envelope on stderr.
-fn code(stderr: &str) -> String {
-    let envelope: Value = serde_json::from_str(stderr)
-        .unwrap_or_else(|e| panic!("not an envelope ({e}): {stderr:?}"));
-    envelope["code"].as_str().unwrap().to_string()
+/// The `code` of the error of the envelope the command ended with.
+fn code(ran: &super::Ran) -> String {
+    ran.error()["code"].as_str().unwrap().to_string()
 }
 
 fn declare(env: &Env, add: &[&str]) {
@@ -29,12 +27,12 @@ fn declare(env: &Env, add: &[&str]) {
         args.extend(["--add", tag]);
     }
     let ran = env.run(&args);
-    assert!(ran.ok, "declare: {}", ran.stderr);
+    assert!(ran.ok, "declare: {}", ran.said());
 }
 
 fn exported(env: &Env) -> Vec<String> {
     let ran = env.run(&["manage", "schema", "export"]);
-    assert!(ran.ok, "export: {}", ran.stderr);
+    assert!(ran.ok, "export: {}", ran.said());
     ran.stdout.lines().map(str::to_string).collect()
 }
 
@@ -75,7 +73,7 @@ fn test_schema_show_keeps_its_json_shape_reading_the_store() {
         &[r#"tagma.enum:"area:x"=a"#, r#"tagma.enum:"area:x"=b"#],
     );
     let shown = env.run(&["manage", "schema", "show", "--format", "json"]);
-    assert!(shown.ok, "{}", shown.stderr);
+    assert!(shown.ok, "{}", shown.said());
     let doc = shown.json();
     assert_eq!(
         env.run(&["manage", "schema", "show", "--format", "json"])
@@ -109,9 +107,9 @@ fn test_schema_check_reports_tagmas_findings_and_fails_on_any() {
         "--format",
         "json",
     ]);
-    assert!(permitted.ok, "{}", permitted.stderr);
+    assert!(permitted.ok, "{}", permitted.said());
     let clean = env.run(&["manage", "schema", "check", "--format", "json"]);
-    assert!(clean.ok, "{}", clean.stderr);
+    assert!(clean.ok, "{}", clean.said());
     assert_eq!(clean.json(), json!([]));
     declare(&env, &[r#"tagma.permit:"*:secret"=false"#]);
     let ran = env.run(&["manage", "schema", "check", "--format", "json"]);
@@ -144,7 +142,7 @@ fn test_schema_declare_answers_the_tags_after_and_whether_they_changed() {
         "json",
     ];
     let first = env.run(&args);
-    assert!(first.ok, "{}", first.stderr);
+    assert!(first.ok, "{}", first.said());
     assert_eq!(first.json()["changed"], true);
     let tags = first.json()["tags"].clone();
     assert!(tags
@@ -159,7 +157,7 @@ fn test_schema_declare_answers_the_tags_after_and_whether_they_changed() {
     let ran = env.run(&[
         "manage", "schema", "declare", "--yes", "--add", "area:cli", "--format", "json",
     ]);
-    assert_eq!(code(&ran.stderr), super::codes::schema_not_config());
+    assert_eq!(code(&ran), super::codes::schema_not_config());
 }
 
 // ------------------------------------------------- the write path
@@ -179,18 +177,18 @@ fn test_a_write_is_refused_on_an_introduced_finding_and_warned_on_an_existing() 
         "area:core",
     ]);
     assert!(!ran.ok);
-    assert_eq!(code(&ran.stderr), super::codes::tag_rules());
-    assert!(ran.stderr.contains("too-many-keys"), "{}", ran.stderr);
+    assert_eq!(code(&ran), super::codes::tag_rules());
+    assert!(ran.said().contains("too-many-keys"), "{}", ran.said());
 
     env.permit_every_tag();
     let ran = env.run(&[
         "tasks", "add", "Ship it", "--format", "json", "--tag", "lang:en", "--tag", "lang:fr",
     ]);
-    assert!(ran.ok, "{}", ran.stderr);
+    assert!(ran.ok, "{}", ran.said());
     let harp = ran.json()["harp_id"].as_str().unwrap().to_string();
     declare(&env, &["tagma.keys-per-item:lang=1"]);
     let ran = env.run(&["tasks", "tag", "add", &harp, "x", "--format", "json"]);
-    assert!(ran.ok, "an existing finding never refuses: {}", ran.stderr);
+    assert!(ran.ok, "an existing finding never refuses: {}", ran.said());
     let warnings = ran.json()["warnings"].clone();
     assert_eq!(warnings.as_array().map(Vec::len), Some(2), "{warnings}");
     assert_eq!(warnings[0]["code"], "too-many-keys");
@@ -198,9 +196,9 @@ fn test_a_write_is_refused_on_an_introduced_finding_and_warned_on_an_existing() 
     let ran = env.run(&["tasks", "tag", "add", &harp, "y"]);
     assert!(ran.ok);
     assert!(
-        ran.stderr.contains("too-many-keys"),
+        ran.said().contains("too-many-keys"),
         "warned on stderr: {:?}",
-        ran.stderr
+        ran.said()
     );
 }
 
@@ -217,7 +215,7 @@ fn test_a_task_may_carry_no_taskloom_namespace_tag() {
         "taskloom:x",
     ]);
     assert!(!ran.ok);
-    assert_eq!(code(&ran.stderr), super::codes::tag_reserved_namespace());
+    assert_eq!(code(&ran), super::codes::tag_reserved_namespace());
 }
 
 // ------------------------------------------ the file layers are gone
@@ -242,7 +240,7 @@ fn test_no_environment_or_override_affects_tag_rules_and_each_is_refused() {
         ],
         &narrow,
     );
-    assert_eq!(code(&ran.stderr), super::codes::key_moved());
+    assert_eq!(code(&ran), super::codes::key_moved());
     let ran = env.run(&[
         "tasks",
         "add",
@@ -252,7 +250,7 @@ fn test_no_environment_or_override_affects_tag_rules_and_each_is_refused() {
         "--config-set",
         r#"tag_schema=tagma.range:"triage:level"="1,2""#,
     ]);
-    assert_eq!(code(&ran.stderr), super::codes::key_moved());
+    assert_eq!(code(&ran), super::codes::key_moved());
     assert!(
         env.run(&[
             "tasks",
@@ -288,11 +286,11 @@ fn test_a_config_file_setting_tag_schema_or_tag_permits_is_refused_naming_the_im
         configure(dir, yaml);
         let ran = env.run(&["tasks", "list", "--format", "json"]);
         assert!(!ran.ok, "{yaml}");
-        assert_eq!(code(&ran.stderr), super::codes::key_moved(), "{yaml}");
+        assert_eq!(code(&ran), super::codes::key_moved(), "{yaml}");
         assert!(
-            ran.stderr.contains("manage migrate schema"),
+            ran.said().contains("manage migrate schema"),
             "{}",
-            ran.stderr
+            ran.said()
         );
         disk::remove_file(dir.join(".taskloom/config.yaml")).unwrap();
     }
@@ -311,7 +309,7 @@ fn test_import_config_moves_the_work_roots_permits_into_the_store_once() {
         "schema_version: 1\n# kept\ntag_permits:\n  namespaces:\n    area: [cli]\n    relates: open\n  tags: [urgent]\n",
     );
     let ran = env.run(&["manage", "migrate", "schema", "--format", "json"]);
-    assert!(ran.ok, "{}", ran.stderr);
+    assert!(ran.ok, "{}", ran.said());
     let lines = exported(&env);
     for expected in [
         r#"tagma.permit:"area:cli""#,
@@ -333,7 +331,7 @@ fn test_import_config_moves_the_work_roots_permits_into_the_store_once() {
     assert!(
         again.ok,
         "nothing left to import is no error: {}",
-        again.stderr
+        again.said()
     );
     assert_eq!(again.json()["changed"], false);
 }
@@ -351,7 +349,7 @@ fn test_import_config_moves_go_s_tag_permits_file_into_the_store() {
     env.seed("Ship it");
     configure(env.project.path(), go);
     let ran = env.run(&["manage", "migrate", "schema", "--format", "json"]);
-    assert!(ran.ok, "{}", ran.stderr);
+    assert!(ran.ok, "{}", ran.said());
     assert_eq!(ran.json()["changed"], true);
     let lines = exported(&env);
     for expected in [
@@ -385,7 +383,7 @@ fn test_permit_and_revoke_edit_the_stores_schema_and_never_a_file() {
     let ran = env.run(&[
         "manage", "schema", "permits", "add", "area:", "--format", "json",
     ]);
-    assert!(ran.ok, "{}", ran.stderr);
+    assert!(ran.ok, "{}", ran.said());
     assert!(
         disk::read(env.project.path().join(".taskloom/config.yaml")).is_err(),
         "no config file written"
@@ -401,18 +399,18 @@ fn test_permit_and_revoke_edit_the_stores_schema_and_never_a_file() {
     let ran = env.run(&[
         "tasks", "add", "Ship it", "--format", "json", "--tag", "lang:en",
     ]);
-    assert_eq!(code(&ran.stderr), super::codes::tag_rules());
-    assert!(ran.stderr.contains("not-permitted"), "{}", ran.stderr);
+    assert_eq!(code(&ran), super::codes::tag_rules());
+    assert!(ran.said().contains("not-permitted"), "{}", ran.said());
     let carrying = env.run(&[
         "tasks", "add", "Ship it", "--format", "json", "--tag", "area:cli",
     ]);
-    assert!(carrying.ok, "{}", carrying.stderr);
+    assert!(carrying.ok, "{}", carrying.said());
     let harp = carrying.json()["harp_id"].as_str().unwrap().to_string();
     let ran = env.run(&[
         "manage", "schema", "permits", "remove", "area:", "--yes", "--format", "json",
     ]);
-    assert_eq!(code(&ran.stderr), super::codes::permit_in_use());
-    assert!(ran.stderr.contains(&harp), "names the task: {}", ran.stderr);
+    assert_eq!(code(&ran), super::codes::permit_in_use());
+    assert!(ran.said().contains(&harp), "names the task: {}", ran.said());
 }
 
 // ------------------------------------- the general default, `schema init`
@@ -470,10 +468,10 @@ taskloom.priority_fn:"triage:kind"="({{triage:level}} > 0 ? 2 ** (3 - {{triage:l
 fn test_a_new_projects_export_is_the_general_default_and_checks_clean() {
     let env = Env::new("calm-otter-fox");
     let export = env.run(&["manage", "schema", "export"]);
-    assert!(export.ok, "{}", export.stderr);
+    assert!(export.ok, "{}", export.said());
     assert_eq!(export.stdout, GENERAL_EXPORT);
     let check = env.run(&["manage", "schema", "check", "--format", "json"]);
-    assert!(check.ok, "{}", check.stderr);
+    assert!(check.ok, "{}", check.said());
     assert_eq!(check.json(), json!([]));
 }
 
@@ -483,14 +481,14 @@ fn test_a_new_project_accepts_an_area_as_its_first_write_and_refuses_a_repo() {
     let added = env.run(&[
         "tasks", "add", "Ship it", "--tag", "area:cli", "--format", "json",
     ]);
-    assert!(added.ok, "{}", added.stderr);
+    assert!(added.ok, "{}", added.said());
     assert_eq!(added.json()["tags"], json!(["area:cli"]));
     let repo = env.run(&["tasks", "add", "Ship it", "--tag", "repo:tagma"]);
-    assert_eq!(repo.code, 48, "{}", repo.stderr);
+    assert_eq!(repo.code, 48, "{}", repo.said());
     assert!(
-        repo.stderr.contains("not-permitted repo:tagma"),
+        repo.said().contains("not-permitted repo:tagma"),
         "{}",
-        repo.stderr
+        repo.said()
     );
 }
 
@@ -501,7 +499,7 @@ fn test_schema_init_previews_without_writing_then_yes_declares_the_areas() {
         "manage", "schema", "init", "--area", "cli", "--area", "docs",
     ];
     let preview = env.run(&[&args[..], &["--format", "json"]].concat());
-    assert!(preview.ok, "{}", preview.stderr);
+    assert!(preview.ok, "{}", preview.said());
     assert_eq!(preview.json()["changed"], true);
     let tags = preview.json()["tags"].clone();
     assert!(tags
@@ -513,24 +511,24 @@ fn test_schema_init_previews_without_writing_then_yes_declares_the_areas() {
         .unwrap()
         .contains(&json!(r#"tagma.permit:"area:*""#)));
     assert!(
-        preview.stderr.contains(
+        preview.said().contains(
             "taskloom manage schema init --template general --area cli --area docs --yes"
         ),
         "{}",
-        preview.stderr
+        preview.said()
     );
     // Nothing was written: the store has no schema history, so the area
     // customization still lands, which it would not on a seeded one.
     let applied = env.run(&[&args[..], &["--yes", "--format", "json"]].concat());
-    assert!(applied.ok, "{}", applied.stderr);
+    assert!(applied.ok, "{}", applied.said());
     assert_eq!(applied.json()["changed"], true);
     assert_eq!(applied.json()["tags"], tags);
     assert!(env.run(&["tasks", "add", "A", "--tag", "area:docs"]).ok);
     let refused = env.run(&["tasks", "add", "B", "--tag", "area:other"]);
-    assert_eq!(refused.code, 48, "{}", refused.stderr);
+    assert_eq!(refused.code, 48, "{}", refused.said());
     // Idempotent: a second run declares nothing.
     let again = env.run(&[&args[..], &["--yes", "--format", "json"]].concat());
-    assert!(again.ok, "{}", again.stderr);
+    assert!(again.ok, "{}", again.said());
     assert_eq!(again.json()["changed"], false);
 }
 
@@ -539,7 +537,7 @@ fn test_schema_init_without_areas_leaves_area_open_and_is_a_no_op_on_a_default_s
     let env = Env::new("calm-otter-fox");
     env.seed("Ship it");
     let ran = env.run(&["manage", "schema", "init", "--yes", "--format", "json"]);
-    assert!(ran.ok, "{}", ran.stderr);
+    assert!(ran.ok, "{}", ran.said());
     assert_eq!(ran.json()["changed"], false);
     assert_eq!(exported(&env).join("\n") + "\n", GENERAL_EXPORT);
 }
@@ -549,8 +547,8 @@ fn test_schema_init_areas_on_a_store_with_area_open_is_refused_with_48() {
     let env = Env::new("calm-otter-fox");
     env.seed("Ship it");
     let ran = env.run(&["manage", "schema", "init", "--area", "cli", "--yes"]);
-    assert_eq!(ran.code, 48, "{}", ran.stderr);
-    assert_eq!(code(&ran.stderr), super::codes::schema_init_conflict());
+    assert_eq!(ran.code, 48, "{}", ran.said());
+    assert_eq!(code(&ran), super::codes::schema_init_conflict());
     assert_eq!(exported(&env).join("\n") + "\n", GENERAL_EXPORT);
 }
 
@@ -558,7 +556,7 @@ fn test_schema_init_areas_on_a_store_with_area_open_is_refused_with_48() {
 fn test_schema_init_ctxloom_declares_the_ctxloom_template() {
     let env = Env::new("calm-otter-fox");
     let ran = env.run(&["manage", "schema", "init", "--template", "ctxloom", "--yes"]);
-    assert!(ran.ok, "{}", ran.stderr);
+    assert!(ran.ok, "{}", ran.said());
     let lines = exported(&env);
     assert_eq!(lines.len(), 67);
     assert!(lines.iter().any(|l| l.starts_with("taskloom.decay_fn:")));
@@ -575,17 +573,17 @@ fn test_schema_init_ctxloom_declares_the_ctxloom_template() {
         .ok
     );
     let area = env.run(&["tasks", "add", "B", "--tag", "area:cli"]);
-    assert_eq!(area.code, 48, "{}", area.stderr);
+    assert_eq!(area.code, 48, "{}", area.said());
     let check = env.run(&["manage", "schema", "check", "--format", "json"]);
     assert!(!check.ok, "area and repo are unpermitted until permitted");
     let unknown = env.run(&["manage", "schema", "init", "--template", "nope"]);
-    assert_eq!(unknown.code, 48, "{}", unknown.stderr);
+    assert_eq!(unknown.code, 48, "{}", unknown.said());
 }
 
 #[test]
 fn test_schema_init_is_refused_for_a_blank_area() {
     let env = Env::new("calm-otter-fox");
     let ran = env.run(&["manage", "schema", "init", "--area", " ", "--yes"]);
-    assert_eq!(ran.code, 48, "{}", ran.stderr);
-    assert_eq!(code(&ran.stderr), super::codes::blank());
+    assert_eq!(ran.code, 48, "{}", ran.said());
+    assert_eq!(code(&ran), super::codes::blank());
 }

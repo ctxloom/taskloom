@@ -1,16 +1,16 @@
 //! The project commands' answers as a person reads them (text) or a
 //! program does (JSON: one document, for jq). A problem carrying a
 //! diagnostic (a damaged database) is rendered from the catalog: its
-//! message in text, its envelope in JSON.
+//! message in text, a line in JSON.
 
 use std::io::{self, Write};
 use std::path::Path;
 
+use cli_output::{Output, View};
+use presentation::line::Line;
 use presentation::{Catalog, Render};
 use project_application::{Change, Plan, Problem, Registered, Shown};
 use serde::Serialize;
-
-use diagnostic_json::{envelope, Envelope};
 
 fn shown(path: &Path) -> String {
     path.display().to_string()
@@ -47,14 +47,13 @@ pub enum ProblemJson<'a> {
     Damaged {
         project_id: &'a str,
         database: String,
-        /// The store's diagnostic of the damage: its code, args and
-        /// message.
-        damage: Envelope,
+        /// The store's diagnostic of the damage, as a line.
+        damage: Box<Line>,
     },
 }
 
 impl<'a> ProblemJson<'a> {
-    pub fn of(problem: &'a Problem, catalog: &Catalog) -> ProblemJson<'a> {
+    pub fn of(problem: &'a Problem, output: &Output<'_>) -> ProblemJson<'a> {
         match problem {
             Problem::TwoIds { root, ids } => ProblemJson::TwoIds {
                 root,
@@ -87,7 +86,7 @@ impl<'a> ProblemJson<'a> {
             } => ProblemJson::Damaged {
                 project_id: id,
                 database: shown(database),
-                damage: envelope(catalog, damage),
+                damage: Box::new(output.line(damage)),
             },
         }
     }
@@ -166,7 +165,7 @@ pub struct ShowJson<'a> {
 }
 
 impl<'a> ShowJson<'a> {
-    pub fn of(shown_: &'a Shown, catalog: &Catalog) -> ShowJson<'a> {
+    pub fn of(shown_: &'a Shown, output: &Output<'_>) -> ShowJson<'a> {
         let survey = &shown_.survey;
         ShowJson {
             project_id: survey.resolved.as_ref().map(|(id, _)| id.as_str()),
@@ -181,7 +180,7 @@ impl<'a> ShowJson<'a> {
             problems: shown_
                 .problems
                 .iter()
-                .map(|p| ProblemJson::of(p, catalog))
+                .map(|p| ProblemJson::of(p, output))
                 .collect(),
         }
     }
@@ -299,21 +298,19 @@ pub fn change_line(change: &Change) -> String {
 /// A plan as JSON.
 #[derive(Serialize, Debug)]
 pub struct PlanJson<'a> {
-    applied: bool,
     changes: Vec<ChangeJson<'a>>,
     unresolved: Vec<ProblemJson<'a>>,
     previous: Option<&'a str>,
 }
 
 impl<'a> PlanJson<'a> {
-    pub fn of(plan: &'a Plan, catalog: &Catalog) -> PlanJson<'a> {
+    pub fn of(plan: &'a Plan, output: &Output<'_>) -> PlanJson<'a> {
         PlanJson {
-            applied: plan.applied,
             changes: plan.changes.iter().map(ChangeJson::of).collect(),
             unresolved: plan
                 .unresolved
                 .iter()
-                .map(|p| ProblemJson::of(p, catalog))
+                .map(|p| ProblemJson::of(p, output))
                 .collect(),
             previous: plan.previous.as_deref(),
         }
@@ -377,7 +374,7 @@ pub fn orphans_text(out: &mut dyn Write, orphans: &[Problem]) -> io::Result<()> 
 
 /// `project show`'s answer, in either format, its diagnostics from the
 /// catalog.
-pub struct Show<'a>(pub &'a Shown, pub &'a Catalog);
+pub struct Show<'a>(pub &'a Shown, pub &'a Output<'a>);
 
 impl Render for Show<'_> {
     fn json(&self) -> impl Serialize + '_ {
@@ -385,13 +382,13 @@ impl Render for Show<'_> {
     }
 
     fn text(&self, out: &mut dyn Write) -> io::Result<()> {
-        show_text(out, self.0, self.1)
+        show_text(out, self.0, self.1.catalog())
     }
 }
 
 /// A plan, from `heal`, `repoint`, `unbind` or `orphans remove`, in either format,
 /// its diagnostics from the catalog.
-pub struct Planned<'a>(pub &'a Plan, pub &'a Catalog);
+pub struct Planned<'a>(pub &'a Plan, pub &'a Output<'a>);
 
 impl Render for Planned<'_> {
     fn json(&self) -> impl Serialize + '_ {
@@ -399,7 +396,7 @@ impl Render for Planned<'_> {
     }
 
     fn text(&self, out: &mut dyn Write) -> io::Result<()> {
-        plan_text(out, self.0, self.1)
+        plan_text(out, self.0, self.1.catalog())
     }
 }
 
@@ -407,7 +404,7 @@ impl Render for Planned<'_> {
 /// says `--yes` was ignored and lists what it would do without
 /// `--dry-run` (JSON: `yes_ignored_by_dry_run: true` and `would_apply`
 /// beside the plan's own fields).
-pub struct YesIgnored<'a>(pub &'a Plan, pub &'a Catalog);
+pub struct YesIgnored<'a>(pub &'a Plan, pub &'a Output<'a>);
 
 #[derive(Serialize)]
 struct YesIgnoredJson<'a> {
@@ -440,12 +437,28 @@ impl Render for YesIgnored<'_> {
         for line in self.would_apply() {
             writeln!(out, "  - {line}")?;
         }
-        plan_text(out, self.0, self.1)
+        plan_text(out, self.0, self.1.catalog())
     }
 }
 
 /// `project orphans`' answer, in either format.
 pub struct Orphans<'a>(pub &'a [Problem]);
+
+impl View for Show<'_> {
+    const TYPE: &'static str = "taskloom.cli.v1.ProjectShow";
+}
+
+impl View for Planned<'_> {
+    const TYPE: &'static str = "taskloom.cli.v1.ProjectPlan";
+}
+
+impl View for YesIgnored<'_> {
+    const TYPE: &'static str = "taskloom.cli.v1.ProjectPlanYesIgnored";
+}
+
+impl View for Orphans<'_> {
+    const TYPE: &'static str = "taskloom.cli.v1.ProjectOrphans";
+}
 
 impl Render for Orphans<'_> {
     fn json(&self) -> impl Serialize + '_ {

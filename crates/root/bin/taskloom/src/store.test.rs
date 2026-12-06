@@ -30,7 +30,7 @@ fn test_store_export_writes_the_projects_database_as_jsonl_and_leaves_it_as_it_w
     let database = seeded(&env);
     let before = disk::read(&database).unwrap();
     let ran = env.run(&["manage", "store", "export"]);
-    assert!(ran.ok, "{}", ran.stderr);
+    assert!(ran.ok, "{}", ran.said());
     let records = lines(&ran.stdout);
     let header = &records[0]["header"];
     assert_eq!(header["format"], "angzarr-store-jsonl");
@@ -54,7 +54,7 @@ fn test_store_export_writes_the_projects_database_as_jsonl_and_leaves_it_as_it_w
     assert_eq!(end["records"], between.to_string());
     let streams = end["streams"].as_array().unwrap().len();
     assert_eq!(
-        ran.stderr,
+        ran.said(),
         format!("taskloom: exported {between} records over {streams} streams\n")
     );
     assert_eq!(
@@ -69,9 +69,9 @@ fn test_store_export_of_a_project_with_no_database_is_refused() {
     let env = Env::new("inept-sixth-stick");
     let ran = env.run(&["manage", "store", "export", "--project", "jolly-mute-magma"]);
     assert!(!ran.ok);
-    assert_eq!(ran.stdout, "");
+    assert!(!ran.answered());
     assert_eq!(
-        ran.stderr,
+        ran.said(),
         "taskloom: project jolly-mute-magma has no database to export\n"
     );
 }
@@ -81,7 +81,7 @@ fn test_store_fold_digest_is_a_line_per_stream_and_the_same_twice() {
     let env = Env::new("inept-sixth-stick");
     seeded(&env);
     let export = env.run(&["manage", "store", "export"]);
-    assert!(export.ok, "{}", export.stderr);
+    assert!(export.ok, "{}", export.said());
     let exported = lines(&export.stdout);
     let streams: Vec<(Value, Value)> = exported.last().unwrap()["end"]["streams"]
         .as_array()
@@ -90,7 +90,7 @@ fn test_store_fold_digest_is_a_line_per_stream_and_the_same_twice() {
         .map(|s| (s["cover"].clone(), s["head"].clone()))
         .collect();
     let ran = env.run(&["manage", "store", "fold-digest"]);
-    assert!(ran.ok, "{}", ran.stderr);
+    assert!(ran.ok, "{}", ran.said());
     let digest = lines(&ran.stdout);
     let folded: Vec<(Value, Value)> = digest
         .iter()
@@ -119,7 +119,7 @@ fn test_a_store_export_reads_back_through_the_transfers_own_records() {
     let env = Env::new("inept-sixth-stick");
     seeded(&env);
     let ran = env.run(&["manage", "store", "export"]);
-    assert!(ran.ok, "{}", ran.stderr);
+    assert!(ran.ok, "{}", ran.said());
     let records: Vec<Record> = ran
         .stdout
         .lines()

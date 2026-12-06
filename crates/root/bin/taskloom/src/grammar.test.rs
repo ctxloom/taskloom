@@ -26,14 +26,23 @@ fn ok(env: &Env, args: &[&str]) -> Value {
     let mut args = args.to_vec();
     args.extend(["--format", "json"]);
     let ran = env.run(&args);
-    assert!(ran.ok, "{args:?}: {}", ran.stderr);
+    assert!(ran.ok, "{args:?}: {}", ran.said());
     one_document(&ran.stdout)
+}
+
+/// `args` run in `env` as JSON, which must succeed.
+fn ok_ran(env: &Env, args: &[&str]) -> Ran {
+    let mut args = args.to_vec();
+    args.extend(["--format", "json"]);
+    let ran = env.run(&args);
+    assert!(ran.ok, "{args:?}: {}", ran.said());
+    ran
 }
 
 /// `args` run in `env`, which must exit `code` with nothing on stdout.
 fn refused(env: &Env, args: &[&str], code: i32) -> Ran {
     let ran = env.run(args);
-    assert_eq!(ran.code, code, "{args:?}: {}{}", ran.stdout, ran.stderr);
+    assert_eq!(ran.code, code, "{args:?}: {}{}", ran.stdout, ran.said());
     ran
 }
 
@@ -330,14 +339,14 @@ fn test_there_is_no_manage_check() {
 fn removed(args: &[&str], instead: &str) {
     let env = Env::new(SESSION);
     let ran = run_bounded(&env, args, Duration::from_secs(30));
-    assert_eq!(ran.code, 48, "{args:?}: {}{}", ran.stdout, ran.stderr);
+    assert_eq!(ran.code, 48, "{args:?}: {}{}", ran.stdout, ran.said());
     let message = format!("removed: use {instead}");
     assert!(
-        ran.stderr.contains(&message),
+        ran.said().contains(&message),
         "{args:?} should say {message:?}: {}",
-        ran.stderr
+        ran.said()
     );
-    assert_eq!(ran.stdout, "", "{args:?}: a stub prints no answer");
+    assert!(!ran.answered(), "{args:?}: a stub prints no answer");
     assert!(
         !disk::exists(env.home.path().join(".ctxloom")),
         "{args:?}: nothing ran, so no project or store was made"
@@ -353,16 +362,16 @@ fn test_the_default_build_has_no_prune_verb() {
     let env = Env::new(SESSION);
     for args in [&["tasks", "prune", "--yes"][..], &["prune", "--yes"]] {
         let ran = run_bounded(&env, args, Duration::from_secs(30));
-        assert_eq!(ran.code, 48, "{args:?}: {}{}", ran.stdout, ran.stderr);
+        assert_eq!(ran.code, 48, "{args:?}: {}{}", ran.stdout, ran.said());
         assert!(
-            ran.stderr.contains("unrecognized subcommand 'prune'"),
+            ran.said().contains("unrecognized subcommand 'prune'"),
             "{args:?}: {}",
-            ran.stderr
+            ran.said()
         );
         assert!(
-            !ran.stderr.contains("removed: use"),
+            !ran.said().contains("removed: use"),
             "{args:?}: no verb to point at: {}",
-            ran.stderr
+            ran.said()
         );
     }
     assert!(!page(&["tasks"]).long.stdout.contains("prune"));
@@ -423,7 +432,7 @@ fn test_help_is_no_command_at_the_top_or_below() {
         &["manage", "schema", "help"],
     ] {
         let ran = refused(&env, args, 48);
-        assert_eq!(ran.stdout, "", "{args:?}");
+        assert!(!ran.answered(), "{args:?}");
     }
 }
 
@@ -442,7 +451,7 @@ fn bare(path: &[&str]) {
         "{path:?} prints its help: {}",
         ran.stdout
     );
-    assert_eq!(ran.stderr, "", "{path:?}");
+    assert_eq!(ran.said(), "", "{path:?}");
     assert!(
         !disk::exists(env.home.path().join(".ctxloom")),
         "{path:?}: a bare group reads nothing"
@@ -497,14 +506,14 @@ fn test_every_command_answers_dash_h_and_dash_dash_help_with_its_usage() {
     }
     for page in pages() {
         for (flag, ran) in [("--help", &page.long), ("-h", &page.short)] {
-            assert_eq!(ran.code, 0, "{} {flag}: {}", page.name(), ran.stderr);
+            assert_eq!(ran.code, 0, "{} {flag}: {}", page.name(), ran.said());
             assert!(
                 ran.stdout.contains("Usage: taskloom"),
                 "{} {flag}: {}",
                 page.name(),
                 ran.stdout
             );
-            assert_eq!(ran.stderr, "", "{} {flag}", page.name());
+            assert_eq!(ran.said(), "", "{} {flag}", page.name());
         }
     }
 }
@@ -538,11 +547,11 @@ fn test_json_flag_after_the_command_is_refused_with_use_format_json() {
     ] {
         let ran = refused(&env, args, 48);
         assert!(
-            ran.stderr.contains("removed: use --format json"),
+            ran.said().contains("removed: use --format json"),
             "{args:?}: {}",
-            ran.stderr
+            ran.said()
         );
-        assert_eq!(ran.stdout, "", "{args:?}: nothing ran");
+        assert!(!ran.answered(), "{args:?}: nothing ran");
     }
     assert!(!disk::exists(env.home.path().join(".ctxloom")));
 }
@@ -563,12 +572,12 @@ fn test_global_is_removed_everywhere_and_says_use_project_per_project() {
     ] {
         let ran = refused(&env, args, 48);
         assert!(
-            ran.stderr
+            ran.said()
                 .contains("removed: use --project <id> per project"),
             "{args:?}: {}",
-            ran.stderr
+            ran.said()
         );
-        assert_eq!(ran.stdout, "", "{args:?}: nothing ran");
+        assert!(!ran.answered(), "{args:?}: nothing ran");
     }
     assert!(!disk::exists(env.home.path().join(".ctxloom")));
     for page in pages() {
@@ -581,9 +590,9 @@ fn test_json_flag_before_the_command_is_refused_with_use_format_json() {
     let env = Env::new(SESSION);
     let ran = refused(&env, &["--json", "tasks", "list"], 48);
     assert!(
-        ran.stderr.contains("removed: use --format json"),
+        ran.said().contains("removed: use --format json"),
         "{}",
-        ran.stderr
+        ran.said()
     );
 }
 
@@ -663,7 +672,7 @@ fn test_tasks_set_with_nothing_to_set_is_a_usage_error() {
     let env = Env::new(SESSION);
     let harp = add_task(&env, "Idle");
     let ran = refused(&env, &["tasks", "set", &harp], 48);
-    assert_eq!(ran.stdout, "");
+    assert!(!ran.answered());
 }
 
 #[test]
@@ -776,8 +785,8 @@ fn test_a_usage_error_exits_48_on_stderr_and_prints_no_answer() {
         &["manage", "doctor", "unbind"],         // a missing project id
     ] {
         let ran = refused(&env, args, 48);
-        assert_eq!(ran.stdout, "", "{args:?}");
-        assert!(!ran.stderr.is_empty(), "{args:?} says why");
+        assert!(!ran.answered(), "{args:?}");
+        assert!(!ran.said().is_empty(), "{args:?} says why");
     }
 }
 
@@ -786,7 +795,7 @@ fn test_a_tag_no_permit_admits_is_refused_with_48_and_adds_nothing() {
     let env = Env::new(SESSION);
     add_task(&env, "Seed");
     let ran = refused(&env, &["tasks", "add", "Tagged", "--tag", "nope:thing"], 48);
-    assert!(ran.stderr.contains("not-permitted"), "{}", ran.stderr);
+    assert!(ran.said().contains("not-permitted"), "{}", ran.said());
     assert_eq!(
         ok(&env, &["tasks", "list"]).as_array().map(Vec::len),
         Some(1)
@@ -1001,8 +1010,9 @@ fn test_manage_project_show_names_the_project() {
 fn test_manage_doctor_heal_reports_nothing_to_change_in_a_sound_project() {
     let env = Env::new(SESSION);
     add_task(&env, "Seed");
-    let healed = ok(&env, &["manage", "doctor", "heal"]);
-    assert_eq!(healed["applied"], false);
+    let ran = ok_ran(&env, &["manage", "doctor", "heal"]);
+    assert!(ran.previewed());
+    let healed = ran.json();
     assert_eq!(healed["changes"], json!([]));
 }
 
@@ -1043,8 +1053,10 @@ fn test_prune_previews_by_default_dry_run_applies_nothing_and_yes_applies() {
     };
     for flags in [&[][..], &["--dry-run"]] {
         let args = [&["tasks", "prune", "--older-than", "1ns"][..], flags].concat();
-        let report = ok(&env, &args);
-        assert_eq!(report["applied"], false, "{flags:?}");
+        let ran = ok_ran(&env, &args);
+        assert!(ran.previewed(), "{flags:?}");
+        let report = ran.json();
+        assert_eq!(report.get("applied"), None, "{flags:?}");
         assert_eq!(
             report["pruned"][0]["harp_id"],
             done.as_str(),
@@ -1056,8 +1068,9 @@ fn test_prune_previews_by_default_dry_run_applies_nothing_and_yes_applies() {
             "{flags:?} changed nothing"
         );
     }
-    let applied = ok(&env, &["tasks", "prune", "--older-than", "1ns", "--yes"]);
-    assert_eq!(applied["applied"], true);
+    let ran = ok_ran(&env, &["tasks", "prune", "--older-than", "1ns", "--yes"]);
+    assert!(!ran.previewed());
+    assert_eq!(ran.json()["tasks_pruned"], 1);
     assert!(listed(&env).is_empty());
 }
 
@@ -1115,13 +1128,14 @@ fn test_doctor_heal_previews_by_default_dry_run_writes_nothing_and_yes_heals() {
     disk::remove_file(&marker).unwrap();
     for flags in [&[][..], &["--dry-run"]] {
         let args = [&["manage", "doctor", "heal"][..], flags].concat();
-        let would = ok(&env, &args);
-        assert_eq!(would["applied"], false, "{flags:?}");
+        let ran = ok_ran(&env, &args);
+        assert!(ran.previewed(), "{flags:?}");
+        let would = ran.json();
         assert_eq!(would["changes"][0]["kind"], "write-marker", "{flags:?}");
         assert!(!disk::exists(&marker), "{flags:?} wrote nothing");
     }
-    let healed = ok(&env, &["manage", "doctor", "heal", "--yes"]);
-    assert_eq!(healed["applied"], true);
+    let healed = ok_ran(&env, &["manage", "doctor", "heal", "--yes"]);
+    assert!(!healed.previewed());
     assert!(disk::exists(&marker));
 }
 
@@ -1190,8 +1204,8 @@ fn test_doctor_repoint_previews_by_default_dry_run_binds_nothing_and_yes_binds()
         ]
         .concat();
         let ran = world.run(&args);
-        assert!(ran.ok, "{flags:?}: {}", ran.stderr);
-        assert_eq!(ran.json()["applied"], false, "{flags:?}");
+        assert!(ran.ok, "{flags:?}: {}", ran.said());
+        assert!(ran.previewed(), "{flags:?}");
         assert_eq!(world.marker(), before, "{flags:?} bound nothing");
     }
     let made = world.run(&[
@@ -1202,8 +1216,8 @@ fn test_doctor_repoint_previews_by_default_dry_run_binds_nothing_and_yes_binds()
         "--share",
         "--yes",
     ]);
-    assert!(made.ok, "{}", made.stderr);
-    assert_eq!(made.json()["applied"], true);
+    assert!(made.ok, "{}", made.said());
+    assert!(!made.previewed());
     assert_eq!(world.marker(), format!("{}\n", world.kept));
 }
 
@@ -1248,13 +1262,13 @@ fn test_doctor_unbind_previews_by_default_then_takes_the_other_project_out_and_n
     for flags in [&[][..], &["--dry-run"]] {
         let args = [&["manage", "doctor", "unbind", &world.kept][..], flags].concat();
         let ran = world.run(&args);
-        assert!(ran.ok, "{flags:?}: {}", ran.stderr);
-        assert_eq!(ran.json()["applied"], false, "{flags:?}");
+        assert!(ran.ok, "{flags:?}: {}", ran.said());
+        assert!(ran.previewed(), "{flags:?}");
         assert_eq!(world.index(), before, "{flags:?} changed nothing");
     }
     let made = world.run(&["manage", "doctor", "unbind", &world.kept, "--yes"]);
-    assert!(made.ok, "{}", made.stderr);
-    assert_eq!(made.json()["applied"], true);
+    assert!(made.ok, "{}", made.said());
+    assert!(!made.previewed());
     assert_eq!(made.json()["changes"][0]["kind"], "unregister");
     assert_eq!(made.json()["changes"][0]["project_id"], world.forked);
     // The one entry is gone and every other byte of the file is as it was.
@@ -1266,8 +1280,12 @@ fn test_doctor_unbind_previews_by_default_then_takes_the_other_project_out_and_n
         "the marker stays"
     );
     let again = world.run(&["manage", "doctor", "unbind", &world.kept, "--yes"]);
-    assert!(again.ok, "{}", again.stderr);
-    assert_eq!(again.json()["applied"], false, "nothing left to take out");
+    assert!(again.ok, "{}", again.said());
+    assert!(
+        !again.previewed(),
+        "asked to apply, with nothing left to take out"
+    );
+    assert_eq!(again.json()["changes"], json!([]));
 }
 
 #[test]
@@ -1287,9 +1305,11 @@ fn test_doctor_unbind_refuses_a_registry_stamped_with_a_newer_version() {
     let ran = world.run(&["manage", "doctor", "unbind", &world.kept, "--yes"]);
     assert!(!ran.ok, "{}", ran.stdout);
     assert!(
-        ran.stderr.contains("tidemark-files-migrate"),
+        ran.error()["code"]
+            .as_str()
+            .is_some_and(|code| code.contains("tidemark-files-migrate")),
         "{}",
-        ran.stderr
+        ran.stdout
     );
     assert_eq!(world.index(), newer, "a refused file is left as it is");
 }
@@ -1306,7 +1326,7 @@ fn test_doctor_orphans_remove_previews_by_default_dry_run_keeps_it_and_yes_remov
         "--share",
         "--yes",
     ]);
-    assert!(made.ok, "{}", made.stderr);
+    assert!(made.ok, "{}", made.said());
     for flags in [&[][..], &["--dry-run"]] {
         let args = [
             &["manage", "doctor", "orphans", "remove", &world.forked][..],
@@ -1314,8 +1334,8 @@ fn test_doctor_orphans_remove_previews_by_default_dry_run_keeps_it_and_yes_remov
         ]
         .concat();
         let ran = world.run(&args);
-        assert!(ran.ok, "{flags:?}: {}", ran.stderr);
-        assert_eq!(ran.json()["applied"], false, "{flags:?}");
+        assert!(ran.ok, "{flags:?}: {}", ran.said());
+        assert!(ran.previewed(), "{flags:?}");
         assert!(
             disk::exists(world.database(&world.forked)),
             "{flags:?} removed nothing"
@@ -1329,8 +1349,8 @@ fn test_doctor_orphans_remove_previews_by_default_dry_run_keeps_it_and_yes_remov
         &world.forked,
         "--yes",
     ]);
-    assert!(removed.ok, "{}", removed.stderr);
-    assert_eq!(removed.json()["applied"], true);
+    assert!(removed.ok, "{}", removed.said());
+    assert!(!removed.previewed());
     assert!(!disk::exists(world.database(&world.forked)));
     assert!(disk::exists(world.database(&world.kept).join("state.db")));
 }
@@ -1448,7 +1468,7 @@ fn test_an_out_of_range_tag_value_is_refused_with_48_and_adds_nothing() {
         &["tasks", "add", "Tagged", "--tag", "triage:level=7"],
         48,
     );
-    assert!(ran.stderr.contains("out-of-range"), "{}", ran.stderr);
+    assert!(ran.said().contains("out-of-range"), "{}", ran.said());
     refused(&env, &["tasks", "tag", "add", &harp, "triage:level=7"], 48);
     assert_eq!(shown(&env, &harp)["tags"], json!([]));
     assert_eq!(
@@ -1476,7 +1496,7 @@ fn test_a_value_outside_a_declared_enum_is_refused_with_48() {
     );
     let harp = add_task(&env, "Seed");
     let ran = refused(&env, &["tasks", "tag", "add", &harp, "area:x=c"], 48);
-    assert!(ran.stderr.contains("not-in-enum"), "{}", ran.stderr);
+    assert!(ran.said().contains("not-in-enum"), "{}", ran.said());
     assert_eq!(shown(&env, &harp)["tags"], json!([]));
     ok(&env, &["tasks", "tag", "add", &harp, "area:x=b"]);
 }
@@ -1486,7 +1506,7 @@ fn test_adding_a_deferred_task_with_no_trigger_is_refused_with_48() {
     let env = Env::new(SESSION);
     add_task(&env, "Seed");
     let ran = refused(&env, &["tasks", "add", "Waits", "--status", "Deferred"], 48);
-    assert_eq!(ran.stdout, "");
+    assert!(!ran.answered());
     assert_eq!(
         ok(&env, &["tasks", "list", "--all"])
             .as_array()
@@ -1500,7 +1520,7 @@ fn test_a_task_no_store_holds_is_answered_with_48_on_show_and_on_set() {
     let env = Env::new(SESSION);
     add_task(&env, "Seed");
     let shown = refused(&env, &["tasks", "show", "no-such-task"], 48);
-    assert_eq!(shown.stdout, "");
+    assert!(!shown.answered());
     refused(&env, &["tasks", "set", "no-such-task", "--text", "X"], 48);
     refused(
         &env,
@@ -1517,12 +1537,12 @@ fn test_removed_plan_import_says_plans_are_files_and_imports_nothing() {
     let env = Env::new(SESSION);
     let ran = refused(&env, &["plan", "import"], 48);
     assert!(
-        ran.stderr
+        ran.said()
             .contains("removed: plans are files; there is nothing to import"),
         "{}",
-        ran.stderr
+        ran.said()
     );
-    assert_eq!(ran.stdout, "");
+    assert!(!ran.answered());
     assert!(!disk::exists(env.home.path().join(".ctxloom")));
 }
 
@@ -1530,7 +1550,9 @@ fn test_removed_plan_import_says_plans_are_files_and_imports_nothing() {
 /// in JSON that `--yes` was given and ignored, and what it would do without
 /// `--dry-run` (`needle` names one such operation).
 fn says_yes_was_ignored(env: &Env, args: &[&str], needle: &str) -> Value {
-    let json = ok(env, args);
+    let ran = ok_ran(env, args);
+    assert!(ran.previewed(), "{args:?}: --dry-run previews");
+    let json = ran.json();
     assert_eq!(json["yes_ignored_by_dry_run"], true, "{args:?}: {json}");
     let would: Vec<&str> = json["would_apply"]
         .as_array()
@@ -1580,8 +1602,6 @@ fn test_dry_run_together_with_yes_is_absolute_applies_nothing_and_says_so() {
         &done,
     );
     #[cfg(feature = "purge")]
-    assert_eq!(prune["applied"], false);
-    #[cfg(feature = "purge")]
     assert_eq!(prune["pruned"][0]["harp_id"], done.as_str());
     says_yes_was_ignored(
         &env,
@@ -1611,12 +1631,11 @@ fn test_dry_run_together_with_yes_is_absolute_applies_nothing_and_says_so() {
     );
     let marker = env.project.path().join(".project-id");
     disk::remove_file(&marker).unwrap();
-    let heal = says_yes_was_ignored(
+    says_yes_was_ignored(
         &env,
         &["manage", "doctor", "heal", "--dry-run", "--yes"],
         ".project-id",
     );
-    assert_eq!(heal["applied"], false);
     assert!(!disk::exists(&marker), "nothing was written");
     assert_eq!(permitted_keys(&env, "repo"), ["cli"], "nothing was applied");
     assert!(
@@ -1671,5 +1690,5 @@ fn test_tasks_set_clear_trigger_with_trigger_is_a_usage_error() {
         &["tasks", "set", &harp, "--clear-trigger", "--trigger", "x"],
         48,
     );
-    assert_eq!(ran.stdout, "");
+    assert!(!ran.answered());
 }

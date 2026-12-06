@@ -4,6 +4,7 @@
 
 use std::io::{self, Write};
 
+use cli_output::View;
 use presentation::{text, Render};
 use serde::Serialize;
 use tasks_application::{Pruning, Timestamp};
@@ -25,7 +26,6 @@ struct ReportJson<'a> {
     statuses: &'a [String],
     before: String,
     tag_query: &'a str,
-    applied: bool,
     pruned: Vec<PrunedJson<'a>>,
     tasks_pruned: usize,
     events_removed: u64,
@@ -51,6 +51,10 @@ struct DanglingJson<'a> {
     via: String,
 }
 
+impl View for PruneReport<'_> {
+    const TYPE: &'static str = "taskloom.cli.v1.PruneReport";
+}
+
 impl Render for PruneReport<'_> {
     fn json(&self) -> impl Serialize + '_ {
         let pruning = self.0;
@@ -62,7 +66,6 @@ impl Render for PruneReport<'_> {
             before: rfc3339(pruning.before),
             // Go's report shape: "" where no tag query was given.
             tag_query: pruning.tag_query.as_deref().unwrap_or_default(),
-            applied: pruning.applied,
             pruned: pruning
                 .pruned
                 .iter()

@@ -1,7 +1,7 @@
 //! The renderings beyond what the command tests read.
 
 use plans_application::{CheckReport, Finding, Plan};
-use presentation::{render, Format, Render};
+use presentation::{render, Catalog, Format, Render};
 
 use super::*;
 
@@ -55,9 +55,10 @@ fn a_check_with_a_finding_is_not_ok_and_says_it_in_the_catalog() {
             path: "/tree/bare.plan.md".into(),
         }],
     };
+    let output = Output::new("taskloom", Format::Text, &catalog);
     let view = Checked {
         report: &report,
-        catalog: &catalog,
+        output: &output,
     };
     assert_eq!(json(&view)["ok"], false);
     assert_eq!(

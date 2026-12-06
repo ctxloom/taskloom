@@ -57,7 +57,7 @@ impl TaskStores for Stores {
 /// Add `args` as a task through the binary; its harp.
 fn add(env: &Env, args: &[&str]) -> String {
     let added = env.run(&[&["tasks", "add"][..], args, &["--format", "json"]].concat());
-    assert!(added.ok, "{}", added.stderr);
+    assert!(added.ok, "{}", added.said());
     one_document(&added.stdout)["harp_id"]
         .as_str()
         .unwrap()
@@ -83,7 +83,7 @@ fn test_a_list_reads_one_moment_though_another_process_writes_and_purges_meanwhi
             "--format",
             "json",
         ]);
-        assert!(ran.ok, "{}", ran.stderr);
+        assert!(ran.ok, "{}", ran.said());
         assert_eq!(one_document(&ran.stdout)["tasks_pruned"], 1);
         let ran = env.run(&[
             "tasks",
@@ -94,7 +94,7 @@ fn test_a_list_reads_one_moment_though_another_process_writes_and_purges_meanwhi
             "--format",
             "json",
         ]);
-        assert!(ran.ok, "{}", ran.stderr);
+        assert!(ran.ok, "{}", ran.said());
         add(env, &["Added meanwhile"]);
     });
     // The binary's processes' work root (`Isolated::working_in`), so the
@@ -145,7 +145,7 @@ fn test_a_list_reads_one_moment_though_another_process_writes_and_purges_meanwhi
     );
 
     let listed = env.run(&["tasks", "list", "--all", "--format", "json"]);
-    assert!(listed.ok, "{}", listed.stderr);
+    assert!(listed.ok, "{}", listed.said());
     let after: Vec<String> = one_document(&listed.stdout)
         .as_array()
         .unwrap()
