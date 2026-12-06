@@ -6,9 +6,11 @@
 use std::io::{self, Write};
 use std::path::Path;
 
-use presentation::{Catalog, Envelope, Render};
+use presentation::{Catalog, Render};
 use project_application::{Change, Plan, Problem, Registered, Shown};
 use serde::Serialize;
+
+use diagnostic_json::{envelope, Envelope};
 
 fn shown(path: &Path) -> String {
     path.display().to_string()
@@ -85,7 +87,7 @@ impl<'a> ProblemJson<'a> {
             } => ProblemJson::Damaged {
                 project_id: id,
                 database: shown(database),
-                damage: catalog.envelope(damage),
+                damage: envelope(catalog, damage),
             },
         }
     }

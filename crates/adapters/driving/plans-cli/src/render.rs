@@ -116,7 +116,7 @@ impl Render for Shown<'_> {
 #[derive(Serialize)]
 struct CheckJson {
     ok: bool,
-    findings: Vec<presentation::Envelope>,
+    findings: Vec<diagnostic_json::Envelope>,
 }
 
 /// `plans check`'s answer: each finding as a diagnostic, its catalog
@@ -134,7 +134,7 @@ impl Render for Checked<'_> {
                 .report
                 .findings
                 .iter()
-                .map(|finding| self.catalog.envelope(finding))
+                .map(|finding| diagnostic_json::envelope(self.catalog, finding))
                 .collect(),
         }
     }

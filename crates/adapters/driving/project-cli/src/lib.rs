@@ -147,7 +147,7 @@ fn report(
     match settings.format {
         Format::Text => writeln!(err, "{}: {}", settings.prog, catalog.message(error)),
         // Format is non_exhaustive; JSON is the one other format here.
-        _ => presentation::write_json(err, &catalog.envelope(error)),
+        _ => presentation::write_json(err, &diagnostic_json::envelope(catalog, error)),
     }
 }
 

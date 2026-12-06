@@ -605,7 +605,7 @@ fn report(
     match (format, error) {
         (Format::Text, CliError::Usage { .. }) => write!(err, "{}", catalog.message(error)),
         (Format::Text, _) => writeln!(err, "{PROG}: {}", catalog.message(error)),
-        (_, _) => presentation::write_json(err, &catalog.envelope(error)),
+        (_, _) => presentation::write_json(err, &diagnostic_json::envelope(catalog, error)),
     }
 }
 

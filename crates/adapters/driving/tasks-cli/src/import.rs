@@ -9,7 +9,8 @@ use std::io::{self, Write};
 
 use cli_support::Exit;
 use coded_diagnostic::Diagnostic;
-use presentation::{Catalog, Envelope, Format, Render};
+use diagnostic_json::Envelope;
+use presentation::{Catalog, Format, Render};
 use serde::Serialize;
 use tasks_application::{ImportReport, ImportRequest, ImportService, Lost, ProjectImport};
 
@@ -134,7 +135,7 @@ fn project_json<'a>(project: &'a ProjectImport, catalog: &Catalog) -> ProjectJso
         failed: project
             .failed
             .as_ref()
-            .map(|r| catalog.envelope(r as &dyn Diagnostic)),
+            .map(|r| diagnostic_json::envelope(catalog, r as &dyn Diagnostic)),
         records: project.records,
         repeated: project.repeated,
         tasks: project.tasks,
@@ -151,7 +152,7 @@ fn project_json<'a>(project: &'a ProjectImport, catalog: &Catalog) -> ProjectJso
                 op: lost.op,
                 harp_id: &lost.harp_id,
                 text: &lost.text,
-                why: catalog.envelope(&lost.why),
+                why: diagnostic_json::envelope(catalog, &lost.why),
             })
             .collect(),
     }

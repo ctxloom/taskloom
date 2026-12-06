@@ -5,7 +5,8 @@
 use std::io::{self, Write};
 
 use coded_diagnostic::Diagnostic;
-use presentation::{text, Catalog, Envelope, Render};
+use diagnostic_json::Envelope;
+use presentation::{text, Catalog, Render};
 use serde::Serialize;
 use tasks_application::{
     Declared, Details, LintReport, Listing, Note, PermitList, Permitted, Reach, Row, RuleFinding,
@@ -425,7 +426,7 @@ impl Render for Linted<'_> {
                     harp_id: &v.harp_id,
                     project_id: v.project.as_deref().unwrap_or_default(),
                     reason: self.catalog.message(&v.finding as &dyn Diagnostic),
-                    finding: self.catalog.envelope(&v.finding),
+                    finding: diagnostic_json::envelope(self.catalog, &v.finding),
                 })
                 .collect(),
             checked_targets: self.report.checked_targets,
