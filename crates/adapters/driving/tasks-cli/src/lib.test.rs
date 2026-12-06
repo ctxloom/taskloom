@@ -2317,6 +2317,15 @@ fn test_an_unknown_command_is_a_usage_error_exiting_48() {
     assert!(ran.said().contains("frobnicate"), "{}", ran.said());
 }
 
+#[test]
+fn test_a_usage_error_in_text_is_clap_s_own_words_with_its_usage_block() {
+    let ran = run_on(&mut Fake::default(), true, &["tasks", "list", "--nope"]);
+    assert_eq!(ran.code, 48);
+    assert_eq!(ran.out, "");
+    assert!(ran.said().contains("--nope"), "{}", ran.said());
+    assert!(ran.said().contains("Usage:"), "{}", ran.said());
+}
+
 // ------------------------------------------------------------ output
 
 /// A writer that refuses everything.

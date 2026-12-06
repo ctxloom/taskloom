@@ -22,9 +22,15 @@ pub enum CliError {
     /// A `tasks import` found tasks both projects changed: they were left
     /// as they are, the rest merged.
     ImportConflicts { count: usize },
-    /// The command line could not be parsed: clap's account of why, with
-    /// the usage.
-    Usage { detail: String },
+    /// The command line could not be parsed: the argument clap refused
+    /// (empty when it names none) and the usage expected, which are what a
+    /// diagnostic carries; `words` is clap's own account of why, which only
+    /// the text on stderr says, and is never an arg.
+    Usage {
+        argument: String,
+        usage: String,
+        words: String,
+    },
     /// A format the command does not speak: yaml, which only `loadout`
     /// does.
     Format(UnknownFormat),
@@ -41,6 +47,31 @@ pub enum CliError {
     /// `plan import`, removed: plans are files, so there is nothing to
     /// import.
     PlanImportRemoved,
+}
+
+impl CliError {
+    /// A usage error from clap's: the argument it refused, the usage it
+    /// expected (without its `Usage:` label), and its own words.
+    pub(crate) fn usage(error: &clap::Error, program: &str) -> Self {
+        use clap::error::{ContextKind, ContextValue};
+        let named = |kind| match error.get(kind) {
+            Some(ContextValue::String(text)) => Some(text.clone()),
+            Some(ContextValue::Strings(texts)) => texts.first().cloned(),
+            _ => None,
+        };
+        let usage = match error.get(ContextKind::Usage) {
+            Some(ContextValue::StyledStr(text)) => text.to_string(),
+            _ => String::new(),
+        };
+        let usage = usage.trim().trim_start_matches("Usage:").trim();
+        CliError::Usage {
+            argument: named(ContextKind::InvalidArg)
+                .or_else(|| named(ContextKind::InvalidSubcommand))
+                .unwrap_or_default(),
+            usage: if usage.is_empty() { program } else { usage }.to_string(),
+            words: error.render().to_string(),
+        }
+    }
 }
 
 /// A decline (48) where the request is invalid on its own content and was
@@ -96,9 +127,13 @@ impl Diagnostic for CliError {
     fn args(&self) -> Vec<(&str, Arg)> {
         match self {
             CliError::App(error) => error.args(),
-            CliError::Output { detail } | CliError::Usage { detail } => {
-                vec![("ext_err_txt", detail.as_str().into())]
-            }
+            CliError::Output { detail } => vec![("ext_err_txt", detail.as_str().into())],
+            CliError::Usage {
+                argument, usage, ..
+            } => vec![
+                ("argument", argument.as_str().into()),
+                ("usage", usage.as_str().into()),
+            ],
             CliError::Incomplete { stopped, lost } => {
                 vec![("stopped", (*stopped).into()), ("lost", (*lost).into())]
             }
@@ -136,7 +171,9 @@ pub fn diagnostic_samples() -> Vec<Box<dyn Diagnostic>> {
         }),
         Box::new(CliError::ImportConflicts { count: 2 }),
         Box::new(CliError::Usage {
-            detail: "error: unrecognized subcommand 'frobnicate'\n".to_string(),
+            argument: "frobnicate".to_string(),
+            usage: "taskloom [OPTIONS] <COMMAND>".to_string(),
+            words: "error: unrecognized subcommand 'frobnicate'\n".to_string(),
         }),
         Box::new(CliError::LintViolations { count: 2 }),
         Box::new(CliError::LintCheckedNothing),
