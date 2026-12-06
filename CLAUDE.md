@@ -464,7 +464,8 @@ driving adapters render with it: a diagnostic's catalog message in text; in
 JSON everything an invocation says is one envelope on stdout (rust-support's
 `presentation::Envelope`, through `cli-output`'s `Output`): the answer is its
 `value`, notices its `notes`, a failure its `error` (a `Line`, `value` null);
-a preview is the answer plus an INFO note coded `taskloom-previewed`. A new core or driven
+a preview is the answer plus an INFO note coded `taskloom-previewed`. An answer that is also a failure (a check that found problems) is one
+envelope with both `value` and `error` (`Output::answer_failed`). A new core or driven
 crate's `EN_US` (or a platform crate's) joins tasks-lib's `catalog()` (beside
 angzarr-embedded's, the angzarr-ports errors it forwards and
 angzarr-store-sqlite's), and its samples tasks-lib's and the binary's

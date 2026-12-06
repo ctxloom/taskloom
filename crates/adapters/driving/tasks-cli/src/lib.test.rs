@@ -322,6 +322,18 @@ impl Ran {
         first["value"].clone()
     }
 
+    /// The one envelope of an answer that is also a failure: its value (the
+    /// report) and its error both set, nothing else on stdout.
+    fn answered_failure(&self) -> serde_json::Value {
+        let envelopes = self.envelopes();
+        assert_eq!(envelopes.len(), 1, "one document: {}", self.out);
+        let envelope = &envelopes[0];
+        assert_ne!(envelope["value"], serde_json::Value::Null, "{envelope}");
+        assert_ne!(envelope["type"], serde_json::Value::Null, "{envelope}");
+        assert!(!envelope["error"].is_null(), "{envelope}");
+        envelope.clone()
+    }
+
     /// The value of the answer, a list.
     fn values(&self) -> Vec<serde_json::Value> {
         match self.value() {
@@ -1835,7 +1847,10 @@ fn test_lint_says_each_violation_and_exits_49_for_any() {
     assert_eq!(ran.said(), "taskloom: 2 tag-standard violations found\n");
     let ran = run_on(&mut fake, false, &["tasks", "check"]);
     assert_eq!(ran.code, 49);
-    let json = ran.value();
+    let one = ran.answered_failure();
+    assert_eq!(one["error"]["code"], code!("lint-violations"));
+    assert_eq!(one["error"]["ext"]["args"]["count"], 2);
+    let json = one["value"].clone();
     assert_eq!(json["checked_targets"], 3);
     let first = &json["violations"][0];
     assert_eq!(first["harp_id"], "swift-amber");
@@ -1851,7 +1866,6 @@ fn test_lint_says_each_violation_and_exits_49_for_any() {
     };
     assert_eq!(first["finding"]["code"], rule.code());
     assert_eq!(first["finding"]["ext"]["args"]["rule"], "not-in-enum");
-    assert_eq!(ran.error()["code"], code!("lint-violations"));
 }
 
 #[test]
@@ -1887,6 +1901,10 @@ fn test_a_clean_lint_exits_0_and_one_that_checked_nothing_exits_48() {
         serde_json::json!({"violations": [], "checked_targets": 3})
     );
     fake.report_of_lint = lint_report(Reach::Project(project()), 0, 0);
+    let ran = run_on(&mut fake, false, &["tasks", "check"]);
+    assert_eq!(ran.code, 48);
+    let one = ran.answered_failure();
+    assert_eq!(one["error"]["code"], code!("lint-checked-nothing"));
     let ran = run_on(&mut fake, true, &["tasks", "check"]);
     assert_eq!(ran.code, 48);
     assert_eq!(
@@ -3413,7 +3431,10 @@ fn test_schema_check_prints_tagmas_findings_and_fails_on_any() {
         ..Fake::default()
     };
     let ran = run_on(&mut fake, false, &["manage", "schema", "check"]);
-    let json = ran.value();
+    let json = ran.answered_failure()["value"].clone();
+    assert_eq!(ran.code, 49);
+    let one = ran.answered_failure();
+    assert_eq!(one["error"]["code"], code!("schema-findings"));
     assert_eq!(
         json,
         serde_json::json!([{
@@ -4180,15 +4201,14 @@ fn test_import_with_a_conflict_prints_the_report_then_is_refused_48() {
         &["tasks", "import", "brisk-tall-oak", "--yes"],
     );
     assert_eq!(ran.code, 48, "{}", ran.said());
-    let doc = ran.value();
+    let doc = ran.answered_failure()["value"].clone();
     assert_eq!(doc["tasks_conflicting"], 1);
     assert_eq!(
         doc["tasks"][0]["differs"],
         serde_json::json!(["status", "text"])
     );
-    // The report is one envelope, the refusal a second, with no value.
-    assert_eq!(ran.envelopes().len(), 2);
-    let error = ran.error();
+    // The report and the refusal are one envelope.
+    let error = ran.answered_failure()["error"].clone();
     assert_eq!(error["code"], CliError::ImportConflicts { count: 1 }.code());
     assert_eq!(error["ext"]["args"]["count"], 1);
 }

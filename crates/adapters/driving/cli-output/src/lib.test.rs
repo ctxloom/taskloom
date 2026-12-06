@@ -170,3 +170,32 @@ fn test_a_diagnostic_as_a_line_carries_its_code_and_args() {
     assert_eq!(line.code, "demo-heads-up");
     assert_eq!(line.message, "mind the step");
 }
+
+#[test]
+fn test_an_answer_that_is_a_failure_under_json_is_one_document_with_value_and_error() {
+    let catalog = catalog();
+    let output = Output::new("demo", Format::Json, &catalog);
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let failure = Failure::new(Report::new("demo-broke"), Exit::FAILED);
+    output
+        .answer_failed(&mut out, &Shape(vec![3]), &failure, &mut err)
+        .expect("said");
+    assert!(err.is_empty());
+    let doc = document(&String::from_utf8(out).unwrap());
+    assert_eq!(doc["value"], json!([3]));
+    assert_eq!(doc["type"], json!("demo.cli.v1.Shape"));
+    assert_eq!(doc["error"]["code"], json!("demo-broke"));
+}
+
+#[test]
+fn test_an_answer_that_is_a_failure_under_text_is_the_answer_then_the_line_on_err() {
+    let catalog = catalog();
+    let output = Output::new("demo", Format::Text, &catalog);
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let failure = Failure::new(Report::new("demo-broke"), Exit::FAILED);
+    output
+        .answer_failed(&mut out, &Shape(vec![3]), &failure, &mut err)
+        .expect("said");
+    assert_eq!(String::from_utf8(out).unwrap(), "shape 1\n");
+    assert_eq!(String::from_utf8(err).unwrap(), "demo: it broke\n");
+}

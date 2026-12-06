@@ -360,7 +360,10 @@ fn test_a_task_both_sides_changed_is_a_conflict_left_alone_while_the_rest_is_imp
         .unwrap();
     assert_eq!(conflict["differs"], json!(["status", "text"]));
     // The project written to is a note of the report; the refusal ends it.
-    assert_eq!(ran.error()["code"], super::codes::task_import_conflicts());
+    assert_eq!(
+        ran.answered_error()["code"],
+        super::codes::task_import_conflicts()
+    );
     let target = pair.target_tasks();
     assert_eq!(find(&target, &shared)["text"], "Shared, edited here");
     assert_eq!(find(&target, &shared)["status"], "To Do");

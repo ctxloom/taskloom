@@ -14,7 +14,7 @@ use presentation::{Catalog, Format, Render};
 use serde::Serialize;
 use tasks_application::{ImportReport, ImportRequest, ImportService, Lost, ProjectImport};
 
-use crate::{dead_lettered, finish, output_failed, render, CliError};
+use crate::{answered, dead_lettered, finish_with, output_failed, render, CliError};
 
 /// `import`, mounted beside the task commands.
 #[derive(clap::Subcommand, Clone, PartialEq, Eq, Debug)]
@@ -41,7 +41,7 @@ pub async fn run_import<S: ImportService>(
         Ok(report) => imported(&report, &output, out, err),
         Err(e) => Err(CliError::App(e)),
     };
-    finish(result, &output, out, err)
+    finish_with(result, &output, out, err)
 }
 
 /// Render the report; refuse when it left something behind, so a script
@@ -51,21 +51,18 @@ fn imported(
     output: &Output<'_>,
     out: &mut dyn Write,
     err: &mut dyn Write,
-) -> Result<(), CliError> {
+) -> Result<Exit, CliError> {
     dead_lettered(&report.dead_letters, output, err).map_err(output_failed)?;
-    output
-        .answer(out, &Imported { report, output })
-        .map_err(output_failed)?;
-    if report.complete() {
-        return Ok(());
-    }
-    let stopped = report
-        .projects
-        .iter()
-        .filter(|p| p.failed.is_some())
-        .count();
-    let lost = report.projects.iter().map(|p| p.lost.len()).sum();
-    Err(CliError::Incomplete { stopped, lost })
+    let failure = (!report.complete()).then(|| {
+        let stopped = report
+            .projects
+            .iter()
+            .filter(|p| p.failed.is_some())
+            .count();
+        let lost = report.projects.iter().map(|p| p.lost.len()).sum();
+        CliError::Incomplete { stopped, lost }
+    });
+    answered(&Imported { report, output }, failure, output, out, err)
 }
 
 /// An import's report, with the catalog its diagnostics are rendered from:

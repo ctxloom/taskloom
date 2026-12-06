@@ -14,7 +14,7 @@ use tasks_application::{MergeRequest, MergeService, Merging, Outcome};
 
 use crate::commands::{ApplyArgs, Ctx};
 use crate::shell::shell_word;
-use crate::{dead_lettered, output_failed, CliError, Notice, PROG};
+use crate::{answered, dead_lettered, output_failed, CliError, Notice, PROG};
 
 /// `tasks import`'s arguments.
 #[derive(Args, Debug)]
@@ -29,7 +29,7 @@ pub struct ImportArgs {
 /// Merge the source's tasks into this project's: say the project written
 /// to, dead letters, and the report; after a report that would change
 /// something, say nothing was imported and the command that does it.
-/// Conflicts are said after the report and end the command refused.
+/// Conflicts end the command refused, in the report's own document.
 pub(crate) async fn import(
     args: ImportArgs,
     ctx: Ctx<'_>,
@@ -58,14 +58,15 @@ pub(crate) async fn import(
         let command = format!("{PROG} tasks import {} --yes", shell_word(&apply.source));
         output.previewed(&command, err).map_err(output_failed)?;
     }
-    output
-        .answer(out, &MergeReport(&merging))
-        .map_err(output_failed)?;
-    let conflicting = merging.count(Outcome::Conflict);
-    if conflicting > 0 {
-        return Err(CliError::ImportConflicts { count: conflicting });
+    let failure = match merging.count(Outcome::Conflict) {
+        0 => None,
+        count => Some(CliError::ImportConflicts { count }),
+    };
+    let exit = answered(&MergeReport(&merging), failure, output, out, err)?;
+    match exit {
+        Exit::OK => Ok(args.apply.exit_after(merging.would_change())),
+        refused => Ok(refused),
     }
-    Ok(args.apply.exit_after(merging.would_change()))
 }
 
 /// A merge's report: JSON its fields in this order; text a line of counts

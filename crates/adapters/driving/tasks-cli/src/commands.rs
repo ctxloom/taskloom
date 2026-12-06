@@ -24,7 +24,7 @@ use crate::render::{
     Added, Changed, Checked, Counted, DeclaredView, Detailed, Exported, Linted, Listed, Noted,
     Permits, Previewed, Schema, Summed, Tagged, Taxonomy, Virtuals, YesIgnored,
 };
-use crate::{output_failed, wrote, CliError, Notice, PROG};
+use crate::{answered, output_failed, wrote, CliError, Notice, PROG};
 
 /// What every task command is handed besides its own arguments: the
 /// global flags, the output (its format and catalog) and the session.
@@ -647,13 +647,11 @@ pub(crate) async fn schema(
                 .schema_check(ctx.project)
                 .await
                 .map_err(CliError::App)?;
-            output
-                .answer(out, &Checked(&findings))
-                .map_err(output_failed)?;
-            match findings.len() {
-                0 => Ok(Exit::OK),
-                count => Err(CliError::SchemaFindings { count }),
-            }
+            let failure = match findings.len() {
+                0 => None,
+                count => Some(CliError::SchemaFindings { count }),
+            };
+            answered(&Checked(&findings), failure, output, out, err)
         }
         SchemaCommand::Declare(declare) => declare_rules(declare, ctx, service, out, err).await,
         SchemaCommand::Init(init) => init_schema(init, ctx, service, out, err).await,
@@ -855,23 +853,20 @@ pub(crate) async fn check(
     service: &mut impl TaskService,
     out: &mut dyn Write,
     err: &mut dyn Write,
-) -> Result<(), CliError> {
+) -> Result<Exit, CliError> {
     let output = ctx.output;
     let report = service.lint(scope(ctx)).await.map_err(CliError::App)?;
     let view = Linted {
         report: &report,
         output,
     };
-    reached(&report.reach, output, err)
-        .and_then(|()| output.answer(out, &view))
-        .map_err(output_failed)?;
-    if report.checked_targets == 0 {
-        return Err(CliError::LintCheckedNothing);
-    }
-    match report.violations.len() {
-        0 => Ok(()),
-        count => Err(CliError::LintViolations { count }),
-    }
+    reached(&report.reach, output, err).map_err(output_failed)?;
+    let failure = match (report.checked_targets, report.violations.len()) {
+        (0, _) => Some(CliError::LintCheckedNothing),
+        (_, 0) => None,
+        (_, count) => Some(CliError::LintViolations { count }),
+    };
+    answered(&view, failure, output, out, err)
 }
 
 #[cfg(feature = "purge")]

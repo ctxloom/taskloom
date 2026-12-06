@@ -124,6 +124,26 @@ impl<'c> Output<'c> {
         }
     }
 
+    /// An answer that is also a failure (a check that found problems):
+    /// `view`, and `failure` with it. Under text the answer on `out` and the
+    /// failure on `err`, after the program's name, as ever; otherwise one
+    /// document carrying the value and the error both.
+    pub fn answer_failed<V: View>(
+        &self,
+        out: &mut dyn Write,
+        view: &V,
+        failure: &Failure,
+        err: &mut dyn Write,
+    ) -> io::Result<()> {
+        if self.format == Format::Text {
+            self.answer(out, view)?;
+            return self.failed(failure, out, err);
+        }
+        self.voice.say(Said::Failure(failure), err)?;
+        self.voice
+            .answer_failed(out, &Doc(view), |out| view.text(out))
+    }
+
     /// `diagnostic` as a line of the document, for a value that carries
     /// diagnostics (a check's findings).
     pub fn line(&self, diagnostic: &dyn Diagnostic) -> Line {

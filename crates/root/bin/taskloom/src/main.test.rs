@@ -243,20 +243,29 @@ impl Ran {
         });
         assert_eq!(first["tidemark"], 1);
         assert_eq!(first["source"], "taskloom");
-        assert_eq!(first["error"], Value::Null, "an answer, not a failure");
+        assert_ne!(first["value"], Value::Null, "an answer, not only a failure");
         first["value"].clone()
     }
 
-    /// The `error` of the failure the command ended with: the last
-    /// envelope on stdout, which has no value; stderr is empty.
+    /// The `error` of an answer that is also a failure (a check that found
+    /// problems): one document, its value and its error both set.
+    fn answered_error(&self) -> Value {
+        let envelopes = self.envelopes();
+        assert_eq!(envelopes.len(), 1, "one document: {:?}", self.stdout);
+        assert_ne!(envelopes[0]["value"], Value::Null, "{:?}", self.stdout);
+        assert!(!envelopes[0]["error"].is_null(), "{:?}", self.stdout);
+        envelopes[0]["error"].clone()
+    }
+
+    /// The `error` the command ended with: the last envelope on stdout
+    /// (it has no value unless the answer is the failure's too); stderr is
+    /// empty.
     fn error(&self) -> Value {
         assert_eq!(self.stderr, "", "everything is on stdout under json");
         let envelopes = self.envelopes();
         let last = envelopes
             .last()
             .unwrap_or_else(|| panic!("no envelope on stdout: {:?}", self.stdout));
-        assert_eq!(last["value"], Value::Null);
-        assert_eq!(last["type"], Value::Null);
         assert!(!last["error"].is_null(), "no error: {last}");
         last["error"].clone()
     }
@@ -1166,25 +1175,22 @@ fn test_annals_has_left_the_workspace() {
     );
 }
 
-/// stdout as one JSON document, as jq reads it: the envelope of an answer,
-/// and its value. A command whose answer is also a refusal (a check that
-/// found something) ends with a second document, the failure, which has no
-/// value; no other follows.
+/// stdout as exactly one JSON document, as jq reads it: the envelope of an
+/// answer, and its value. An answer that is also a failure (a check that
+/// found problems) is that one document with its `error` set too.
 fn one_document(text: &str) -> Value {
     let mut documents = serde_json::Deserializer::from_str(text).into_iter::<Value>();
     let envelope = documents
         .next()
         .unwrap_or_else(|| panic!("no JSON: {text:?}"))
         .unwrap_or_else(|e| panic!("not JSON ({e}): {text:?}"));
-    if let Some(failure) = documents.next() {
-        let failure = failure.unwrap_or_else(|e| panic!("not JSON ({e}): {text:?}"));
-        assert_eq!(failure["value"], Value::Null, "{text:?}");
-        assert!(!failure["error"].is_null(), "{text:?}");
-        assert!(documents.next().is_none(), "more than two: {text:?}");
-    }
+    assert!(
+        documents.next().is_none(),
+        "more than one document: {text:?}"
+    );
     assert_eq!(envelope["tidemark"], 1, "{text:?}");
     assert_eq!(envelope["source"], "taskloom", "{text:?}");
-    assert_eq!(envelope["error"], Value::Null, "an answer: {text:?}");
+    assert_ne!(envelope["value"], Value::Null, "an answer: {text:?}");
     envelope["value"].clone()
 }
 
@@ -1264,7 +1270,10 @@ fn test_in_json_each_command_writes_one_document_and_errors_an_envelope() {
         report["projects"][0]["failed"]["code"],
         codes::no_jsonl_log()
     );
-    assert_eq!(incomplete.error()["code"], codes::import_incomplete());
+    assert_eq!(
+        incomplete.answered_error()["code"],
+        codes::import_incomplete()
+    );
 }
 
 /// A project with one task added, for a command's JSON to be checked.
@@ -1774,7 +1783,7 @@ fn test_in_json_a_check_writes_one_document_and_a_finding_an_envelope() {
     assert!(!ran.ok, "a violation exits 1");
     let report = one_document(&ran.stdout);
     assert_eq!(report["violations"][0]["harp_id"], harp);
-    assert_eq!(ran.error()["code"], codes::lint_violations());
+    assert_eq!(ran.answered_error()["code"], codes::lint_violations());
 }
 
 #[test]

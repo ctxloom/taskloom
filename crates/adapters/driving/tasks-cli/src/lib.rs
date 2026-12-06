@@ -518,7 +518,7 @@ where
             Tasks::Add(args) => done(commands::add(args, ctx, service, out, err).await),
             Tasks::Set(args) => done(commands::set(args, ctx, service, out, err).await),
             Tasks::Show(args) => done(commands::show(args, ctx, service, out, err).await),
-            Tasks::Check => done(commands::check(ctx, service, out, err).await),
+            Tasks::Check => commands::check(ctx, service, out, err).await,
             Tasks::Import(args) => merge::import(args, ctx, service, out, err).await,
             Tasks::Summary => done(commands::summary(ctx, service, out, err).await),
             Tasks::Tag(TagCommand::Add(args)) => {
@@ -721,6 +721,31 @@ fn version(context: &Context, output: &Output<'_>, out: &mut dyn Write) -> Resul
         lock_protocol: context.lock_protocol,
     };
     output.answer(out, &version).map_err(output_failed)
+}
+
+/// `view`, the answer, with `failure` in the same document when the answer
+/// is also a failure (a check that found problems): the exit is the
+/// failure's, or ok.
+pub(crate) fn answered<V: View>(
+    view: &V,
+    failure: Option<CliError>,
+    output: &Output<'_>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<Exit, CliError> {
+    match failure {
+        None => output
+            .answer(out, view)
+            .map(|()| Exit::OK)
+            .map_err(output_failed),
+        Some(error) => {
+            let exit = error.exit();
+            output
+                .answer_failed(out, view, &Failure::of(error), err)
+                .map_err(output_failed)?;
+            Ok(exit)
+        }
+    }
 }
 
 pub(crate) fn output_failed(error: io::Error) -> CliError {
