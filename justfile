@@ -202,6 +202,7 @@ selftest:
     @{{TOP}}/scripts/mutants-verdict.selftest.sh
     @{{TOP}}/scripts/cherenkov-outcomes.selftest.sh
     @{{TOP}}/scripts/nextest-build-binaries.selftest.sh
+    @{{TOP}}/scripts/test-pkg.selftest.sh
 
 # The tests of the named crates only, by cargo-nextest (the gates' `_tests`):
 # the quick loop on one crate. `just test` runs every crate's.
