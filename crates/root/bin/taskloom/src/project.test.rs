@@ -7,7 +7,7 @@ use std::process::Command;
 
 use serde_json::Value;
 
-use super::{binary, disk, Isolated, Ran, Temp};
+use super::{binary, disk, seeded_project, Env, Isolated, Ran, Temp};
 
 #[path = "../../../../adapters/driven/task-store-sqlite/src/damage.test.rs"]
 mod damage;
@@ -476,4 +476,54 @@ fn test_a_heal_preview_exits_17_when_it_would_repair_and_16_when_nothing_is_dama
         16,
         "applied"
     );
+}
+
+/// The `tasks-cli-project` note of `ran`'s answer: its arguments.
+fn project_note_args(ran: &Ran) -> Value {
+    let notes = ran.envelopes()[0]["notes"].clone();
+    let found: Vec<&Value> = notes
+        .as_array()
+        .expect("notes")
+        .iter()
+        .filter(|note| note["code"] == "tasks-cli-project")
+        .collect();
+    assert_eq!(found.len(), 1, "one project note in {notes}");
+    found[0]["ext"]["args"].clone()
+}
+
+// A read never answers silently about which project it read: its envelope
+// carries a note naming the project and how the call resolved it, whether by
+// the working directory, `--project` or CTXLOOM_PROJECT_ID.
+#[test]
+fn test_a_listing_notes_the_project_it_resolved_and_how() {
+    let env = Env::new("project-note-harp");
+    env.seed("Cast a spell");
+    let id = seeded_project(&env);
+
+    let here = env.run(&["tasks", "list", "--term", "cast", "--format", "json"]);
+    assert!(here.ok, "{}", here.said());
+    let args = project_note_args(&here);
+    assert_eq!(args["id"], id.as_str(), "{args}");
+    assert_eq!(args["via"], "working-directory", "{args}");
+
+    let elsewhere = Temp::new();
+    let pinned = env.run_in(
+        elsewhere.path(),
+        &["tasks", "list", "--project", &id, "--format", "json"],
+        &[],
+    );
+    assert!(pinned.ok, "{}", pinned.said());
+    let args = project_note_args(&pinned);
+    assert_eq!(args["id"], id.as_str(), "{args}");
+    assert_eq!(args["via"], "flag", "{args}");
+
+    let from_env = env.run_in(
+        elsewhere.path(),
+        &["tasks", "list", "--format", "json"],
+        &[("CTXLOOM_PROJECT_ID", id.as_str())],
+    );
+    assert!(from_env.ok, "{}", from_env.said());
+    let args = project_note_args(&from_env);
+    assert_eq!(args["id"], id.as_str(), "{args}");
+    assert_eq!(args["via"], "environment", "{args}");
 }

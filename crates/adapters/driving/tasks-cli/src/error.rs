@@ -8,7 +8,7 @@ use presentation::UnknownFormat;
 use tasks_application::AppError;
 
 #[cfg(any(test, feature = "test-support"))]
-use crate::Notice;
+use crate::{Notice, Via};
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum CliError {
@@ -188,9 +188,11 @@ pub fn diagnostic_samples() -> Vec<Box<dyn Diagnostic>> {
         Box::new(Notice::Project {
             root: "/work/tree".to_string(),
             id: "jolly-mute-magma".to_string(),
+            via: Via::Flag,
         }),
         Box::new(Notice::UnrootedProject {
             id: "jolly-mute-magma".to_string(),
+            via: Via::Environment,
         }),
         Box::new(CliError::LoadoutFormat {
             format: "json".to_string(),

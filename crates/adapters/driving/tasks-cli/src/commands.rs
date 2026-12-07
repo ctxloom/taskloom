@@ -23,12 +23,14 @@ use crate::render::{
     Added, Changed, Checked, Counted, DeclaredView, Detailed, Exported, Linted, Listed, Noted,
     Permits, Previewed, Schema, Summed, Tagged, Taxonomy, Virtuals, YesIgnored,
 };
-use crate::{answered, output_failed, wrote, CliError, Notice, PROG};
+use crate::{answered, output_failed, wrote, CliError, Notice, Via, PROG};
 
 /// What every task command is handed besides its own arguments: the
 /// global flags, the output (its format and catalog) and the session.
 pub(crate) struct Ctx<'a> {
     pub project: Option<String>,
+    /// How the call's project is resolved: what the notice naming it says.
+    pub via: Via,
     pub output: &'a Output<'a>,
     pub session: &'a str,
 }
@@ -85,7 +87,14 @@ pub(crate) async fn add(
         request_id: args.request_id,
     };
     let written = service.add(task).await.map_err(CliError::App)?;
-    wrote(&written, &Added(&written.task), ctx.output, out, err)
+    wrote(
+        &written,
+        &Added(&written.task),
+        ctx.via,
+        ctx.output,
+        out,
+        err,
+    )
 }
 
 #[derive(Args, Debug)]
@@ -135,7 +144,14 @@ pub(crate) async fn set(
     let written = tasks_application::set_task(service, change)
         .await
         .map_err(CliError::App)?;
-    wrote(&written, &Added(&written.task), ctx.output, out, err)
+    wrote(
+        &written,
+        &Added(&written.task),
+        ctx.via,
+        ctx.output,
+        out,
+        err,
+    )
 }
 
 #[derive(Args, Debug)]
@@ -172,7 +188,7 @@ pub(crate) async fn tag(
     };
     let written = service.tag(change).await.map_err(CliError::App)?;
     let view = Tagged(&written.task, &written.shown);
-    wrote(&written, &view, ctx.output, out, err)
+    wrote(&written, &view, ctx.via, ctx.output, out, err)
 }
 
 #[derive(Args, Debug)]
@@ -292,7 +308,7 @@ fn noted(
         id,
         removed,
     };
-    wrote(written, &view, ctx.output, out, err)
+    wrote(written, &view, ctx.via, ctx.output, out, err)
 }
 
 #[derive(Args, Debug)]
@@ -364,7 +380,7 @@ pub(crate) async fn list(
         sort: args.sort,
     };
     let listing = service.list(query).await.map_err(CliError::App)?;
-    listing_notices(&listing, ctx.output, err)
+    listing_notices(&listing, ctx.via, ctx.output, err)
         .and_then(|()| {
             let view = Listed {
                 listing: &listing,
@@ -396,7 +412,7 @@ pub(crate) async fn show(
     };
     let details = service.show(query).await.map_err(CliError::App)?;
     let view = Detailed { details: &details };
-    read_in(&details.reach, ctx.output, err)
+    reached(&details.reach, ctx.via, ctx.output, err)
         .and_then(|()| ctx.output.answer(out, &view))
         .map_err(output_failed)
 }
@@ -785,8 +801,9 @@ pub(crate) async fn summary(
     err: &mut dyn Write,
 ) -> Result<(), CliError> {
     let output = ctx.output;
+    let via = ctx.via;
     let summary = service.summary(scope(ctx)).await.map_err(CliError::App)?;
-    reached(&summary.reach, output, err)
+    reached(&summary.reach, via, output, err)
         .and_then(|()| output.answer(out, &Summed(&summary)))
         .map_err(output_failed)
 }
@@ -798,12 +815,13 @@ pub(crate) async fn statuses(
     err: &mut dyn Write,
 ) -> Result<(), CliError> {
     let output = ctx.output;
+    let via = ctx.via;
     let statuses = service.statuses(scope(ctx)).await.map_err(CliError::App)?;
     // With no project the defaults are still the answer: only a read of
     // every project for want of one is worth saying.
     let noticed = match statuses.reach {
-        Reach::Every { .. } => reached(&statuses.reach, output, err),
-        Reach::Project(_) | Reach::NoProject => Ok(()),
+        Reach::Project(_) | Reach::Every { .. } => reached(&statuses.reach, via, output, err),
+        Reach::NoProject => Ok(()),
     };
     noticed
         .and_then(|()| output.answer(out, &Taxonomy(&statuses)))
@@ -840,7 +858,7 @@ pub(crate) async fn tags(
         ..ListQuery::default()
     };
     let vocabulary = service.tags(query).await.map_err(CliError::App)?;
-    reached(&vocabulary.reach, ctx.output, err)
+    reached(&vocabulary.reach, ctx.via, ctx.output, err)
         .and_then(|()| ctx.output.answer(out, &Counted(&vocabulary)))
         .map_err(output_failed)
 }
@@ -854,12 +872,13 @@ pub(crate) async fn check(
     err: &mut dyn Write,
 ) -> Result<Exit, CliError> {
     let output = ctx.output;
+    let via = ctx.via;
     let report = service.lint(scope(ctx)).await.map_err(CliError::App)?;
     let view = Linted {
         report: &report,
         output,
     };
-    reached(&report.reach, output, err).map_err(output_failed)?;
+    reached(&report.reach, via, output, err).map_err(output_failed)?;
     let failure = match (report.checked_targets, report.violations.len()) {
         (0, _) => Some(CliError::LintCheckedNothing),
         (_, 0) => None,
@@ -940,19 +959,17 @@ pub(crate) async fn prune(
     Ok(exit)
 }
 
-/// Say on stderr which project a read was in: the one here, by name, or
-/// why it was not.
-pub(crate) fn read_in(reach: &Reach, output: &Output<'_>, err: &mut dyn Write) -> io::Result<()> {
+/// Say on stderr where a read went: the project, by name and how it was
+/// resolved, or why there was none: no project, or every project for want
+/// of one.
+pub(crate) fn reached(
+    reach: &Reach,
+    via: Via,
+    output: &Output<'_>,
+    err: &mut dyn Write,
+) -> io::Result<()> {
     match reach {
-        Reach::Project(project) => output.notice(&Notice::project(project), err),
-        Reach::NoProject | Reach::Every { .. } => reached(reach, output, err),
-    }
-}
-
-/// Say on stderr where a read went when it is not the project here: no
-/// project, or every project for want of one.
-pub(crate) fn reached(reach: &Reach, output: &Output<'_>, err: &mut dyn Write) -> io::Result<()> {
-    match reach {
+        Reach::Project(project) => output.notice(&Notice::project(project, via), err),
         Reach::NoProject => output.notice(&Notice::NoProject, err),
         Reach::Every {
             fallback: Some(directory),
@@ -963,15 +980,20 @@ pub(crate) fn reached(reach: &Reach, output: &Output<'_>, err: &mut dyn Write) -
             },
             err,
         ),
-        Reach::Project(_) | Reach::Every { fallback: None, .. } => Ok(()),
+        Reach::Every { fallback: None, .. } => Ok(()),
     }
 }
 
 /// Where the listing was read, if not here; why its ranking by priority
 /// means little; what the default view hid of a search's matches; and
 /// what the limit left out.
-fn listing_notices(listing: &Listing, output: &Output<'_>, err: &mut dyn Write) -> io::Result<()> {
-    reached(&listing.reach, output, err)?;
+fn listing_notices(
+    listing: &Listing,
+    via: Via,
+    output: &Output<'_>,
+    err: &mut dyn Write,
+) -> io::Result<()> {
+    reached(&listing.reach, via, output, err)?;
     for note in &listing.priority_notes {
         output.notice(note, err)?;
     }

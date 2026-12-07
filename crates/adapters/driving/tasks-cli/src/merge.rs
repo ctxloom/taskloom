@@ -51,7 +51,7 @@ pub(crate) async fn import(
     dead_lettered(&merging.dead_letters, output, err).map_err(output_failed)?;
     if let (Some(target), true) = (&merging.target, merging.applied) {
         output
-            .notice(&Notice::project(target), err)
+            .notice(&Notice::project(target, ctx.via), err)
             .map_err(output_failed)?;
     }
     if !merging.applied && merging.would_change() {

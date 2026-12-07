@@ -6,13 +6,48 @@ use std::fmt;
 use coded_diagnostic::{code, Arg, Diagnostic, Severity};
 use tasks_application::Project;
 
+/// How a call resolved its project.
+#[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
+pub enum Via {
+    /// `--project`.
+    Flag,
+    /// CTXLOOM_PROJECT_ID.
+    Environment,
+    /// The working directory's work root: CTXLOOM_ROOT, the enclosing git
+    /// work tree, or the directory itself.
+    #[default]
+    WorkingDirectory,
+}
+
+impl Via {
+    /// How the project is resolved given what was supplied: `--project`
+    /// outranks CTXLOOM_PROJECT_ID, which outranks the working directory.
+    pub fn resolving(flag: bool, environment: bool) -> Via {
+        match (flag, environment) {
+            (true, _) => Via::Flag,
+            (false, true) => Via::Environment,
+            (false, false) => Via::WorkingDirectory,
+        }
+    }
+
+    /// The stable name the notice carries, which the catalog words.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Via::Flag => "flag",
+            Via::Environment => "environment",
+            Via::WorkingDirectory => "working-directory",
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Notice {
-    /// The project a write went to.
-    Project { root: String, id: String },
-    /// The project a write went to, which has no root: a pinned project
-    /// the registry holds no path for.
-    UnrootedProject { id: String },
+    /// The project a call was in (a write went to, a read read), and how
+    /// it was resolved.
+    Project { root: String, id: String, via: Via },
+    /// The same, for a project with no root: a pinned project the
+    /// registry holds no path for.
+    UnrootedProject { id: String, via: Via },
     /// A listing found no project here, so lists nothing.
     NoProject,
     /// A read found no project in `directory`, which lies in no work
@@ -34,14 +69,15 @@ pub enum Notice {
 }
 
 impl Notice {
-    pub fn project(project: &Project) -> Notice {
+    pub fn project(project: &Project, via: Via) -> Notice {
         let id = project.id.clone();
         match &project.root {
             Some(root) => Notice::Project {
                 root: root.clone(),
                 id,
+                via,
             },
-            None => Notice::UnrootedProject { id },
+            None => Notice::UnrootedProject { id, via },
         }
     }
 }
@@ -75,10 +111,14 @@ impl Diagnostic for Notice {
 
     fn args(&self) -> Vec<(&str, Arg)> {
         match self {
-            Notice::Project { root, id } => {
-                vec![("root", root.as_str().into()), ("id", id.as_str().into())]
+            Notice::Project { root, id, via } => vec![
+                ("root", root.as_str().into()),
+                ("id", id.as_str().into()),
+                ("via", via.as_str().into()),
+            ],
+            Notice::UnrootedProject { id, via } => {
+                vec![("id", id.as_str().into()), ("via", via.as_str().into())]
             }
-            Notice::UnrootedProject { id } => vec![("id", id.as_str().into())],
             Notice::EveryProject { directory } => vec![("directory", directory.as_str().into())],
             Notice::Hidden {
                 hidden,

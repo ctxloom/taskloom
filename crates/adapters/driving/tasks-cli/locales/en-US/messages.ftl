@@ -6,8 +6,16 @@ output = cannot write the output: { $ext_err_txt }
 import-conflicts = { $count } task(s) changed in both projects were left as they are in this one; the rest was imported (listed above)
 import-incomplete = not everything was imported: { $stopped } projects stopped, { $lost } records not imported
 usage = the command line is wrong at "{ $argument }", which expects { $usage }
-project = project { $root } ({ $id })
-unrooted-project = project { $id }
+project = project { $root } ({ $id }), resolved from { $via ->
+    [flag] --project
+    [environment] CTXLOOM_PROJECT_ID
+   *[working-directory] the working directory
+  }
+unrooted-project = project { $id }, resolved from { $via ->
+    [flag] --project
+    [environment] CTXLOOM_PROJECT_ID
+   *[working-directory] the working directory
+  }
 no-project = no project here yet: nothing to list
 loadout-format = the loadout is printed only as yaml, not { $format }
 every-project = no project here: { $directory } is in no git repository, has no CTXLOOM_ROOT and no project of its own, so this reads every project; pass --project <id>, or work in a project, to read one

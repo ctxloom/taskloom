@@ -87,6 +87,13 @@ fn test_every_error_has_a_catalog_message_with_exactly_its_args() {
             .filter_map(|el| match el {
                 PatternElement::Placeable {
                     expression: Expression::Inline(InlineExpression::VariableReference { id }),
+                }
+                | PatternElement::Placeable {
+                    expression:
+                        Expression::Select {
+                            selector: InlineExpression::VariableReference { id },
+                            ..
+                        },
                 } => Some(id.name),
                 _ => None,
             })
@@ -139,9 +146,13 @@ fn test_a_project_notice_names_its_root_and_id() {
     let notice = crate::Notice::Project {
         root: "/w".to_string(),
         id: "a-b-c".to_string(),
+        via: crate::notice::Via::WorkingDirectory,
     };
-    assert_eq!(notice.english(), "project /w (a-b-c)");
-    assert_eq!(arg_names(&notice), ["root", "id"]);
+    assert_eq!(
+        notice.english(),
+        "project /w (a-b-c), resolved from the working directory"
+    );
+    assert_eq!(arg_names(&notice), ["root", "id", "via"]);
     assert_eq!(crate::Notice::NoProject.code(), code!("no-project"));
 }
 

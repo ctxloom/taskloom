@@ -64,6 +64,7 @@ use companion::VersionJson;
 /// Public so that the notices of the `purge` flavour's verbs, which every
 /// flavour's catalog holds, are no dead code in the default build.
 pub use notice::Notice;
+pub(crate) use notice::Via;
 
 /// The program's name: every diagnostic's prefix.
 pub const PROG: &str = "taskloom";
@@ -82,6 +83,10 @@ pub struct Context {
     /// before it removes a lock file. 0 when the binary takes no shared
     /// lock, and then left out.
     pub lock_protocol: u32,
+    /// Whether CTXLOOM_PROJECT_ID names the project (set, and not empty):
+    /// what the notice that names the project says resolved it, when no
+    /// `--project` was given.
+    pub project_from_environment: bool,
 }
 
 /// The catalog of every diagnostic the command line prints: its own, the
@@ -506,8 +511,10 @@ where
         Err(code) => return code,
     };
     let output = Output::new(PROG, format, catalog);
+    let via = Via::resolving(globals.project.is_some(), context.project_from_environment);
     let ctx = commands::Ctx {
         project: globals.project,
+        via,
         output: &output,
         session: &context.session,
     };
@@ -656,12 +663,13 @@ pub(crate) fn dead_lettered(
 pub(crate) fn wrote<V: View>(
     written: &Written,
     view: &V,
+    via: Via,
     output: &Output<'_>,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<(), CliError> {
     output
-        .notice(&Notice::project(&written.project), err)
+        .notice(&Notice::project(&written.project, via), err)
         .and_then(|()| dead_lettered(&written.dead_letters, output, err))
         .and_then(|()| {
             written

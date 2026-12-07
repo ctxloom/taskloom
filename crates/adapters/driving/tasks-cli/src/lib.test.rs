@@ -382,6 +382,7 @@ fn run_on(fake: &mut Fake, terminal: bool, args: &[&str]) -> Ran {
         stdout_is_terminal: terminal,
         version: "1.2.3".to_string(),
         lock_protocol: 2,
+        project_from_environment: false,
     };
     run_in(&context, fake, args)
 }
@@ -538,7 +539,7 @@ fn test_add_joins_its_words_and_passes_its_flags_and_the_session() {
     );
     assert_eq!(
         ran.said(),
-        "taskloom: project /work/tree (jolly-mute-magma)\n"
+        "taskloom: project /work/tree (jolly-mute-magma), resolved from --project\n"
     );
     assert_eq!(ran.out, "swift-amber\tDeferred\tShip it\n");
 }
@@ -566,7 +567,10 @@ fn test_a_write_to_a_project_with_no_root_is_named_by_its_id() {
         &["--project", "pinned", "tasks", "add", "Ship it"],
     );
     assert_eq!(ran.code, 0, "{}", ran.said());
-    assert_eq!(ran.said(), "taskloom: project jolly-mute-magma\n");
+    assert_eq!(
+        ran.said(),
+        "taskloom: project jolly-mute-magma, resolved from --project\n"
+    );
 }
 
 #[test]
@@ -723,7 +727,7 @@ fn test_tag_add_and_remove_pass_their_one_tag_and_answer_with_the_tags() {
     );
     assert_eq!(
         ran.said(),
-        "taskloom: project /work/tree (jolly-mute-magma)\n"
+        "taskloom: project /work/tree (jolly-mute-magma), resolved from the working directory\n"
     );
     assert_eq!(ran.out, "swift-amber\tTo Do\ta,b\n");
 }
@@ -797,7 +801,7 @@ fn test_status_passes_its_id_status_and_trigger_and_answers_like_add() {
     assert_eq!(ran.out, "swift-amber\tDeferred\tShip it\n");
     assert_eq!(
         ran.said(),
-        "taskloom: project /work/tree (jolly-mute-magma)\n"
+        "taskloom: project /work/tree (jolly-mute-magma), resolved from --project\n"
     );
     let ran = run_on(
         &mut fake,
@@ -989,7 +993,7 @@ fn test_edit_joins_its_words_and_answers_like_add() {
     assert_eq!(ran.out, "swift-amber\tTo Do\tShip it\n");
     assert_eq!(
         ran.said(),
-        "taskloom: project /work/tree (jolly-mute-magma)\n"
+        "taskloom: project /work/tree (jolly-mute-magma), resolved from --project\n"
     );
     let ran = run_on(
         &mut fake,
@@ -1176,7 +1180,7 @@ fn test_note_add_joins_its_words_sends_the_session_and_answers_with_the_note() {
     assert_eq!(ran.out, "swift-amber\tnote 3\tAnd the cache\n");
     assert_eq!(
         ran.said(),
-        "taskloom: project /work/tree (jolly-mute-magma)\n"
+        "taskloom: project /work/tree (jolly-mute-magma), resolved from --project\n"
     );
     let ran = run_on(
         &mut fake,
@@ -1375,7 +1379,7 @@ fn test_show_passes_its_ids_and_names_the_project_on_stderr() {
     );
     assert_eq!(
         ran.said(),
-        "taskloom: project /work/tree (jolly-mute-magma)\n"
+        "taskloom: project /work/tree (jolly-mute-magma), resolved from --project\n"
     );
 }
 
@@ -1542,7 +1546,10 @@ fn test_summary_counts_each_status_then_names_those_in_progress() {
         ran.out,
         "In Progress\t1\nTo Do\t2\n\nIn-progress: swift-amber\n"
     );
-    assert_eq!(ran.said(), "");
+    assert_eq!(
+        ran.said(),
+        "taskloom: project /work/tree (jolly-mute-magma), resolved from --project\n"
+    );
     let ran = run_on(&mut fake, false, &["tasks", "summary"]);
     assert_eq!(
         ran.value(),
@@ -1655,7 +1662,10 @@ fn test_statuses_read_across_projects_for_want_of_one_say_so() {
     );
     fake.statuses = statuses(Reach::Project(project()), &["To Do"]);
     let ran = run_on(&mut fake, true, &["manage", "schema", "statuses", "list"]);
-    assert_eq!(ran.said(), "");
+    assert_eq!(
+        ran.said(),
+        "taskloom: project /work/tree (jolly-mute-magma), resolved from the working directory\n"
+    );
 }
 
 // The virtual tags are the same in every project: listed with no store read.
@@ -1844,7 +1854,7 @@ fn test_lint_says_each_violation_and_exits_49_for_any() {
         "swift-amber: area:x=c: not-in-enum (allowed=a, allowed=b)\n\
          calm-otter: area:x=c: not-in-enum (allowed=a, allowed=b)\n"
     );
-    assert_eq!(ran.said(), "taskloom: 2 tag-standard violations found\n");
+    assert_eq!(ran.said(), "taskloom: project /work/tree (jolly-mute-magma), resolved from --project\ntaskloom: 2 tag-standard violations found\n");
     let ran = run_on(&mut fake, false, &["tasks", "check"]);
     assert_eq!(ran.code, 49);
     let one = ran.answered_failure();
@@ -1894,7 +1904,10 @@ fn test_a_clean_lint_exits_0_and_one_that_checked_nothing_exits_48() {
     let ran = run_on(&mut fake, true, &["tasks", "check"]);
     assert_eq!(ran.code, 0, "{}", ran.said());
     assert_eq!(ran.out, "no tag-standard violations found\n");
-    assert_eq!(ran.said(), "");
+    assert_eq!(
+        ran.said(),
+        "taskloom: project /work/tree (jolly-mute-magma), resolved from the working directory\n"
+    );
     let ran = run_on(&mut fake, false, &["tasks", "check"]);
     assert_eq!(
         ran.value(),
@@ -2096,7 +2109,10 @@ fn test_list_as_text_names_the_project_then_the_table() {
         ran.out,
         "Project: /work/tree (jolly-mute-magma)\n\n[ ] swift-amber  To Do        Ship it\n"
     );
-    assert_eq!(ran.said(), "");
+    assert_eq!(
+        ran.said(),
+        "taskloom: project /work/tree (jolly-mute-magma), resolved from the working directory\n"
+    );
 }
 
 #[test]
@@ -2252,7 +2268,8 @@ fn test_list_warns_on_stderr_when_its_priority_ranking_means_little() {
     let ran = run_on(&mut fake, true, &["tasks", "list", "--sort", "priority"]);
     assert_eq!(
         ran.said(),
-        "taskloom: project p: --sort priority is meaningless here: every active task ties at the same raw priority score (only 0 of 2 active tasks carry a tag any priority_fn/decay_fn formula actually reads) \u{2014} the ranking reflects nothing\n\
+        "taskloom: project /work/tree (jolly-mute-magma), resolved from the working directory\n\
+         taskloom: project p: --sort priority is meaningless here: every active task ties at the same raw priority score (only 0 of 2 active tasks carry a tag any priority_fn/decay_fn formula actually reads) \u{2014} the ranking reflects nothing\n\
          taskloom: 4 more tasks omitted by --limit: raise or drop it to see them (summary's counts are unaffected)\n"
     );
 }
@@ -2273,19 +2290,28 @@ fn test_list_says_on_stderr_what_a_search_hid_and_a_limit_left_out() {
     let ran = run_on(&mut fake, true, &["tasks", "list", "--term", "x"]);
     assert_eq!(
         ran.said(),
-        "taskloom: 3 more matching tasks hidden by the default view (2 completed, 1 deferred): add --all to include them\n\
+        "taskloom: project /work/tree (jolly-mute-magma), resolved from the working directory\n\
+         taskloom: 3 more matching tasks hidden by the default view (2 completed, 1 deferred): add --all to include them\n\
          taskloom: 4 more tasks omitted by --limit: raise or drop it to see them (summary's counts are unaffected)\n"
     );
     searched.searched = false;
     searched.omitted = 0;
     fake.listing = Some(Ok(searched.clone()));
     let ran = run_on(&mut fake, true, &["tasks", "list"]);
-    assert_eq!(ran.said(), "", "an unsearched listing hides by design");
+    assert_eq!(
+        ran.said(),
+        "taskloom: project /work/tree (jolly-mute-magma), resolved from the working directory\n",
+        "an unsearched listing hides by design"
+    );
     searched.searched = true;
     searched.hidden = Hidden::default();
     fake.listing = Some(Ok(searched));
     let ran = run_on(&mut fake, true, &["tasks", "list", "--term", "x"]);
-    assert_eq!(ran.said(), "", "a search that hid nothing says nothing");
+    assert_eq!(
+        ran.said(),
+        "taskloom: project /work/tree (jolly-mute-magma), resolved from the working directory\n",
+        "a search that hid nothing says only the project"
+    );
 }
 
 #[test]
@@ -3049,7 +3075,7 @@ fn test_a_writes_dead_letters_are_said_on_stderr() {
         assert_eq!(ran.code, 0, "{}", ran.said());
         assert_eq!(
             ran.said(),
-            format!("taskloom: project /work/tree (jolly-mute-magma)\n{LINE}\n")
+            format!("taskloom: project /work/tree (jolly-mute-magma), resolved from the working directory\n{LINE}\n")
         );
         if terminal {
             assert!(!ran.out.contains("DEAD_LETTER"), "{}", ran.out);

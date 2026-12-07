@@ -444,6 +444,8 @@ fn context(version: &str) -> Context {
         // JSONL task log (the importer reads without one); its store is
         // SQLite's to lock.
         lock_protocol: file_lock::LOCK_PROTOCOL,
+        project_from_environment: std::env::var_os("CTXLOOM_PROJECT_ID")
+            .is_some_and(|v| !v.is_empty()),
     }
 }
 
