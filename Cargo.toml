@@ -126,7 +126,7 @@ tagma-proto = { git = "https://github.com/benjaminabbitt/tagma", rev = "021e8b00
 duration-text = { git = "https://github.com/benjaminabbitt/rust-support", rev = "93c5ca7324b2c4c9ff153c6590b2235bf6e04b5d" }
 
 # Task and project ids: harp's word lists, as Go's harp ports them.
-harp-core = { git = "https://github.com/benjaminabbitt/harp", rev = "a765d3db89d0dc101bd5952573ab0e1937892f4e" }
+harp-core = { git = "https://github.com/benjaminabbitt/harp", rev = "5304250dd3de005c97c24441b7472ae9cde5e3b6" }
 
 # Third-party, for the adapters and the composition root.
 # The watch cursor's text: base64url of JSON (already in the graph).
