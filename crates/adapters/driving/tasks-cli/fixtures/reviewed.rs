@@ -357,14 +357,14 @@ pub const CONSOLIDATION: &[(&str, &str)] = &[
     (
         r##"            taskloom show <harp> --json | jq -r '.text'
             taskloom show <harp-a> <harp-b> --json | jq -r '.[].text'"##,
-        r##"            taskloom tasks show <harp> --format json | jq -r '.[0].text'
-            taskloom tasks show <harp-a> <harp-b> --format json | jq -r '.[].text'"##,
+        r##"            taskloom tasks show <harp> --format json | jq -r '.value[0].text'
+            taskloom tasks show <harp-a> <harp-b> --format json | jq -r '.value[].text'"##,
     ),
     (
         r##"            taskloom list --all --json | jq -r '.[].harp_id'
             taskloom list --all --json | jq -r '.[]|select(.tags[]?=="human:decision")|.harp_id'"##,
-        r##"            taskloom tasks list --all --format json | jq -r '.[].harp_id'
-            taskloom tasks list --all --format json | jq -r '.[]|select(.tags[]?=="human:decision")|.harp_id'"##,
+        r##"            taskloom tasks list --all --format json | jq -r '.value[].harp_id'
+            taskloom tasks list --all --format json | jq -r '.value[]|select(.tags[]?=="human:decision")|.harp_id'"##,
     ),
     (
         r##"**If `--json` fails, or"##,
@@ -396,7 +396,7 @@ pub const CONSOLIDATION: &[(&str, &str)] = &[
         r##"            taskloom list --all --json | jq -r '.[]|select(.text|test("<symbol>"))|.harp_id'
             taskloom list --term <symbol|path|error> --json
             taskloom list --tag-query <area>"##,
-        r##"            taskloom tasks list --all --format json | jq -r '.[]|select(.text|test("<symbol>"))|.harp_id'
+        r##"            taskloom tasks list --all --format json | jq -r '.value[]|select(.text|test("<symbol>"))|.harp_id'
             taskloom tasks list --term <symbol|path|error> --format json
             taskloom tasks list --tag-query <area>"##,
     ),

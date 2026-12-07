@@ -176,3 +176,108 @@ fn test_no_served_text_carries_a_placeholder() {
         "a placeholder is served in the loadout"
     );
 }
+
+/// One `taskloom ... | jq ...` example of the loadout: the taskloom
+/// arguments (placeholders still in), jq's flags, and its program.
+struct JqExample {
+    args: Vec<String>,
+    flags: Vec<String>,
+    program: String,
+}
+
+/// Every one-line `taskloom <args> | jq <flags> '<program>'` example the
+/// loadout shows an agent.
+fn jq_examples(loadout: &str) -> Vec<JqExample> {
+    loadout
+        .lines()
+        .filter_map(|line| {
+            let (command, jq) = line
+                .trim()
+                .strip_prefix("taskloom ")?
+                .split_once(" | jq ")?;
+            let (flags, rest) = jq.split_once('\'')?;
+            let program = rest.strip_suffix('\'').expect("the jq program closes");
+            Some(JqExample {
+                args: command.split_whitespace().map(str::to_string).collect(),
+                flags: flags.split_whitespace().map(str::to_string).collect(),
+                program: program.to_string(),
+            })
+        })
+        .collect()
+}
+
+/// `input` through the real `jq`: its exit code and stdout.
+fn through_jq(example: &JqExample, program: &str, input: &str) -> (i32, String) {
+    use std::io::Write;
+    let mut child = Command::new("jq")
+        .args(&example.flags)
+        .arg(program)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("jq is installed: the loadout's examples are run through it");
+    child
+        .stdin
+        .take()
+        .expect("jq's stdin")
+        .write_all(input.as_bytes())
+        .expect("jq reads its input");
+    let done = child.wait_with_output().expect("jq finishes");
+    (
+        done.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&done.stdout).into_owned(),
+    )
+}
+
+// Every jq example the loadout teaches an agent must work on what the real
+// binary answers: when the output's shape changes, this fails the gate
+// rather than leaving agents a jq error or a silent null.
+#[test]
+fn test_every_jq_example_in_the_loadout_works_on_the_real_binarys_output() {
+    let examples = jq_examples(tasks_cli::LOADOUT);
+    assert!(examples.len() >= 5, "found {} examples", examples.len());
+    let env = super::Env::new("loadout-jq-harp");
+    let first = env.seed("Ship it")["harp_id"].as_str().unwrap().to_string();
+    let second = env.seed("Ship it again")["harp_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    env.permit_every_tag();
+    let tagged = env.run(&[
+        "tasks",
+        "tag",
+        "add",
+        &first,
+        "human:decision",
+        "--format",
+        "json",
+    ]);
+    assert!(tagged.ok, "{}", tagged.said());
+    for example in &examples {
+        let args: Vec<&str> = example
+            .args
+            .iter()
+            .map(|arg| match arg.as_str() {
+                "<harp>" | "<harp-a>" => first.as_str(),
+                "<harp-b>" => second.as_str(),
+                placeholder if placeholder.contains('<') => {
+                    panic!(
+                        "{example_args:?}: no value for {placeholder}",
+                        example_args = example.args
+                    )
+                }
+                arg => arg,
+            })
+            .collect();
+        let program = example.program.replace("<symbol>", "Ship");
+        let ran = env.run(&args);
+        assert!(ran.ok, "{args:?}: {}", ran.said());
+        let (code, answered) = through_jq(example, &program, &ran.stdout);
+        assert_eq!(code, 0, "{args:?} | jq {program}: jq failed");
+        assert!(
+            !answered.trim().is_empty() && answered.trim() != "null",
+            "{args:?} | jq {program}: answered {answered:?}, not what it asks for"
+        );
+    }
+}

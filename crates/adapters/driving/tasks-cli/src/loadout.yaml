@@ -124,12 +124,12 @@ run:
             # add) answers a bare object; a command that can take or return
             # SEVERAL (show, list, any query) ALWAYS answers an array, even
             # when it holds one. `show` is variadic, so one id is `.[0]`.
-            taskloom tasks show <harp> --format json | jq -r '.[0].text'
-            taskloom tasks show <harp-a> <harp-b> --format json | jq -r '.[].text'
+            taskloom tasks show <harp> --format json | jq -r '.value[0].text'
+            taskloom tasks show <harp-a> <harp-b> --format json | jq -r '.value[].text'
 
             # every harp; every harp carrying a tag
-            taskloom tasks list --all --format json | jq -r '.[].harp_id'
-            taskloom tasks list --all --format json | jq -r '.[]|select(.tags[]?=="human:decision")|.harp_id'
+            taskloom tasks list --all --format json | jq -r '.value[].harp_id'
+            taskloom tasks list --all --format json | jq -r '.value[]|select(.tags[]?=="human:decision")|.harp_id'
 
         **If `--format json` fails, or a field you need is missing from it, REPORT THAT
         as a defect** — then route around it if you must to finish the job. Both,
@@ -241,7 +241,7 @@ run:
         title you have in mind — a task about your code is often named for the
         thing it broke:
 
-            taskloom tasks list --all --format json | jq -r '.[]|select(.text|test("<symbol>"))|.harp_id'
+            taskloom tasks list --all --format json | jq -r '.value[]|select(.text|test("<symbol>"))|.harp_id'
             taskloom tasks list --term <symbol|path|error> --format json
             taskloom tasks list --tag-query <area>
 
