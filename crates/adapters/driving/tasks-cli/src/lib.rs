@@ -5,7 +5,7 @@
 //! application's use cases and their answers rendered through presentation
 //! ([`Tasks`], [`Schema`], [`Command`], [`run`]); `manage migrate tasks`, a
 //! group of its own ([`ImportGroup`], [`run_import`]), so only it reaches
-//! the importer; and the companion contract ctxloom reads, `manage version`
+//! the importer; and the companion contract ctxloom reads, `version` (and `manage version`)
 //! and `loadout`. A binary owns the parser: it flattens [`Globals`] and
 //! mounts these into its own, beside whatever else it carries, and
 //! [`parse`] answers help and usage errors as the task commands do, and
@@ -265,7 +265,7 @@ pub enum Command {
     Schema(Schema),
     /// `manage migrate schema`.
     ImportConfig,
-    /// `manage version`.
+    /// `version` and `manage version`.
     Version,
     /// `loadout`.
     Loadout,
@@ -480,7 +480,6 @@ pub fn removed(args: &[OsString]) -> Option<CliError> {
         }
         ("plan", _) => "plans",
         ("watch", _) => "tasks watch",
-        ("version", _) => "manage version",
         _ => return None,
     };
     Some(instead(replaced))

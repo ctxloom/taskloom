@@ -7,7 +7,7 @@ use --project <id> per project`. Mentions of it below are history.
 Command names below are the port's, Go's own (`list`, `status`, `lint`, `plan`,
 ...). Since the CLI consolidation the commands are noun-verb: `tasks list`,
 `tasks set`, `tasks check`, `plans`, `manage schema ...`, `manage migrate
-...`, `manage doctor ...`, `manage project show`, `manage version`; the old
+...`, `manage doctor ...`, `manage project show`, `manage version` (also the top-level `version`, the companion standard's verb); the old
 names print `removed: use <new command>` and exit 48.
 
 Written 2026-10-20. The Go taskloom is `cmd/taskloom` and

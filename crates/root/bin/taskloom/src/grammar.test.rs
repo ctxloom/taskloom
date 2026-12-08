@@ -262,15 +262,17 @@ const RULED_COMMANDS: &[&[&str]] = &[
     &["manage", "store", "export"],
     &["manage", "store", "fold-digest"],
     &["manage", "version"],
+    // companion standard §2, owner 2026-12-08: the verb a companion answers.
+    &["version"],
 ];
 
 #[test]
-fn test_the_top_level_groups_are_exactly_tasks_plans_manage_loadout() {
+fn test_the_top_level_commands_are_exactly_tasks_plans_manage_loadout_version() {
     let env = Env::new(SESSION);
     let help = refused(&env, &["--help"], 0);
     assert_eq!(
         names(&help.stdout),
-        set(&["tasks", "plans", "manage", "loadout"]),
+        set(&["tasks", "plans", "manage", "loadout", "version"]),
         "{}",
         help.stdout
     );
@@ -413,7 +415,6 @@ removed_verbs! {
     test_removed_plan_list_says_use_plans_list: ["plan", "list"] => "plans list";
     test_removed_plan_check_says_use_plans_check: ["plan", "check"] => "plans check";
     test_removed_watch_says_use_tasks_watch_and_does_not_watch: ["watch"] => "tasks watch";
-    test_removed_version_says_use_manage_version: ["version"] => "manage version";
 }
 
 #[cfg(feature = "purge")]

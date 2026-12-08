@@ -281,3 +281,38 @@ fn test_every_jq_example_in_the_loadout_works_on_the_real_binarys_output() {
         );
     }
 }
+
+/// `args` run in a temporary home: stdout, which must have succeeded.
+fn run_in_home(args: &[&str]) -> Ran {
+    let home = Temp::new();
+    let output = Command::new(binary())
+        .args(args)
+        .current_dir(home.path())
+        .isolated(home.path())
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .output()
+        .expect("taskloom runs");
+    let ran = Ran::of(output);
+    assert!(ran.ok, "{args:?} failed: {}", ran.said());
+    ran
+}
+
+// companion standard §2, owner 2026-12-08: `version` answers as `manage version`.
+#[test]
+fn test_top_level_version_prints_the_envelope_manage_version_prints() {
+    let top = run_in_home(&["version", "--format", "json"]);
+    let managed = run_in_home(&["manage", "version", "--format", "json"]);
+    assert_eq!(top.stdout, managed.stdout);
+    assert_eq!(top.code, 0);
+    let info = parse(top.json().to_string().as_bytes()).expect("the family's value");
+    assert_eq!(info.name, "taskloom");
+    assert_stamped(&info.version);
+}
+
+#[test]
+fn test_top_level_version_prints_the_bare_version_under_text() {
+    let top = run_in_home(&["version", "--format", "text"]);
+    let managed = run_in_home(&["manage", "version", "--format", "text"]);
+    assert_eq!(top.stdout, managed.stdout);
+    assert_stamped(top.stdout.trim_end());
+}

@@ -537,7 +537,7 @@ for a TAGGED release (HEAD is the tag `v<VERSION>`, the tree clean);
 <YYYYMMDDTHHMMSS>` (the build's UTC time) for a tree with a TRACKED change (an
 untracked file is no change). No `-dirty` word. versionator names no tag, so
 `build.rs` also asks `git tag --points-at HEAD`. `taskloom --version` and
-`taskloom manage version` (text and json) say the stamp, and the binary
+`taskloom version` and `taskloom manage version` (text and json) say the stamp, and the binary
 refuses to start with one not of the shape (`taskloom-unstamped`, exit 32).
 Anything that compares versions reads the `MAJOR.MINOR.PATCH[-pre]` alone, not
 the hash or the time (ctxloom's `run_ports::newer`, its probe of this binary).

@@ -78,6 +78,9 @@ enum Command {
     /// Print what taskloom contributes to a ctxloom session (as yaml)
     #[command(after_help = "Examples:\n  taskloom loadout --format yaml")]
     Loadout,
+    /// Print the taskloom version
+    #[command(after_help = "Examples:\n  taskloom version --format json")]
+    Version,
 }
 
 /// The verbs of `tasks`: the task commands, and `watch` mounted beside them.
@@ -174,7 +177,9 @@ impl From<Command> for Routed {
                 Routed::Mounted(Mounted::PlansWatch)
             }
             Command::Loadout => Routed::Tasks(tasks_cli::Command::Loadout),
-            Command::Manage(Manage::Version) => Routed::Tasks(tasks_cli::Command::Version),
+            Command::Version | Command::Manage(Manage::Version) => {
+                Routed::Tasks(tasks_cli::Command::Version)
+            }
             Command::Manage(Manage::Hook(Hook::StampPlan)) => Routed::Mounted(Mounted::StampPlan),
             Command::Manage(Manage::Schema(schema)) => {
                 Routed::Tasks(tasks_cli::Command::Schema(schema))
