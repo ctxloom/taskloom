@@ -32,7 +32,8 @@ pub mod testing;
 
 pub use plans::{Mint, PlanFiles, Tasks};
 pub use project::{
-    Change, Checked, Exported, IdSource, ProjectAdmin, Registered, StoreCheck, StoreExport, Survey,
+    Change, Checked, Exported, IdSource, ProjectAdmin, ProjectRename, Registered, RenameError,
+    Renamed, StoreCheck, StoreExport, Survey,
 };
 
 /// A resolved project: its id, the work root it was resolved from, and

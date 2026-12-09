@@ -27,7 +27,12 @@ impl<N> ProjectRegistry<N> {
             None => self.bound_checked(&root, false, false)?,
         };
         let projects = self.projects_dir()?;
-        let registry = index::load(&*self.fs, &projects.join("index.yaml"))?
+        let index = index::load(&*self.fs, &projects.join("index.yaml"))?;
+        let named = |id: String| index.canonical_id(&id).to_string();
+        let resolved = resolved.map(|(id, source)| (named(id), source));
+        let marker = read_marker(&*self.fs, &self.marker(&root))?.map(named);
+        let legacy_marker = self.first_older_marker(&root)?.map(named);
+        let registry = index
             .projects
             .into_iter()
             .map(|e| Registered {
@@ -41,8 +46,8 @@ impl<N> ProjectRegistry<N> {
             work_root: work_root.display().to_string(),
             root: root.display().to_string(),
             resolved,
-            marker: read_marker(&*self.fs, &self.marker(&root))?,
-            legacy_marker: self.first_older_marker(&root)?,
+            marker,
+            legacy_marker,
             registry,
             databases: databases(&*self.fs, &projects)?,
             projects,

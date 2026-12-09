@@ -276,10 +276,11 @@ Taskloom's file, and every write to it is taskloom's: ctxloom changes it
 only through taskloom's verbs (`manage doctor unbind`), never by editing the
 text. It is a tidemark-versioned YAML file (`project-registry`'s `index.rs`,
 through rust-support's `tidemark-yaml`), the stamp under the root key
-`schema_version`, at version 1.
+`schema_version`, at version 2.
 
-- A file with no stamp is version 0 (tidemark's rule); the step 0 -> 1 is the
-  stamp alone, the entries being the same. A newer version is refused,
+- A file with no stamp is version 0 (tidemark's rule); the steps 0 -> 1 and
+  1 -> 2 are the stamp alone (version 2 adds the optional `aliases` table, old
+  id to current id, empty in every older file). A newer version is refused,
   typed: `tidemark-files-migrate`, the file left as it is.
 - A read migrates in memory and never writes (owner ruling, 2026-12-05). A
   write taskloom makes anyway (registering a project, `doctor heal`,
@@ -287,6 +288,15 @@ through rust-support's `tidemark-yaml`), the stamp under the root key
   change (comments, layout) and stamping the current version; a file carried
   up a version is first copied to `index.yaml.pre-<version>`. A registry that
   is not there is made through tidemark's create path.
+- `manage doctor rename <old> <new> [--yes] [--dry-run]` renames a project's
+  id: its whole directory under `projects/` and its registry entries move to
+  `<new>`, and `<old>` stays an alias that resolves to it (pinned, in
+  CTXLOOM_PROJECT_ID, or in a marker); the marker is not rewritten. Refused
+  (48) while a store is open (`state.db.lock`, probed with a try-exclusive that
+  lets go at once) or a session's lock under `locks/` is held (probed shared,
+  never exclusive). The directory moves first, the registry is written second
+  and a failed write moves it back; running it again finishes an interrupted
+  one. Any write of the registry carries a version 1 file up to 2.
 - Strict: a key this version does not know is refused, never kept.
 - A new entry's timestamps are written quoted (a string, as the form writes
   one); entries already in the file keep their bytes.

@@ -25,12 +25,12 @@ use clap::Subcommand;
 use cli_output::Output;
 use cli_support::{Exit, ExitClass, Failure};
 use presentation::{Catalog, Format};
-use project_application::{ProjectAdmin, Projects, StoreCheck};
+use project_application::{ProjectAdmin, ProjectRename, Projects, Renamed, StoreCheck};
 
 #[cfg(any(test, feature = "test-support"))]
 pub use error::diagnostic_samples;
 pub use error::{CliError, EN_US};
-use render::{Orphans, Planned, Show, YesIgnored};
+use render::{Orphans, Planned, Renaming, Show, YesIgnored};
 
 /// `manage project`.
 #[derive(Subcommand, Debug, PartialEq, Eq)]
@@ -88,6 +88,22 @@ pub enum DoctorCommand {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Rename a project's id; the old id stays an alias (a preview unless --yes)
+    #[command(
+        after_help = "Examples:\n  taskloom manage doctor rename high-tight-gulf crushing-unhappy-switch\n  taskloom manage doctor rename high-tight-gulf crushing-unhappy-switch --yes\n\nThe project's whole directory under the projects directory (its store, and what\nsits beside it) moves to NEW_ID, the registry's entries take NEW_ID, and OLD_ID\nstays an alias that resolves to NEW_ID. Refused (exit 48) while the project is in\nuse: its store held open, or a session's lock under locks/ held. Running it again\nafter an interruption finishes it; the .project-id marker is not rewritten."
+    )]
+    Rename {
+        /// The project's present id.
+        old_id: String,
+        /// The id it takes.
+        new_id: String,
+        /// Make the change.
+        #[arg(long)]
+        yes: bool,
+        /// Report what it would change and change nothing (wins over --yes).
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// List the databases no live registered path points at
     Orphans {
         #[command(subcommand)]
@@ -135,7 +151,7 @@ pub struct Settings {
 
 /// Run `command` against `projects`, writing to `out` and `err` with
 /// messages from `catalog`; the exit it ends with.
-pub fn run<A: ProjectAdmin, C: StoreCheck>(
+pub fn run<A: ProjectAdmin + ProjectRename, C: StoreCheck>(
     command: Command,
     settings: &Settings,
     catalog: &Catalog,
@@ -154,7 +170,7 @@ pub fn run<A: ProjectAdmin, C: StoreCheck>(
     }
 }
 
-fn answer<A: ProjectAdmin, C: StoreCheck>(
+fn answer<A: ProjectAdmin + ProjectRename, C: StoreCheck>(
     command: Command,
     settings: &Settings,
     output: &Output<'_>,
@@ -167,6 +183,7 @@ fn answer<A: ProjectAdmin, C: StoreCheck>(
         Command::Doctor(DoctorCommand::Heal { .. }) => Some("heal"),
         Command::Doctor(DoctorCommand::Repoint { .. }) => Some("repoint"),
         Command::Doctor(DoctorCommand::Unbind { .. }) => Some("unbind"),
+        Command::Doctor(DoctorCommand::Rename { .. }) => Some("rename"),
         Command::Doctor(DoctorCommand::Orphans { .. }) => Some("orphans"),
     };
     if let (Some(command), Some(_)) = (unpinned, &settings.project) {
@@ -213,6 +230,21 @@ fn answer<A: ProjectAdmin, C: StoreCheck>(
             let apply = format!("{} manage doctor unbind {project_id} --yes", settings.prog);
             planned(out, err, output, &plan, Asked::of(yes, dry_run, &apply))
         }
+        Command::Doctor(DoctorCommand::Rename {
+            old_id,
+            new_id,
+            yes,
+            dry_run,
+        }) => {
+            let renamed = projects
+                .rename(&old_id, &new_id, yes && !dry_run)
+                .map_err(CliError::Project)?;
+            let apply = format!(
+                "{} manage doctor rename {old_id} {new_id} --yes",
+                settings.prog
+            );
+            renamed_answer(out, err, output, (&old_id, &new_id), renamed, &apply)
+        }
         Command::Doctor(DoctorCommand::Orphans { action: None }) => {
             let orphans = projects.orphans().map_err(CliError::Project)?;
             output.answer(out, &Orphans(&orphans)).map(|()| Exit::OK)
@@ -237,6 +269,27 @@ fn answer<A: ProjectAdmin, C: StoreCheck>(
         }
     };
     wrote.map_err(output_failed)
+}
+
+/// `doctor rename`'s answer for `ids` (old, new): a preview says so in a
+/// note (JSON), and its exit is "would change" until the rename is made.
+fn renamed_answer(
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+    output: &Output<'_>,
+    ids: (&str, &str),
+    renamed: Renamed,
+    apply: &str,
+) -> io::Result<Exit> {
+    if renamed == Renamed::Planned && output.format() != Format::Text {
+        output.previewed(apply, err)?;
+    }
+    let (from, to) = ids;
+    output.answer(out, &Renaming { from, to, renamed })?;
+    Ok(match renamed {
+        Renamed::Planned => Exit::WOULD_CHANGE,
+        Renamed::Nothing | Renamed::Made => Exit::OK,
+    })
 }
 
 /// What a change was asked: whether `--yes` applies it (`--dry-run` wins),

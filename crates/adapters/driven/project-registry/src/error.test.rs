@@ -24,7 +24,7 @@ fn test_each_error_renders_its_english_fallback() {
             "no home directory: set HOME",
             "/home/u/.ctxloom/projects/index.yaml: permission denied",
             "the project id ../x from --project is not a valid id: it contains '/'",
-            "/home/u/.ctxloom/projects/index.yaml does not migrate: the document is version 2, newer than the 1 this build reads",
+            "/home/u/.ctxloom/projects/index.yaml does not migrate: the document is version 3, newer than the 2 this build reads",
             "no free project id after 100 tries",
             "the working directory cannot be read: No such file or directory (os error 2)",
             "index.yaml is not an absolute path: nothing is written relative to the working directory",
@@ -36,6 +36,10 @@ fn test_each_error_renders_its_english_fallback() {
             "the project registry's lock cannot be taken: the lock /h/.ctxloom/projects/index.yaml.lock is not a regular file, so it cannot be locked",
             "the marker location ../id is not usable: it climbs out of the root",
             "/work/tree/.myapp/project-id names the project one-id but /work/tree/.project-id names other-id: remove the one that is wrong, and nothing is chosen between them",
+            "no project old-id is registered or has a directory: nothing to rename",
+            "the project id new-id is taken (a directory, a registered id or another project's alias): choose another",
+            "the project old-id is in use: /home/u/.ctxloom/projects/old-id/state.db.lock is held by 4242 taskloom tasks add; stop it and run the rename again",
+            "the project's directory /home/u/.ctxloom/projects/old-id moved to /home/u/.ctxloom/projects/new-id but the registry could not be written and the directory could not be moved back (permission denied): run the rename again to finish it",
         ]
     );
 }
