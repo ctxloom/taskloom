@@ -255,6 +255,9 @@ const RULED_COMMANDS: &[&[&str]] = &[
     &["manage", "doctor", "repoint"],
     &["manage", "doctor", "unbind"],
     &["manage", "doctor", "orphans"],
+    // The rename verb: approved by the orchestrator 2026-12-09 under the
+    // owner's option-A ruling (task maternal-tartness).
+    &["manage", "doctor", "rename"],
     &["manage", "project", "show"],
     // Not ruled by the owner: where the merged old line's `store` group
     // went (its flat `store` was no longer a top-level group); see the
@@ -314,7 +317,9 @@ fn test_each_group_has_exactly_its_ruled_verbs() {
     assert_eq!(children(&["manage", "hook"]), set(&["stamp-plan"]));
     assert_eq!(
         children(&["manage", "doctor"]),
-        set(&["heal", "repoint", "unbind", "orphans"])
+        // `rename`: approved by the orchestrator 2026-12-09 under the
+        // owner's option-A ruling (task maternal-tartness).
+        set(&["heal", "repoint", "unbind", "orphans", "rename"])
     );
     assert_eq!(
         children(&["manage", "store"]),
@@ -1298,9 +1303,16 @@ fn test_doctor_unbind_refuses_a_registry_stamped_with_a_newer_version() {
         .join(".ctxloom")
         .join("projects")
         .join("index.yaml");
-    let newer = world
-        .index()
-        .replace("schema_version: 1", "schema_version: 2");
+    let current = format!("schema_version: {}", project_registry::SCHEMA_VERSION);
+    let before = world.index();
+    assert!(
+        before.contains(&current),
+        "the registry is at the current version: {before}"
+    );
+    let newer = before.replace(
+        &current,
+        &format!("schema_version: {}", project_registry::SCHEMA_VERSION + 1),
+    );
     disk::write(&file, &newer).unwrap();
     let ran = world.run(&["manage", "doctor", "unbind", &world.kept, "--yes"]);
     assert!(!ran.ok, "{}", ran.stdout);

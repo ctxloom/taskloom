@@ -88,7 +88,7 @@ pub enum DoctorCommand {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Rename a project's id: its directory and registry entries move, the old id keeps resolving (a preview unless --yes)
+    /// Rename a project's id; the old id stays an alias (a preview unless --yes)
     #[command(
         after_help = "Examples:\n  taskloom manage doctor rename high-tight-gulf crushing-unhappy-switch\n  taskloom manage doctor rename high-tight-gulf crushing-unhappy-switch --yes\n\nThe project's whole directory under the projects directory (its store, and what\nsits beside it) moves to NEW_ID, the registry's entries take NEW_ID, and OLD_ID\nstays an alias that resolves to NEW_ID. Refused (exit 48) while the project is in\nuse: its store held open, or a session's lock under locks/ held. Running it again\nafter an interruption finishes it; the .project-id marker is not rewritten."
     )]
