@@ -177,7 +177,7 @@ fn test_a_version_one_registry_is_read_with_no_aliases_and_a_read_writes_nothing
     let index = load(&fs, &file).unwrap();
     assert_eq!(index.schema_version, 2);
     assert_eq!(index.projects.len(), 2);
-    assert!(index.projects.iter().all(|e| e.aliases.is_empty()));
+    assert!(index.aliases.is_empty());
     assert_eq!(fs.read_to_string(&file).unwrap(), GO_WRITTEN);
     assert!(!fs.exists(&dir.join("index.yaml.pre-1")).unwrap());
 }
@@ -201,16 +201,19 @@ fn test_a_write_carries_a_version_one_registry_up_and_backs_it_up() {
     assert_eq!(load(&fs, &file).unwrap(), index);
 }
 
-// An alias is a project's earlier id: it is written under its entry and
-// read back, and absent aliases leave no key.
+// An alias is a project's earlier id and the id it resolves to now: the
+// table is written and read back, and an empty one leaves no key.
 #[test]
-fn test_an_entrys_aliases_are_written_and_read_back() {
+fn test_the_aliases_are_written_and_read_back() {
     let (fs, dir) = at();
     let file = dir.join("index.yaml");
     let mut index = Index::default();
     index.register("new-id", "/work/main");
-    index.register("other-id", "/work/other");
-    index.projects[0].aliases = vec!["old-id".to_string()];
+    save(&fs, &file, &index).unwrap();
+    assert!(!fs.read_to_string(&file).unwrap().contains("aliases"));
+    index
+        .aliases
+        .insert("old-id".to_string(), "new-id".to_string());
     save(&fs, &file, &index).unwrap();
     let text = fs.read_to_string(&file).unwrap();
     assert_eq!(text.matches("aliases").count(), 1, "{text}");
@@ -218,16 +221,17 @@ fn test_an_entrys_aliases_are_written_and_read_back() {
 }
 
 #[test]
-fn test_an_alias_resolves_to_its_entrys_id_and_is_held() {
+fn test_an_alias_resolves_to_its_id_and_is_held_with_no_entry() {
     let mut index = Index::default();
-    index.register("new-id", "/work/main");
     index.register("other-id", "/work/other");
-    index.projects[0].aliases = vec!["old-id".to_string()];
+    index
+        .aliases
+        .insert("old-id".to_string(), "new-id".to_string());
     assert_eq!(index.canonical_id("old-id"), "new-id");
     assert_eq!(index.canonical_id("new-id"), "new-id");
     assert_eq!(index.canonical_id("unknown"), "unknown");
     assert!(index.holds("old-id"), "an alias is a name taken");
-    assert!(index.holds("new-id"));
+    assert!(index.holds("other-id"));
     assert!(!index.holds("unknown"));
 }
 
@@ -392,7 +396,6 @@ fn test_a_new_registry_is_created_stamped_with_its_entries_as_text() {
         path: "/work/tree".to_string(),
         created_at: "2026-06-10T02:35:20.837009562Z".to_string(),
         last_seen_at: "2026-06-10T02:35:20.837009562Z".to_string(),
-        aliases: Vec::new(),
     });
     save(&fs, &file, &index).unwrap();
     assert_eq!(

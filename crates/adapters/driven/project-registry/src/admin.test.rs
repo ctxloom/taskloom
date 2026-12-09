@@ -49,7 +49,7 @@ fn test_a_survey_reports_an_alias_as_the_project_it_names() {
     let tree = text(&world.tree());
     let mut registry = world.index();
     registry.register("new-id", &tree);
-    registry.projects[0].aliases = vec![s("old-id")];
+    registry.aliases.insert(s("old-id"), s("new-id"));
     world.save(&registry);
     world.write(&world.tree().join(".project-id"), "old-id\n");
     let survey = world.survey();

@@ -6,7 +6,7 @@
 //!
 //! - A read migrates in memory and never writes. A file with no stamp is
 //!   version 0 (tidemark's rule); the steps 0 -> 1 and 1 -> 2 are the stamp
-//!   alone (version 2 adds an entry's optional `aliases`, empty in every
+//!   alone (version 2 adds the optional `aliases` table, empty in every
 //!   older file). A newer version is refused, typed
 //!   (`tidemark-files-migrate`).
 //! - A write puts the file at the current version, lossless: what it does
@@ -20,6 +20,7 @@
 //! registry's lock file (taken through file-lock, as every ctxloom lock is),
 //! and written by rename, so a reader never sees half a file.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -43,9 +44,8 @@ use crate::RegistryError;
 /// profile's ACL holds them.
 const PRIVATE_DIR: Mode = Mode::from_bits(0o700);
 
-/// The schema version this registry writes: version 2 adds an entry's
-/// aliases. Version 0 (no stamp) and version 1 are read and migrated in
-/// memory.
+/// The schema version this registry writes: version 2 adds the aliases. Version 0 (no stamp)
+/// and version 1 are read and migrated in memory.
 pub const SCHEMA_VERSION: u32 = 2;
 
 /// The version before aliases.
@@ -66,33 +66,6 @@ pub struct Entry {
     /// not.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub last_seen_at: String,
-    /// The ids this project was known by before a rename, which still
-    /// resolve to it; left out of the file when there are none.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub aliases: Vec<String>,
-}
-
-/// An entry before aliases: versions 0 and 1.
-#[derive(Clone, PartialEq, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct EntryV1 {
-    project_id: String,
-    path: String,
-    created_at: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    last_seen_at: String,
-}
-
-impl From<EntryV1> for Entry {
-    fn from(old: EntryV1) -> Entry {
-        Entry {
-            project_id: old.project_id,
-            path: old.path,
-            created_at: old.created_at,
-            last_seen_at: old.last_seen_at,
-            aliases: Vec::new(),
-        }
-    }
 }
 
 /// The registry at version 0: no stamp.
@@ -100,7 +73,7 @@ impl From<EntryV1> for Entry {
 #[serde(deny_unknown_fields)]
 struct Unstamped {
     #[serde(default)]
-    projects: Vec<EntryV1>,
+    projects: Vec<Entry>,
 }
 
 /// The registry at version 1: stamped, no aliases.
@@ -109,7 +82,7 @@ struct Unstamped {
 struct IndexV1 {
     schema_version: u32,
     #[serde(default)]
-    projects: Vec<EntryV1>,
+    projects: Vec<Entry>,
 }
 
 /// The registry at the current version.
@@ -119,6 +92,11 @@ pub struct Index {
     pub schema_version: u32,
     #[serde(default)]
     pub projects: Vec<Entry>,
+    /// The ids projects were known by before a rename, each to the id it
+    /// resolves to now: independent of the entries, since a project may
+    /// have a directory and no entry. Left out of the file when empty.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub aliases: BTreeMap<String, String>,
 }
 
 impl Default for Index {
@@ -126,6 +104,7 @@ impl Default for Index {
         Index {
             schema_version: SCHEMA_VERSION,
             projects: Vec::new(),
+            aliases: BTreeMap::new(),
         }
     }
 }
@@ -145,7 +124,8 @@ impl From<IndexV1> for Index {
     fn from(old: IndexV1) -> Index {
         Index {
             schema_version: SCHEMA_VERSION,
-            projects: old.projects.into_iter().map(Entry::from).collect(),
+            projects: old.projects,
+            aliases: BTreeMap::new(),
         }
     }
 }
@@ -171,20 +151,12 @@ impl Index {
 
     /// Whether `id` is taken: registered, for any path, or an alias.
     pub fn holds(&self, id: &str) -> bool {
-        self.projects
-            .iter()
-            .any(|e| e.project_id == id || e.aliases.iter().any(|a| a == id))
+        self.aliases.contains_key(id) || self.projects.iter().any(|e| e.project_id == id)
     }
 
     /// The id `id` resolves to: the project an alias names, else `id`.
     pub fn canonical_id<'a>(&'a self, id: &'a str) -> &'a str {
-        if self.projects.iter().any(|e| e.project_id == id) {
-            return id;
-        }
-        self.projects
-            .iter()
-            .find(|e| e.aliases.iter().any(|a| a == id))
-            .map_or(id, |e| e.project_id.as_str())
+        self.aliases.get(id).map_or(id, String::as_str)
     }
 
     /// Register `id` for `path`, seen now.
@@ -197,7 +169,6 @@ impl Index {
             path: path.to_string(),
             created_at: now.clone(),
             last_seen_at: now,
-            aliases: Vec::new(),
         });
     }
 }

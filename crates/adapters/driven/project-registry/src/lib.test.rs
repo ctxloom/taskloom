@@ -468,7 +468,9 @@ impl World {
     fn renamed(&self) {
         let mut index = self.index();
         index.register("new-id", &text(&self.tree()));
-        index.projects[0].aliases = vec!["old-id".to_string()];
+        index
+            .aliases
+            .insert("old-id".to_string(), "new-id".to_string());
         self.save(&index);
     }
 }

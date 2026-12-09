@@ -9,6 +9,9 @@
 //! the two leaves the directory at the new id and the registry at the old
 //! one, which running the rename again finishes.
 //!
+//! The old id is recorded in the registry's alias table, not on an entry:
+//! a project may have a directory and no entry (its marker alone binds it).
+//!
 //! A project in use is refused: a store held open (`state.db.lock`), or a
 //! session's lock under `locks/`, whose session home is under the
 //! directory.
@@ -50,12 +53,12 @@ impl<N> ProjectRegistry<N> {
         let registered = registry.projects.iter().any(|e| e.project_id == from);
         let (has_from, has_to) = (self.is_dir(&from_dir), self.is_dir(&to_dir));
         if !registered && !has_from {
-            let finished = registry.canonical_id(&from) == to;
-            return if finished && has_to {
-                Ok(Renamed::Nothing)
-            } else {
-                Err(RegistryError::RenameUnknown { id: from })
-            };
+            if registry.canonical_id(&from) == to && has_to {
+                return Ok(Renamed::Nothing);
+            }
+            if !has_to {
+                return Err(RegistryError::RenameUnknown { id: from });
+            }
         }
         let moved_already = has_to && !has_from;
         if (has_from && has_to) || self.taken(&registry, &from, &to) {
@@ -76,9 +79,12 @@ impl<N> ProjectRegistry<N> {
             .filter(|e| e.project_id == from)
         {
             entry.project_id.clone_from(&to);
-            entry.aliases.retain(|a| *a != to);
-            entry.aliases.push(from.clone());
         }
+        for target in registry.aliases.values_mut().filter(|t| **t == from) {
+            target.clone_from(&to);
+        }
+        registry.aliases.remove(&to);
+        registry.aliases.insert(from.clone(), to.clone());
         if let Err(error) = index::save(&*self.fs, &file, &registry) {
             if has_from || moved_already {
                 return Err(self.put_back(&from_dir, &to_dir, error));
@@ -95,12 +101,14 @@ impl<N> ProjectRegistry<N> {
     }
 
     /// Whether `to` is taken by anything but `from` itself: a registered
-    /// id, or an alias of another project (one of `from`'s own is its to
-    /// take back).
+    /// id, or an alias of another project (an alias of `from`'s own is its
+    /// to take back).
     fn taken(&self, registry: &index::Index, from: &str, to: &str) -> bool {
-        registry.projects.iter().any(|e| {
-            e.project_id != from && (e.project_id == to || e.aliases.iter().any(|a| a == to))
-        })
+        registry.projects.iter().any(|e| e.project_id == to)
+            || registry
+                .aliases
+                .get(to)
+                .is_some_and(|target| target != from)
     }
 
     /// The directory renamed, atomically, and never over anything.

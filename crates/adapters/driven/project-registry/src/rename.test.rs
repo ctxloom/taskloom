@@ -49,6 +49,18 @@ impl World {
     }
 }
 
+fn aliases_of(world: &World) -> std::collections::BTreeMap<String, String> {
+    world.index().aliases
+}
+
+/// The aliases a test expects, old id to new.
+fn aliases(pairs: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
+    pairs
+        .iter()
+        .map(|(old, new)| (old.to_string(), new.to_string()))
+        .collect()
+}
+
 fn names_of(world: &World) -> Vec<String> {
     world
         .index()
@@ -73,7 +85,7 @@ fn test_renaming_moves_the_directory_and_the_registry_entry_and_keeps_the_old_id
     assert!(world.exists(&world.dir("new-id").join("locks/s1.lock")));
     assert!(!world.exists(&world.dir("old-id")), "nothing is left");
     assert_eq!(names_of(&world), ["new-id"]);
-    assert_eq!(world.index().projects[0].aliases, ["old-id"]);
+    assert_eq!(aliases_of(&world), aliases(&[("old-id", "new-id")]));
     assert_eq!(
         world.index().projects[0].path,
         text(&world.tree()),
@@ -105,11 +117,7 @@ fn test_a_rename_of_a_project_with_several_entries_renames_each() {
     world.save(&registry);
     world.rename("old-id", "new-id", true).unwrap();
     assert_eq!(names_of(&world), ["new-id", "new-id"]);
-    assert!(world
-        .index()
-        .projects
-        .iter()
-        .all(|e| e.aliases == ["old-id"]));
+    assert_eq!(aliases_of(&world), aliases(&[("old-id", "new-id")]));
 }
 
 #[test]
@@ -136,7 +144,7 @@ fn test_renaming_back_to_an_alias_drops_it_and_aliases_the_id_left() {
     world.rename("old-id", "new-id", true).unwrap();
     assert_eq!(world.rename("new-id", "old-id", true), Ok(Renamed::Made));
     assert_eq!(names_of(&world), ["old-id"]);
-    assert_eq!(world.index().projects[0].aliases, ["new-id"]);
+    assert_eq!(aliases_of(&world), aliases(&[("new-id", "old-id")]));
     assert!(world.exists(&world.dir("old-id").join("state.db")));
     assert!(!world.exists(&world.dir("new-id")));
 }
@@ -164,7 +172,38 @@ fn test_a_rename_carries_a_version_one_registry_up_keeping_its_bytes_beside() {
     world.write(&file, &v1);
     world.rename("old-id", "new-id", true).unwrap();
     assert_eq!(world.read(&file.with_file_name("index.yaml.pre-1")), v1);
-    assert_eq!(world.index().projects[0].aliases, ["old-id"]);
+    assert_eq!(aliases_of(&world), aliases(&[("old-id", "new-id")]));
+}
+
+// The ctxloom case: a project with a directory and no registry entry (its
+// marker alone binds it) is renamed, and its old id resolves all the same.
+#[test]
+fn test_a_project_with_a_directory_and_no_entry_keeps_its_old_id_as_an_alias() {
+    let world = World::new();
+    world.write(&world.dir("old-id").join("state.db"), "tasks");
+    assert_eq!(world.rename("old-id", "new-id", true), Ok(Renamed::Made));
+    assert!(!world.exists(&world.dir("old-id")));
+    assert_eq!(aliases_of(&world), aliases(&[("old-id", "new-id")]));
+    let project = world
+        .registry(&[])
+        .for_read(Some("old-id"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(project.store, world.store("new-id"));
+}
+
+// A rename of a rename: every earlier id resolves to the latest.
+#[test]
+fn test_renaming_again_points_every_earlier_alias_at_the_latest_id() {
+    let world = World::new();
+    world.project("first-id");
+    world.rename("first-id", "second-id", true).unwrap();
+    world.rename("second-id", "third-id", true).unwrap();
+    assert_eq!(
+        aliases_of(&world),
+        aliases(&[("first-id", "third-id"), ("second-id", "third-id")])
+    );
+    assert_eq!(names_of(&world), ["third-id"]);
 }
 
 // ------------------------------------------------------------ refusals
@@ -181,7 +220,9 @@ fn test_a_rename_onto_an_existing_directory_or_a_taken_id_is_refused_changing_no
     let mut registry = world.index();
     registry.register("listed-id", "/elsewhere");
     registry.register("holder-id", "/elsewhere2");
-    registry.projects[2].aliases = vec!["aliased-id".to_string()];
+    registry
+        .aliases
+        .insert("aliased-id".to_string(), "holder-id".to_string());
     world.save(&registry);
     for taken in ["listed-id", "aliased-id"] {
         assert!(matches!(
@@ -312,7 +353,7 @@ fn test_a_rename_that_stopped_after_the_directory_moved_is_finished_by_running_i
         .unwrap();
     assert_eq!(world.rename("old-id", "new-id", true), Ok(Renamed::Made));
     assert_eq!(names_of(&world), ["new-id"]);
-    assert_eq!(world.index().projects[0].aliases, ["old-id"]);
+    assert_eq!(aliases_of(&world), aliases(&[("old-id", "new-id")]));
     assert_eq!(world.read(&world.dir("new-id").join("state.db")), "tasks");
 }
 
