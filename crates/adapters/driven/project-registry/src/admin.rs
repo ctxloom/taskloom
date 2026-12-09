@@ -34,8 +34,6 @@ impl<N> ProjectRegistry<N> {
         let legacy_marker = self.first_older_marker(&root)?.map(named);
         let registry = index
             .projects
-            .iter()
-            .cloned()
             .into_iter()
             .map(|e| Registered {
                 canonical: self.canonical(Path::new(&e.path)).display().to_string(),
