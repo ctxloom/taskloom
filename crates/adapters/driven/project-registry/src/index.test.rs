@@ -95,7 +95,7 @@ fn test_a_registry_go_wrote_is_read_with_each_entry() {
     let file = dir.join("index.yaml");
     put(&fs, &file, GO_WRITTEN);
     let index = load(&fs, &file).unwrap();
-    assert_eq!(index.schema_version, 1);
+    assert_eq!(index.schema_version, SCHEMA_VERSION);
     assert_eq!(
         index.id_for(&fs, Path::new("/work/main")),
         Some("high-tight-gulf")
@@ -126,13 +126,13 @@ fn test_a_key_this_version_does_not_know_is_refused() {
 // the migration's `too-new`, stamped as a word it is no version at all.
 #[test]
 fn test_a_newer_registry_is_refused_typed() {
-    let newer = GO_WRITTEN.replace("schema_version: 1", "schema_version: 2");
+    let newer = GO_WRITTEN.replace("schema_version: 1", "schema_version: 3");
     let error = refused(&newer);
     assert_eq!(error.code(), files_code("migrate"), "{error}");
     assert!(
         error
             .english()
-            .contains("the document is version 2, newer than the 1 this build reads"),
+            .contains("the document is version 3, newer than the 2 this build reads"),
         "{}",
         error.english()
     );
@@ -166,6 +166,71 @@ fn test_a_registry_with_no_stamp_is_version_zero_and_a_read_writes_nothing() {
     assert!(!fs.exists(&dir.join("index.yaml.pre-0")).unwrap());
 }
 
+// 1 -> 2 is the stamp alone, the entries holding no aliases: a version-1
+// file (what every taskloom before aliases wrote) is read, never refused,
+// and a read writes nothing.
+#[test]
+fn test_a_version_one_registry_is_read_with_no_aliases_and_a_read_writes_nothing() {
+    let (fs, dir) = at();
+    let file = dir.join("index.yaml");
+    put(&fs, &file, GO_WRITTEN);
+    let index = load(&fs, &file).unwrap();
+    assert_eq!(index.schema_version, 2);
+    assert_eq!(index.projects.len(), 2);
+    assert!(index.projects.iter().all(|e| e.aliases.is_empty()));
+    assert_eq!(fs.read_to_string(&file).unwrap(), GO_WRITTEN);
+    assert!(!fs.exists(&dir.join("index.yaml.pre-1")).unwrap());
+}
+
+// A write taskloom makes anyway carries a version-1 file up to 2 and keeps
+// the bytes it replaced as the version-1 backup.
+#[test]
+fn test_a_write_carries_a_version_one_registry_up_and_backs_it_up() {
+    let (fs, dir) = at();
+    let file = dir.join("index.yaml");
+    put(&fs, &file, GO_WRITTEN);
+    let mut index = load(&fs, &file).unwrap();
+    index.register("calm-otter-fox", "/new");
+    save(&fs, &file, &index).unwrap();
+    let text = fs.read_to_string(&file).unwrap();
+    assert!(text.contains("schema_version: 2"), "{text}");
+    assert_eq!(
+        fs.read_to_string(&dir.join("index.yaml.pre-1")).unwrap(),
+        GO_WRITTEN
+    );
+    assert_eq!(load(&fs, &file).unwrap(), index);
+}
+
+// An alias is a project's earlier id: it is written under its entry and
+// read back, and absent aliases leave no key.
+#[test]
+fn test_an_entrys_aliases_are_written_and_read_back() {
+    let (fs, dir) = at();
+    let file = dir.join("index.yaml");
+    let mut index = Index::default();
+    index.register("new-id", "/work/main");
+    index.register("other-id", "/work/other");
+    index.projects[0].aliases = vec!["old-id".to_string()];
+    save(&fs, &file, &index).unwrap();
+    let text = fs.read_to_string(&file).unwrap();
+    assert_eq!(text.matches("aliases").count(), 1, "{text}");
+    assert_eq!(load(&fs, &file).unwrap(), index);
+}
+
+#[test]
+fn test_an_alias_resolves_to_its_entrys_id_and_is_held() {
+    let mut index = Index::default();
+    index.register("new-id", "/work/main");
+    index.register("other-id", "/work/other");
+    index.projects[0].aliases = vec!["old-id".to_string()];
+    assert_eq!(index.canonical_id("old-id"), "new-id");
+    assert_eq!(index.canonical_id("new-id"), "new-id");
+    assert_eq!(index.canonical_id("unknown"), "unknown");
+    assert!(index.holds("old-id"), "an alias is a name taken");
+    assert!(index.holds("new-id"));
+    assert!(!index.holds("unknown"));
+}
+
 fn load_go_written() -> Index {
     let (fs, dir) = at();
     let file = dir.join("index.yaml");
@@ -186,7 +251,7 @@ fn test_a_write_stamps_the_current_version_and_backs_up_version_zero() {
     let text = fs.read_to_string(&file).unwrap();
     // The stamp is a key added to the document, after what it held.
     assert!(text.starts_with(UNSTAMPED), "{text}");
-    assert!(text.ends_with("schema_version: 1\n"), "{text}");
+    assert!(text.ends_with("schema_version: 2\n"), "{text}");
     assert_eq!(
         fs.read_to_string(&dir.join("index.yaml.pre-0")).unwrap(),
         UNSTAMPED
@@ -200,7 +265,10 @@ fn test_a_write_stamps_the_current_version_and_backs_up_version_zero() {
 fn test_a_write_keeps_every_byte_it_does_not_change() {
     let (fs, dir) = at();
     let file = dir.join("index.yaml");
-    let text = format!("# kept\n{GO_WRITTEN}");
+    let text = format!(
+        "# kept\n{}",
+        GO_WRITTEN.replace("schema_version: 1", "schema_version: 2")
+    );
     put(&fs, &file, &text);
     let mut index = load(&fs, &file).unwrap();
     index.register("calm-otter-fox", "/new");
@@ -209,7 +277,7 @@ fn test_a_write_keeps_every_byte_it_does_not_change() {
     assert!(written.starts_with(&text), "{written}");
     assert!(written.contains("calm-otter-fox"), "{written}");
     assert!(
-        !fs.exists(&dir.join("index.yaml.pre-1")).unwrap(),
+        !fs.exists(&dir.join("index.yaml.pre-2")).unwrap(),
         "current: no backup"
     );
 }
@@ -324,12 +392,13 @@ fn test_a_new_registry_is_created_stamped_with_its_entries_as_text() {
         path: "/work/tree".to_string(),
         created_at: "2026-06-10T02:35:20.837009562Z".to_string(),
         last_seen_at: "2026-06-10T02:35:20.837009562Z".to_string(),
+        aliases: Vec::new(),
     });
     save(&fs, &file, &index).unwrap();
     assert_eq!(
         fs.read_to_string(&file).unwrap(),
         "\
-schema_version: 1
+schema_version: 2
 projects:
   - project_id: jolly-mute-magma
     path: /work/tree

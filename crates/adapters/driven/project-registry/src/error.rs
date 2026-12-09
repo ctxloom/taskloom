@@ -165,7 +165,7 @@ fn newer_registry() -> RegistryError {
     RegistryError::Load(Report::of(&tidemark_files::FilesError::Migrate {
         path: "/home/u/.ctxloom/projects/index.yaml".to_string(),
         cause: tidemark::MigrateError::TooNew {
-            found: 2,
+            found: 3,
             current: crate::index::SCHEMA_VERSION,
         },
     }))

@@ -807,7 +807,7 @@ fn test_a_write_with_no_project_mints_and_binds_one() {
     assert_eq!(project.store, world.store("fresh-new-id"));
     assert_eq!(world.marker().as_deref(), Some("fresh-new-id\n"));
     let index = world.index();
-    assert_eq!(index.schema_version, 1);
+    assert_eq!(index.schema_version, index::SCHEMA_VERSION);
     assert_eq!(
         index.id_for(&*world.fs, &world.tree()),
         Some("fresh-new-id")
