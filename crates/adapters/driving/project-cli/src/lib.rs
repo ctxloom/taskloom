@@ -236,26 +236,14 @@ fn answer<A: ProjectAdmin + ProjectRename, C: StoreCheck>(
             yes,
             dry_run,
         }) => {
-            let asked = yes && !dry_run;
             let renamed = projects
-                .rename(&old_id, &new_id, asked)
+                .rename(&old_id, &new_id, yes && !dry_run)
                 .map_err(CliError::Project)?;
             let apply = format!(
                 "{} manage doctor rename {old_id} {new_id} --yes",
                 settings.prog
             );
-            if renamed == Renamed::Planned && output.format() != Format::Text {
-                output.previewed(&apply, err).map_err(output_failed)?;
-            }
-            let view = Renaming {
-                from: &old_id,
-                to: &new_id,
-                renamed,
-            };
-            output.answer(out, &view).map(|()| match renamed {
-                Renamed::Planned => Exit::WOULD_CHANGE,
-                Renamed::Nothing | Renamed::Made => Exit::OK,
-            })
+            renamed_answer(out, err, output, (&old_id, &new_id), renamed, &apply)
         }
         Command::Doctor(DoctorCommand::Orphans { action: None }) => {
             let orphans = projects.orphans().map_err(CliError::Project)?;
@@ -281,6 +269,27 @@ fn answer<A: ProjectAdmin + ProjectRename, C: StoreCheck>(
         }
     };
     wrote.map_err(output_failed)
+}
+
+/// `doctor rename`'s answer for `ids` (old, new): a preview says so in a
+/// note (JSON), and its exit is "would change" until the rename is made.
+fn renamed_answer(
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+    output: &Output<'_>,
+    ids: (&str, &str),
+    renamed: Renamed,
+    apply: &str,
+) -> io::Result<Exit> {
+    if renamed == Renamed::Planned && output.format() != Format::Text {
+        output.previewed(apply, err)?;
+    }
+    let (from, to) = ids;
+    output.answer(out, &Renaming { from, to, renamed })?;
+    Ok(match renamed {
+        Renamed::Planned => Exit::WOULD_CHANGE,
+        Renamed::Nothing | Renamed::Made => Exit::OK,
+    })
 }
 
 /// What a change was asked: whether `--yes` applies it (`--dry-run` wins),

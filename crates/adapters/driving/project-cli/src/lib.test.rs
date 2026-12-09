@@ -469,7 +469,7 @@ fn test_rename_previews_by_default_and_applies_with_yes() {
     assert_eq!(doc["from"], "old");
     assert_eq!(doc["to"], "new");
     assert_eq!(doc["outcome"], "would-rename");
-    projects.admin().rename_answer.replace(Ok(Renamed::Made));
+    *projects.admin().rename_answer.borrow_mut() = Ok(Renamed::Made);
     let made = ran(
         &["doctor", "rename", "old", "new", "--yes"],
         true,
@@ -499,7 +499,7 @@ fn test_rename_dry_run_wins_over_yes_and_a_finished_rename_says_so() {
         [("old".to_string(), "new".to_string(), false)]
     );
     assert_eq!(document(&dry)["outcome"], "would-rename");
-    projects.admin().rename_answer.replace(Ok(Renamed::Nothing));
+    *projects.admin().rename_answer.borrow_mut() = Ok(Renamed::Nothing);
     let done = ran(
         &["doctor", "rename", "old", "new", "--yes"],
         true,
@@ -519,7 +519,7 @@ fn test_rename_text_says_what_it_did() {
         preview.out
     );
     assert!(preview.out.contains("--yes"), "{}", preview.out);
-    projects.admin().rename_answer.replace(Ok(Renamed::Made));
+    *projects.admin().rename_answer.borrow_mut() = Ok(Renamed::Made);
     let made = ran(
         &["doctor", "rename", "old", "new", "--yes"],
         false,
@@ -531,10 +531,7 @@ fn test_rename_text_says_what_it_did() {
 #[test]
 fn test_a_refused_rename_exits_48_and_a_failed_one_32() {
     let mut projects = projects();
-    projects
-        .admin()
-        .rename_answer
-        .replace(Err(RenameError::Refused(damage())));
+    *projects.admin().rename_answer.borrow_mut() = Err(RenameError::Refused(damage()));
     let refused = ran(
         &["doctor", "rename", "old", "new", "--yes"],
         false,
@@ -542,10 +539,7 @@ fn test_a_refused_rename_exits_48_and_a_failed_one_32() {
     );
     assert_eq!(refused.code, 48);
     assert!(refused.err.contains("from the catalog"), "{}", refused.err);
-    projects
-        .admin()
-        .rename_answer
-        .replace(Err(RenameError::Failed(damage())));
+    *projects.admin().rename_answer.borrow_mut() = Err(RenameError::Failed(damage()));
     let failed = ran(
         &["doctor", "rename", "old", "new", "--yes"],
         false,
