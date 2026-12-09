@@ -434,3 +434,85 @@ fn test_the_port_renames() {
         Ok(Renamed::Made)
     );
 }
+
+// The ctxloom case, interrupted: the directory of a project with no entry
+// sits at the new id and nothing records the alias.
+#[test]
+fn test_an_interrupted_rename_of_a_project_with_no_entry_is_finished_by_running_it_again() {
+    let world = World::new();
+    world.write(&world.dir("new-id").join("state.db"), "tasks");
+    assert_eq!(world.rename("old-id", "new-id", true), Ok(Renamed::Made));
+    assert_eq!(aliases_of(&world), aliases(&[("old-id", "new-id")]));
+}
+
+// A resumed rename whose registry write fails puts the directory back too.
+#[test]
+fn test_a_resumed_rename_whose_registry_write_fails_puts_the_directory_back() {
+    let world = World::new();
+    world.project("old-id");
+    let file = index::path(&world.home().join(".ctxloom"));
+    let v1 = format!(
+        "schema_version: 1\nprojects:\n- project_id: old-id\n  path: {}\n  created_at: 2026-06-10T02:35:20.837009562Z\n",
+        text(&world.tree())
+    );
+    world.write(&file, &v1);
+    world.mkdir(&file.with_file_name("index.yaml.pre-1"));
+    world
+        .fs
+        .rename(&world.dir("old-id"), &world.dir("new-id"))
+        .unwrap();
+    assert!(world.rename("old-id", "new-id", true).is_err());
+    assert!(world.exists(&world.dir("old-id").join("state.db")));
+    assert!(!world.exists(&world.dir("new-id")));
+}
+
+// A registered project with no directory has nothing to put back: the
+// registry's own failure is what is reported.
+#[test]
+fn test_a_registry_write_failing_for_a_project_with_no_directory_reports_that_failure() {
+    let world = World::new();
+    let file = index::path(&world.home().join(".ctxloom"));
+    let v1 = format!(
+        "schema_version: 1\nprojects:\n- project_id: old-id\n  path: {}\n  created_at: 2026-06-10T02:35:20.837009562Z\n",
+        text(&world.tree())
+    );
+    world.write(&file, &v1);
+    world.mkdir(&file.with_file_name("index.yaml.pre-1"));
+    let refused = world.rename("old-id", "new-id", true).unwrap_err();
+    assert!(
+        !matches!(refused, RegistryError::RenameStranded { .. }),
+        "{refused}"
+    );
+}
+
+// A lock directory that cannot be listed, or a lock that cannot be opened,
+// is a failure, not "no locks".
+#[test]
+fn test_a_lock_directory_that_cannot_be_listed_fails_the_rename() {
+    let world = World::new();
+    world.project("old-id");
+    let locks = world.dir("old-id").join("locks");
+    world.fs.remove_dir_all(&locks).unwrap();
+    world.write(&locks, "not a directory");
+    assert!(matches!(
+        world.rename("old-id", "new-id", true),
+        Err(RegistryError::Io { .. })
+    ));
+    assert!(world.exists(&world.dir("old-id")));
+}
+
+#[test]
+fn test_a_lock_that_cannot_be_opened_fails_the_rename() {
+    let world = World::new();
+    world.project("old-id");
+    let lock = world.dir("old-id").join("locks/s1.lock");
+    world.chmod(&lock, 0o000);
+    if world.fs.open(&lock, Open::Read).is_ok() {
+        return;
+    }
+    assert!(matches!(
+        world.rename("old-id", "new-id", true),
+        Err(RegistryError::Io { .. })
+    ));
+    assert!(world.exists(&world.dir("old-id")));
+}
