@@ -5,8 +5,9 @@
 //! and ctxloom changes it through taskloom's verbs.
 //!
 //! - A read migrates in memory and never writes. A file with no stamp is
-//!   version 0 (tidemark's rule); the step 0 -> 1 is the stamp alone, the
-//!   entries being the same. A newer version is refused, typed
+//!   version 0 (tidemark's rule); the steps 0 -> 1 and 1 -> 2 are the stamp
+//!   alone (version 2 adds an entry's optional `aliases`, empty in every
+//!   older file). A newer version is refused, typed
 //!   (`tidemark-files-migrate`).
 //! - A write puts the file at the current version, lossless: what it does
 //!   not change keeps its bytes (comments, layout), and a file that was
@@ -42,9 +43,13 @@ use crate::RegistryError;
 /// profile's ACL holds them.
 const PRIVATE_DIR: Mode = Mode::from_bits(0o700);
 
-/// The schema version this registry writes: version 1 stamps the file.
-/// Version 0, a file with no stamp, is read and migrated in memory.
-pub const SCHEMA_VERSION: u32 = 1;
+/// The schema version this registry writes: version 2 adds an entry's
+/// aliases. Version 0 (no stamp) and version 1 are read and migrated in
+/// memory.
+pub const SCHEMA_VERSION: u32 = 2;
+
+/// The version before aliases.
+const BEFORE_ALIASES: u32 = 1;
 
 /// Where the stamp is: the root key the version is kept under.
 const STAMP_KEY: &str = "schema_version";
@@ -61,6 +66,33 @@ pub struct Entry {
     /// not.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub last_seen_at: String,
+    /// The ids this project was known by before a rename, which still
+    /// resolve to it; left out of the file when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
+}
+
+/// An entry before aliases: versions 0 and 1.
+#[derive(Clone, PartialEq, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct EntryV1 {
+    project_id: String,
+    path: String,
+    created_at: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    last_seen_at: String,
+}
+
+impl From<EntryV1> for Entry {
+    fn from(old: EntryV1) -> Entry {
+        Entry {
+            project_id: old.project_id,
+            path: old.path,
+            created_at: old.created_at,
+            last_seen_at: old.last_seen_at,
+            aliases: Vec::new(),
+        }
+    }
 }
 
 /// The registry at version 0: no stamp.
@@ -68,7 +100,16 @@ pub struct Entry {
 #[serde(deny_unknown_fields)]
 struct Unstamped {
     #[serde(default)]
-    projects: Vec<Entry>,
+    projects: Vec<EntryV1>,
+}
+
+/// The registry at version 1: stamped, no aliases.
+#[derive(Clone, PartialEq, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct IndexV1 {
+    schema_version: u32,
+    #[serde(default)]
+    projects: Vec<EntryV1>,
 }
 
 /// The registry at the current version.
@@ -90,11 +131,21 @@ impl Default for Index {
 }
 
 /// Version 0 to 1: the stamp, and nothing else.
-impl From<Unstamped> for Index {
-    fn from(old: Unstamped) -> Index {
+impl From<Unstamped> for IndexV1 {
+    fn from(old: Unstamped) -> IndexV1 {
+        IndexV1 {
+            schema_version: BEFORE_ALIASES,
+            projects: old.projects,
+        }
+    }
+}
+
+/// Version 1 to 2: the stamp, and no entry holds an alias.
+impl From<IndexV1> for Index {
+    fn from(old: IndexV1) -> Index {
         Index {
             schema_version: SCHEMA_VERSION,
-            projects: old.projects,
+            projects: old.projects.into_iter().map(Entry::from).collect(),
         }
     }
 }
@@ -118,9 +169,22 @@ impl Index {
             .map(|e| canonical(fs, Path::new(&e.path)).display().to_string())
     }
 
-    /// Whether `id` is registered, for any path.
+    /// Whether `id` is taken: registered, for any path, or an alias.
     pub fn holds(&self, id: &str) -> bool {
-        self.projects.iter().any(|e| e.project_id == id)
+        self.projects
+            .iter()
+            .any(|e| e.project_id == id || e.aliases.iter().any(|a| a == id))
+    }
+
+    /// The id `id` resolves to: the project an alias names, else `id`.
+    pub fn canonical_id<'a>(&'a self, id: &'a str) -> &'a str {
+        if self.projects.iter().any(|e| e.project_id == id) {
+            return id;
+        }
+        self.projects
+            .iter()
+            .find(|e| e.aliases.iter().any(|a| a == id))
+            .map_or(id, |e| e.project_id.as_str())
     }
 
     /// Register `id` for `path`, seen now.
@@ -133,6 +197,7 @@ impl Index {
             path: path.to_string(),
             created_at: now.clone(),
             last_seen_at: now,
+            aliases: Vec::new(),
         });
     }
 }
@@ -145,7 +210,8 @@ pub fn path(data_dir: &Path) -> PathBuf {
 /// The registry's versions, version 0 (no stamp) to [`SCHEMA_VERSION`].
 fn registry() -> Registry<Index> {
     Registry::builder(UNSTAMPED, SCHEMA_VERSION)
-        .forward::<Unstamped, Index>(UNSTAMPED)
+        .forward::<Unstamped, IndexV1>(UNSTAMPED)
+        .forward::<IndexV1, Index>(BEFORE_ALIASES)
         .build()
         .expect("the one step lines up with the versions")
 }
@@ -156,6 +222,7 @@ fn layout() -> Layout<Yaml> {
     Layout::new(Yaml::default())
         .root_key(STAMP_KEY)
         .at::<Unstamped>(UNSTAMPED)
+        .at::<IndexV1>(BEFORE_ALIASES)
         .at::<Index>(SCHEMA_VERSION)
 }
 

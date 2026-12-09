@@ -24,7 +24,7 @@ fn test_each_error_renders_its_english_fallback() {
             "no home directory: set HOME",
             "/home/u/.ctxloom/projects/index.yaml: permission denied",
             "the project id ../x from --project is not a valid id: it contains '/'",
-            "/home/u/.ctxloom/projects/index.yaml does not migrate: the document is version 2, newer than the 1 this build reads",
+            "/home/u/.ctxloom/projects/index.yaml does not migrate: the document is version 3, newer than the 2 this build reads",
             "no free project id after 100 tries",
             "the working directory cannot be read: No such file or directory (os error 2)",
             "index.yaml is not an absolute path: nothing is written relative to the working directory",
