@@ -6,7 +6,7 @@ use std::fs::File;
 use std::path::PathBuf;
 
 use coded_diagnostic::{code, Diagnostic};
-use file_system::{Fs, Open};
+use file_system::Open;
 use os::LockKind;
 use ports::ProjectIdentity;
 
@@ -14,7 +14,7 @@ use crate::tests::{text, World};
 use crate::{index, RegistryError, Renamed};
 
 impl World {
-    fn projects(&self) -> PathBuf {
+    fn projects_dir(&self) -> PathBuf {
         self.home().join(".ctxloom/projects")
     }
 
@@ -24,7 +24,7 @@ impl World {
         let mut registry = self.index();
         registry.register(id, &text(&self.tree()));
         self.save(&registry);
-        let dir = self.projects().join(id);
+        let dir = self.projects_dir().join(id);
         self.write(&dir.join("state.db"), "tasks");
         self.write(&dir.join("sessions/s1/home/note"), "session home");
         self.write(&dir.join("locks/s1.lock"), "");
@@ -35,7 +35,7 @@ impl World {
     }
 
     fn dir(&self, id: &str) -> PathBuf {
-        self.projects().join(id)
+        self.projects_dir().join(id)
     }
 
     /// `path` locked as a live holder holds it, until the file drops.
@@ -85,11 +85,7 @@ fn test_after_a_rename_the_old_id_resolves_to_the_new_one() {
     world.project("old-id");
     world.rename("old-id", "new-id", true).unwrap();
     for pinned in ["old-id", "new-id"] {
-        let project = world
-            .registry(&[])
-            .for_read(Some(pinned))
-            .unwrap()
-            .unwrap();
+        let project = world.registry(&[]).for_read(Some(pinned)).unwrap().unwrap();
         assert_eq!(project.id, "new-id");
         assert_eq!(project.store, world.store("new-id"));
     }
@@ -119,7 +115,10 @@ fn test_a_rename_without_applying_changes_nothing_and_says_it_would() {
     let world = World::new();
     world.project("old-id");
     let before = world.read(&index::path(&world.home().join(".ctxloom")));
-    assert_eq!(world.rename("old-id", "new-id", false), Ok(Renamed::Planned));
+    assert_eq!(
+        world.rename("old-id", "new-id", false),
+        Ok(Renamed::Planned)
+    );
     assert!(world.exists(&world.dir("old-id").join("state.db")));
     assert!(!world.exists(&world.dir("new-id")));
     assert_eq!(
@@ -287,7 +286,9 @@ fn test_probing_leaves_no_lock_held_and_never_blocks_another_prober() {
     let lock = world.dir("old-id").join("locks/s1.lock");
     let other = world.fs.open(&lock, Open::Read).unwrap();
     assert!(world.fs.os().try_lock(&other, LockKind::Shared).unwrap());
-    world.rename("old-id", "new-id", true).expect("a shared reader is no session");
+    world
+        .rename("old-id", "new-id", true)
+        .expect("a shared reader is no session");
     drop(other);
     let moved = world.dir("new-id").join("locks/s1.lock");
     let file = world.fs.open(&moved, Open::Read).unwrap();
@@ -346,7 +347,10 @@ fn test_a_registry_that_cannot_be_written_puts_the_directory_back() {
     world.write(&file, &v1);
     world.mkdir(&file.with_file_name("index.yaml.pre-1"));
     let refused = world.rename("old-id", "new-id", true).unwrap_err();
-    assert!(!matches!(refused, RegistryError::RenameStranded { .. }), "{refused}");
+    assert!(
+        !matches!(refused, RegistryError::RenameStranded { .. }),
+        "{refused}"
+    );
     assert!(world.exists(&world.dir("old-id").join("state.db")));
     assert!(!world.exists(&world.dir("new-id")));
     assert_eq!(world.read(&file), v1);

@@ -36,6 +36,7 @@ mod error;
 mod id;
 mod index;
 mod path;
+mod rename;
 mod worktree;
 
 use std::path::{Component, Path, PathBuf};
@@ -50,6 +51,7 @@ use ports::{IdSource, Names, Project, ProjectIdentity};
 pub use error::diagnostic_samples;
 pub use error::{RegistryError, EN_US};
 pub use index::LOCK_WAIT;
+pub use rename::Renamed;
 
 /// How many project ids a mint draws before giving up, each already
 /// registered.

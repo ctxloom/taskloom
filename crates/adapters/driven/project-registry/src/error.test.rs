@@ -36,6 +36,10 @@ fn test_each_error_renders_its_english_fallback() {
             "the project registry's lock cannot be taken: the lock /h/.ctxloom/projects/index.yaml.lock is not a regular file, so it cannot be locked",
             "the marker location ../id is not usable: it climbs out of the root",
             "/work/tree/.myapp/project-id names the project one-id but /work/tree/.project-id names other-id: remove the one that is wrong, and nothing is chosen between them",
+            "no project old-id is registered or has a directory: nothing to rename",
+            "the project id new-id is taken (a directory, a registered id or another project's alias): choose another",
+            "the project old-id is in use: /home/u/.ctxloom/projects/old-id/state.db.lock is held by 4242 taskloom tasks add; stop it and run the rename again",
+            "the project's directory /home/u/.ctxloom/projects/old-id moved to /home/u/.ctxloom/projects/new-id but the registry could not be written and the directory could not be moved back (permission denied): run the rename again to finish it",
         ]
     );
 }

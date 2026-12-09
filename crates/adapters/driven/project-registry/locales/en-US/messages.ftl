@@ -16,3 +16,7 @@ stale-worktree = { $root } is a linked worktree whose git directory { $git_dir }
 lock-failed = the project registry's lock cannot be taken: { $cause }
 invalid-marker-path = the marker location { $path } is not usable: { $reason }
 marker-conflict = { $path } names the project { $id } but { $other_path } names { $other_id }: remove the one that is wrong, and nothing is chosen between them
+rename-unknown = no project { $id } is registered or has a directory: nothing to rename
+rename-target-taken = the project id { $id } is taken (a directory, a registered id or another project's alias): choose another
+rename-held = the project { $id } is in use: { $lock } is held by { $holder }; stop it and run the rename again
+rename-stranded = the project's directory { $from } moved to { $to } but the registry could not be written and the directory could not be moved back ({ $ext_err_txt }): run the rename again to finish it
