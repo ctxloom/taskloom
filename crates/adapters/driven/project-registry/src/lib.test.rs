@@ -461,6 +461,74 @@ fn test_binding_a_project_makes_the_homes_store_directories_its_owners_alone() {
     }
 }
 
+// ------------------------------------------------------------ aliases
+
+impl World {
+    /// The tree registered as `new-id`, which was `old-id` before.
+    fn renamed(&self) {
+        let mut index = self.index();
+        index.register("new-id", &text(&self.tree()));
+        index.projects[0].aliases = vec!["old-id".to_string()];
+        self.save(&index);
+    }
+}
+
+#[test]
+fn test_a_pinned_alias_resolves_to_the_project_it_names() {
+    let world = World::new();
+    world.renamed();
+    let project = world
+        .registry(&[])
+        .for_read(Some("old-id"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(project.id, "new-id");
+    assert_eq!(project.store, world.store("new-id"));
+    assert_eq!(project.root, Some(text(&world.tree())));
+}
+
+#[test]
+fn test_an_alias_in_the_environment_resolves_to_the_project_it_names() {
+    let world = World::new();
+    world.renamed();
+    let mut env = world.env();
+    env.project_id = Some("old-id".to_string());
+    let project = ProjectRegistry::new(world.fs(), env, names(&[]))
+        .for_read(None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(project.id, "new-id");
+}
+
+#[test]
+fn test_a_marker_holding_an_alias_resolves_to_the_project_for_a_read_and_a_write() {
+    let world = World::new();
+    world.renamed();
+    world.write(&world.tree().join(".project-id"), "old-id\n");
+    let read = world.registry(&[]).for_read(None).unwrap().unwrap();
+    assert_eq!(read.id, "new-id");
+    assert_eq!(read.store, world.store("new-id"));
+    let write = world.registry(&["minted-id"]).for_write(None).unwrap();
+    assert_eq!(write.id, "new-id", "a write binds no new project");
+    assert_eq!(
+        world.marker().as_deref(),
+        Some("old-id\n"),
+        "the marker is its owner's to rewrite"
+    );
+}
+
+#[test]
+fn test_an_id_that_is_no_alias_resolves_as_it_is() {
+    let world = World::new();
+    world.renamed();
+    let project = world
+        .registry(&[])
+        .for_read(Some("unrelated-id"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(project.id, "unrelated-id");
+}
+
 // ------------------------------------------------------------ markers
 
 #[test]

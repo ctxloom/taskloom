@@ -40,6 +40,25 @@ fn s(text: &str) -> String {
 
 // ------------------------------------------------------------ survey
 
+// A marker that still holds the id a project had before its rename names
+// that project: the survey reports its id, so a repair does not read the
+// move in progress as two ids.
+#[test]
+fn test_a_survey_reports_an_alias_as_the_project_it_names() {
+    let world = World::new();
+    let tree = text(&world.tree());
+    let mut registry = world.index();
+    registry.register("new-id", &tree);
+    registry.projects[0].aliases = vec![s("old-id")];
+    world.save(&registry);
+    world.write(&world.tree().join(".project-id"), "old-id\n");
+    let survey = world.survey();
+    assert_eq!(survey.marker, Some(s("new-id")));
+    assert_eq!(survey.resolved, Some((s("new-id"), IdSource::Marker)));
+    let pinned = world.registry(&[]).survey(Some("old-id")).unwrap();
+    assert_eq!(pinned.resolved, Some((s("new-id"), IdSource::Flag)));
+}
+
 #[test]
 fn test_a_survey_reads_the_markers_the_registry_and_the_databases() {
     let world = World::new();
