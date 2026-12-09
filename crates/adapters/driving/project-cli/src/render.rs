@@ -9,7 +9,7 @@ use std::path::Path;
 use cli_output::{Output, View};
 use presentation::line::Line;
 use presentation::{Catalog, Render};
-use project_application::{Change, Plan, Problem, Registered, Shown};
+use project_application::{Change, Plan, Problem, Registered, Renamed, Shown};
 use serde::Serialize;
 
 fn shown(path: &Path) -> String {
@@ -438,6 +438,50 @@ impl Render for YesIgnored<'_> {
             writeln!(out, "  - {line}")?;
         }
         plan_text(out, self.0, self.1.catalog())
+    }
+}
+
+/// `doctor rename`'s answer, in either format.
+pub struct Renaming<'a> {
+    pub from: &'a str,
+    pub to: &'a str,
+    pub renamed: Renamed,
+}
+
+#[derive(Serialize)]
+struct RenamingJson<'a> {
+    from: &'a str,
+    to: &'a str,
+    outcome: &'static str,
+}
+
+impl View for Renaming<'_> {
+    const TYPE: &'static str = "taskloom.cli.v1.ProjectRename";
+}
+
+impl Render for Renaming<'_> {
+    fn json(&self) -> impl Serialize + '_ {
+        RenamingJson {
+            from: self.from,
+            to: self.to,
+            outcome: match self.renamed {
+                Renamed::Nothing => "nothing-to-rename",
+                Renamed::Planned => "would-rename",
+                Renamed::Made => "renamed",
+            },
+        }
+    }
+
+    fn text(&self, out: &mut dyn Write) -> io::Result<()> {
+        let (from, to) = (self.from, self.to);
+        match self.renamed {
+            Renamed::Nothing => writeln!(out, "Nothing to rename: {from} is already {to}."),
+            Renamed::Planned => writeln!(
+                out,
+                "Would rename {from} to {to} (run again with --yes to make the change)."
+            ),
+            Renamed::Made => writeln!(out, "Renamed {from} to {to}; {from} still resolves to it."),
+        }
     }
 }
 

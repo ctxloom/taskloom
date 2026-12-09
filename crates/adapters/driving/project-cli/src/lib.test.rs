@@ -8,7 +8,8 @@ use clap::Parser;
 use coded_diagnostic::{code, Diagnostic, Report};
 use presentation::{Catalog, Format};
 use project_application::{
-    Change, Checked, IdSource, ProjectAdmin, Projects, Registered, StoreCheck, Survey,
+    Change, Checked, IdSource, ProjectAdmin, ProjectRename, Projects, Registered, RenameError,
+    Renamed, StoreCheck, Survey,
 };
 use serde_json::{json, Value};
 
@@ -43,6 +44,15 @@ struct Fake {
     survey: Survey,
     pinned: Vec<Option<String>>,
     applied: Vec<Vec<Change>>,
+    renamed: Vec<(String, String, bool)>,
+    rename_answer: std::cell::RefCell<Result<Renamed, RenameError>>,
+}
+
+impl ProjectRename for Fake {
+    fn rename(&mut self, from: &str, to: &str, apply: bool) -> Result<Renamed, RenameError> {
+        self.renamed.push((from.to_string(), to.to_string(), apply));
+        self.rename_answer.borrow().clone()
+    }
 }
 
 impl ProjectAdmin for Fake {
@@ -109,6 +119,8 @@ fn checked(found: Checked) -> Projects<Fake, FakeCheck> {
         },
         pinned: Vec::new(),
         applied: Vec::new(),
+        renamed: Vec::new(),
+        rename_answer: std::cell::RefCell::new(Ok(Renamed::Planned)),
     };
     Projects::new(admin, FakeCheck { found })
 }
@@ -286,6 +298,8 @@ fn test_show_as_json_lists_the_other_trees_sharing_the_project() {
         survey,
         pinned: Vec::new(),
         applied: Vec::new(),
+        renamed: Vec::new(),
+        rename_answer: std::cell::RefCell::new(Ok(Renamed::Planned)),
     };
     let mut projects = Projects::new(
         admin,
@@ -430,6 +444,114 @@ fn test_unbind_dry_run_wins_over_yes() {
     assert_eq!(doc["yes_ignored_by_dry_run"], true);
     assert_eq!(note_codes(&ran), ["taskloom-previewed"]);
     assert!(projects.admin().applied.is_empty());
+}
+
+#[test]
+fn test_rename_parses_both_ids_and_the_flags() {
+    assert_eq!(
+        parse(&["doctor", "rename", "old", "new", "--yes"]),
+        Command::Doctor(DoctorCommand::Rename {
+            old_id: "old".to_string(),
+            new_id: "new".to_string(),
+            yes: true,
+            dry_run: false,
+        })
+    );
+    assert!(Bin::try_parse_from(["bin", "doctor", "rename", "old"]).is_err());
+}
+
+#[test]
+fn test_rename_previews_by_default_and_applies_with_yes() {
+    let mut projects = projects();
+    let preview = ran(&["doctor", "rename", "old", "new"], true, &mut projects);
+    assert_eq!(note_codes(&preview), ["taskloom-previewed"]);
+    let doc = document(&preview);
+    assert_eq!(doc["from"], "old");
+    assert_eq!(doc["to"], "new");
+    assert_eq!(doc["outcome"], "would-rename");
+    projects.admin().rename_answer.replace(Ok(Renamed::Made));
+    let made = ran(
+        &["doctor", "rename", "old", "new", "--yes"],
+        true,
+        &mut projects,
+    );
+    assert_eq!(note_codes(&made), Vec::<String>::new(), "a change made");
+    assert_eq!(document(&made)["outcome"], "renamed");
+    assert_eq!(
+        projects.admin().renamed,
+        [
+            ("old".to_string(), "new".to_string(), false),
+            ("old".to_string(), "new".to_string(), true)
+        ]
+    );
+}
+
+#[test]
+fn test_rename_dry_run_wins_over_yes_and_a_finished_rename_says_so() {
+    let mut projects = projects();
+    let dry = ran(
+        &["doctor", "rename", "old", "new", "--yes", "--dry-run"],
+        true,
+        &mut projects,
+    );
+    assert_eq!(
+        projects.admin().renamed,
+        [("old".to_string(), "new".to_string(), false)]
+    );
+    assert_eq!(document(&dry)["outcome"], "would-rename");
+    projects.admin().rename_answer.replace(Ok(Renamed::Nothing));
+    let done = ran(
+        &["doctor", "rename", "old", "new", "--yes"],
+        true,
+        &mut projects,
+    );
+    assert_eq!(document(&done)["outcome"], "nothing-to-rename");
+}
+
+#[test]
+fn test_rename_text_says_what_it_did() {
+    let mut projects = projects();
+    let preview = ran(&["doctor", "rename", "old", "new"], false, &mut projects);
+    assert_eq!(preview.code, 0);
+    assert!(
+        preview.out.contains("old") && preview.out.contains("new"),
+        "{}",
+        preview.out
+    );
+    assert!(preview.out.contains("--yes"), "{}", preview.out);
+    projects.admin().rename_answer.replace(Ok(Renamed::Made));
+    let made = ran(
+        &["doctor", "rename", "old", "new", "--yes"],
+        false,
+        &mut projects,
+    );
+    assert!(made.out.starts_with("Renamed"), "{}", made.out);
+}
+
+#[test]
+fn test_a_refused_rename_exits_48_and_a_failed_one_32() {
+    let mut projects = projects();
+    projects
+        .admin()
+        .rename_answer
+        .replace(Err(RenameError::Refused(damage())));
+    let refused = ran(
+        &["doctor", "rename", "old", "new", "--yes"],
+        false,
+        &mut projects,
+    );
+    assert_eq!(refused.code, 48);
+    assert!(refused.err.contains("from the catalog"), "{}", refused.err);
+    projects
+        .admin()
+        .rename_answer
+        .replace(Err(RenameError::Failed(damage())));
+    let failed = ran(
+        &["doctor", "rename", "old", "new", "--yes"],
+        false,
+        &mut projects,
+    );
+    assert_eq!(failed.code, 32);
 }
 
 #[test]
@@ -579,8 +701,9 @@ fn test_output_that_cannot_be_written_exits_32() {
 // anything is surveyed or changed, rather than silently ignored.
 #[test]
 fn test_project_is_refused_by_every_command_but_show() {
-    let cases: [(&[&str], &str); 6] = [
+    let cases: [(&[&str], &str); 7] = [
         (&["doctor", "unbind", "t", "--yes"], "unbind"),
+        (&["doctor", "rename", "t", "u", "--yes"], "rename"),
         (&["doctor", "heal"], "heal"),
         (&["doctor", "heal", "--yes"], "heal"),
         (&["doctor", "repoint", "t", "--yes"], "repoint"),
@@ -686,6 +809,8 @@ fn test_a_preview_with_nothing_to_change_is_ok() {
             },
             pinned: Vec::new(),
             applied: Vec::new(),
+            renamed: Vec::new(),
+            rename_answer: std::cell::RefCell::new(Ok(Renamed::Planned)),
         };
         Projects::new(
             admin,
