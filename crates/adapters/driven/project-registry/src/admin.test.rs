@@ -40,6 +40,25 @@ fn s(text: &str) -> String {
 
 // ------------------------------------------------------------ survey
 
+// A marker that still holds the id a project had before its rename names
+// that project: the survey reports its id, so a repair does not read the
+// move in progress as two ids.
+#[test]
+fn test_a_survey_reports_an_alias_as_the_project_it_names() {
+    let world = World::new();
+    let tree = text(&world.tree());
+    let mut registry = world.index();
+    registry.register("new-id", &tree);
+    registry.aliases.insert(s("old-id"), s("new-id"));
+    world.save(&registry);
+    world.write(&world.tree().join(".project-id"), "old-id\n");
+    let survey = world.survey();
+    assert_eq!(survey.marker, Some(s("new-id")));
+    assert_eq!(survey.resolved, Some((s("new-id"), IdSource::Marker)));
+    let pinned = world.registry(&[]).survey(Some("old-id")).unwrap();
+    assert_eq!(pinned.resolved, Some((s("new-id"), IdSource::Flag)));
+}
+
 #[test]
 fn test_a_survey_reads_the_markers_the_registry_and_the_databases() {
     let world = World::new();
@@ -218,7 +237,7 @@ fn test_unregistering_keeps_every_other_byte_of_the_registry() {
         "- project_id: stale-id\n  path: {tree}\n  created_at: 2026-06-10T02:35:20.837009562Z\n"
     );
     let before = format!(
-        "# the registry, by hand\nschema_version: 1\nprojects:\n- project_id: keep-id # kept\n  path: /elsewhere\n  created_at: 2026-06-10T02:35:20.837009562Z\n  last_seen_at: 2026-06-11T02:35:20.837009562Z\n{stale}- project_id: last-id\n  path: /last\n  created_at: 2026-06-12T02:35:20.837009562Z\n"
+        "# the registry, by hand\nschema_version: 2\nprojects:\n- project_id: keep-id # kept\n  path: /elsewhere\n  created_at: 2026-06-10T02:35:20.837009562Z\n  last_seen_at: 2026-06-11T02:35:20.837009562Z\n{stale}- project_id: last-id\n  path: /last\n  created_at: 2026-06-12T02:35:20.837009562Z\n"
     );
     world.write(&file, &before);
     world
@@ -228,7 +247,28 @@ fn test_unregistering_keeps_every_other_byte_of_the_registry() {
         }])
         .unwrap();
     assert_eq!(world.read(&file), before.replace(&stale, ""));
-    assert!(!world.exists(&file.with_file_name("index.yaml.pre-1")));
+    assert!(!world.exists(&file.with_file_name("index.yaml.pre-2")));
+}
+
+// A change to a version-1 registry carries it up to 2 and keeps the
+// version-1 bytes beside it: any write of the index upgrades it.
+#[test]
+fn test_a_registry_change_carries_a_version_one_registry_up() {
+    let world = World::new();
+    let tree = text(&world.tree());
+    let file = index::path(&world.home().join(".ctxloom"));
+    let before = format!(
+        "schema_version: 1\nprojects:\n- project_id: stale-id\n  path: {tree}\n  created_at: 2026-06-10T02:35:20.837009562Z\n"
+    );
+    world.write(&file, &before);
+    world
+        .apply(&[Change::Unregister {
+            id: s("stale-id"),
+            path: tree,
+        }])
+        .unwrap();
+    assert!(world.read(&file).contains("schema_version: 2"));
+    assert_eq!(world.read(&file.with_file_name("index.yaml.pre-1")), before);
 }
 
 #[test]

@@ -36,6 +36,7 @@ mod error;
 mod id;
 mod index;
 mod path;
+mod rename;
 mod worktree;
 
 use std::path::{Component, Path, PathBuf};
@@ -49,7 +50,7 @@ use ports::{IdSource, Names, Project, ProjectIdentity};
 #[cfg(any(test, feature = "test-support"))]
 pub use error::diagnostic_samples;
 pub use error::{RegistryError, EN_US};
-pub use index::LOCK_WAIT;
+pub use index::{LOCK_WAIT, SCHEMA_VERSION};
 
 /// How many project ids a mint draws before giving up, each already
 /// registered.
@@ -259,6 +260,13 @@ impl<N> ProjectRegistry<N> {
         }
     }
 
+    /// `id`, or the project it is an alias of: a project renamed keeps
+    /// resolving by its earlier id.
+    pub(crate) fn canonical_id(&self, id: String) -> Result<String, RegistryError> {
+        let index = index::load(&*self.fs, &index::path(self.data_dir()?))?;
+        Ok(index.canonical_id(&id).to_string())
+    }
+
     /// The id the work root is already bound to, and what binds it,
     /// adopting an older marker into the marker when `adopt`. Markers
     /// that disagree are refused when the marker's place is not the
@@ -368,12 +376,13 @@ impl<N: Names> ProjectRegistry<N> {
     ) -> Result<Option<Project>, RegistryError> {
         if let Some((id, _)) = self.pinned(pinned)? {
             let index = index::load(&*self.fs, &index::path(self.data_dir()?))?;
+            let id = index.canonical_id(&id).to_string();
             let root = index.root_of(&*self.fs, &id);
             return self.project(id, root).map(Some);
         }
         let root = self.identity_root()?;
         let id = match self.bound(&root, write)? {
-            Some((id, _)) => Some(id),
+            Some((id, _)) => Some(self.canonical_id(id)?),
             None if write => Some(self.bind(&root)?),
             None => None,
         };

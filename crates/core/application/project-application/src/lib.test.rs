@@ -7,9 +7,10 @@ use std::path::{Path, PathBuf};
 use coded_diagnostic::Report;
 
 use super::{
-    Change, Checked, Exported, IdSource, Plan, Problem, ProjectAdmin, ProjectError, Projects,
-    Registered, StoreCheck, StoreExport, Survey,
+    Change, Checked, Exported, IdSource, Plan, Problem, ProjectAdmin, ProjectError, ProjectRename,
+    Projects, Registered, RenameError, Renamed, StoreCheck, StoreExport, Survey,
 };
+use exit_code::{Exit, ExitClass};
 
 /// A survey answered, and every apply recorded.
 struct Fake {
@@ -17,6 +18,15 @@ struct Fake {
     surveyed: Vec<Option<String>>,
     applied: Vec<(Survey, Vec<Change>)>,
     refuse: Option<Report>,
+    renamed: Vec<(String, String, bool)>,
+    rename_answer: Result<Renamed, RenameError>,
+}
+
+impl ProjectRename for Fake {
+    fn rename(&mut self, from: &str, to: &str, apply: bool) -> Result<Renamed, RenameError> {
+        self.renamed.push((from.to_string(), to.to_string(), apply));
+        self.rename_answer.clone()
+    }
 }
 
 impl ProjectAdmin for Fake {
@@ -82,6 +92,8 @@ fn checked(survey: Survey, found: Result<Checked, Report>) -> Projects<Fake, Fak
             surveyed: Vec::new(),
             applied: Vec::new(),
             refuse: None,
+            renamed: Vec::new(),
+            rename_answer: Ok(Renamed::Nothing),
         },
         FakeCheck {
             found,
@@ -756,6 +768,8 @@ fn exporting(
             surveyed: Vec::new(),
             applied: Vec::new(),
             refuse: None,
+            renamed: Vec::new(),
+            rename_answer: Ok(Renamed::Nothing),
         },
         FakeExport {
             answer,
@@ -825,4 +839,35 @@ fn test_export_that_the_port_refuses_is_the_ports_diagnostic() {
         projects.export(None, &[], &mut Vec::new()),
         Err(ProjectError::Port(refusal))
     );
+}
+
+// ------------------------------------------------------------ rename
+
+#[test]
+fn test_rename_asks_the_port_and_passes_whether_to_apply() {
+    let mut projects = projects(survey());
+    projects.admin.rename_answer = Ok(Renamed::Planned);
+    assert_eq!(projects.rename("old", "new", false), Ok(Renamed::Planned));
+    projects.admin.rename_answer = Ok(Renamed::Made);
+    assert_eq!(projects.rename("old", "new", true), Ok(Renamed::Made));
+    assert_eq!(
+        projects.admin.renamed,
+        [
+            ("old".to_string(), "new".to_string(), false),
+            ("old".to_string(), "new".to_string(), true)
+        ]
+    );
+}
+
+#[test]
+fn test_a_refused_rename_is_a_decline_and_a_failed_one_a_failure() {
+    let mut projects = projects(survey());
+    projects.admin.rename_answer = Err(RenameError::Refused(Report::new("held")));
+    let refused = projects.rename("old", "new", true).unwrap_err();
+    assert!(matches!(&refused, ProjectError::Refused(r) if *r == Report::new("held")));
+    assert_eq!(refused.exit(), Exit::REFUSED);
+    projects.admin.rename_answer = Err(RenameError::Failed(Report::new("io")));
+    let failed = projects.rename("old", "new", true).unwrap_err();
+    assert!(matches!(&failed, ProjectError::Port(_)));
+    assert_eq!(failed.exit(), Exit::FAILED);
 }

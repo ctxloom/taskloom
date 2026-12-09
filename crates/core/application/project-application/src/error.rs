@@ -12,6 +12,9 @@ pub enum ProjectError {
     /// The registry, a marker or the projects directory failed, or the
     /// check of a project's database could not run.
     Port(Report),
+    /// A rename the request or the state forbids (an unknown project, a
+    /// taken new id, a project in use): the port's own diagnostic.
+    Refused(Report),
     /// A repoint to an id neither registered nor with a database.
     UnknownProject { id: String },
     /// A repoint to an id registered for another tree that still exists.
@@ -37,7 +40,8 @@ impl ExitClass for ProjectError {
     fn exit(&self) -> Exit {
         match self {
             ProjectError::Port(_) => Exit::FAILED,
-            ProjectError::UnknownProject { .. }
+            ProjectError::Refused(_)
+            | ProjectError::UnknownProject { .. }
             | ProjectError::InUse { .. }
             | ProjectError::NotOrphan { .. }
             | ProjectError::NoProject
@@ -49,7 +53,7 @@ impl ExitClass for ProjectError {
 impl Diagnostic for ProjectError {
     fn code(&self) -> &str {
         match self {
-            ProjectError::Port(cause) => cause.code(),
+            ProjectError::Port(cause) | ProjectError::Refused(cause) => cause.code(),
             ProjectError::UnknownProject { .. } => code!("unknown-project"),
             ProjectError::InUse { .. } => code!("in-use"),
             ProjectError::NotOrphan { .. } => code!("not-orphan"),
@@ -60,7 +64,7 @@ impl Diagnostic for ProjectError {
 
     fn args(&self) -> Vec<(&str, Arg)> {
         match self {
-            ProjectError::Port(cause) => cause.args(),
+            ProjectError::Port(cause) | ProjectError::Refused(cause) => cause.args(),
             ProjectError::UnknownProject { id }
             | ProjectError::NotOrphan { id }
             | ProjectError::NoDatabase { id } => vec![("id", id.as_str().into())],

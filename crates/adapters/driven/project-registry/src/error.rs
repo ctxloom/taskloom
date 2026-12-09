@@ -59,6 +59,27 @@ pub enum RegistryError {
         other_path: String,
         other_id: String,
     },
+    /// Neither the registry nor the projects directory holds the project
+    /// a rename names.
+    RenameUnknown { id: String },
+    /// The id a project would be renamed to is taken: a directory, a
+    /// registered id or another project's alias.
+    RenameTargetTaken { id: String },
+    /// The project is in use: `lock` is held, by `holder` (a store's
+    /// holder record, `unknown` when it names none, or a session).
+    RenameHeld {
+        id: String,
+        lock: String,
+        holder: String,
+    },
+    /// The project's directory moved from `from` to `to` and the registry
+    /// could not be written, and the directory could not be moved back:
+    /// running the rename again finishes it.
+    RenameStranded {
+        from: String,
+        to: String,
+        detail: String,
+    },
 }
 
 impl RegistryError {
@@ -94,6 +115,10 @@ impl Diagnostic for RegistryError {
             RegistryError::LockFailed { .. } => code!("lock-failed"),
             RegistryError::InvalidMarkerPath { .. } => code!("invalid-marker-path"),
             RegistryError::MarkerConflict { .. } => code!("marker-conflict"),
+            RegistryError::RenameUnknown { .. } => code!("rename-unknown"),
+            RegistryError::RenameTargetTaken { .. } => code!("rename-target-taken"),
+            RegistryError::RenameHeld { .. } => code!("rename-held"),
+            RegistryError::RenameStranded { .. } => code!("rename-stranded"),
         }
     }
 
@@ -137,6 +162,19 @@ impl Diagnostic for RegistryError {
                 ("path", path.as_str().into()),
                 ("reason", reason.as_str().into()),
             ],
+            RegistryError::RenameUnknown { id } | RegistryError::RenameTargetTaken { id } => {
+                vec![("id", id.as_str().into())]
+            }
+            RegistryError::RenameHeld { id, lock, holder } => vec![
+                ("id", id.as_str().into()),
+                ("lock", lock.as_str().into()),
+                ("holder", holder.as_str().into()),
+            ],
+            RegistryError::RenameStranded { from, to, detail } => vec![
+                ("from", from.as_str().into()),
+                ("to", to.as_str().into()),
+                ("ext_err_txt", detail.as_str().into()),
+            ],
             RegistryError::MarkerConflict {
                 path,
                 id,
@@ -165,7 +203,7 @@ fn newer_registry() -> RegistryError {
     RegistryError::Load(Report::of(&tidemark_files::FilesError::Migrate {
         path: "/home/u/.ctxloom/projects/index.yaml".to_string(),
         cause: tidemark::MigrateError::TooNew {
-            found: 2,
+            found: 3,
             current: crate::index::SCHEMA_VERSION,
         },
     }))
@@ -227,6 +265,22 @@ pub fn diagnostic_samples() -> Vec<Box<dyn Diagnostic>> {
             id: "one-id".to_string(),
             other_path: "/work/tree/.project-id".to_string(),
             other_id: "other-id".to_string(),
+        }),
+        Box::new(RegistryError::RenameUnknown {
+            id: "old-id".to_string(),
+        }),
+        Box::new(RegistryError::RenameTargetTaken {
+            id: "new-id".to_string(),
+        }),
+        Box::new(RegistryError::RenameHeld {
+            id: "old-id".to_string(),
+            lock: "/home/u/.ctxloom/projects/old-id/state.db.lock".to_string(),
+            holder: "4242 taskloom tasks add".to_string(),
+        }),
+        Box::new(RegistryError::RenameStranded {
+            from: "/home/u/.ctxloom/projects/old-id".to_string(),
+            to: "/home/u/.ctxloom/projects/new-id".to_string(),
+            detail: detail(),
         }),
     ]
 }
