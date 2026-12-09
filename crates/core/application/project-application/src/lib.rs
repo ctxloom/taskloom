@@ -26,7 +26,8 @@ use coded_diagnostic::Report;
 pub use error::diagnostic_samples;
 pub use error::{ProjectError, EN_US};
 pub use ports::{
-    Change, Checked, Exported, IdSource, ProjectAdmin, Registered, StoreCheck, StoreExport, Survey,
+    Change, Checked, Exported, IdSource, ProjectAdmin, ProjectRename, Registered, RenameError,
+    Renamed, StoreCheck, StoreExport, Survey,
 };
 
 /// Something about a directory's identity, or the registry, that is not as
@@ -105,6 +106,17 @@ impl<A, C> Projects<A, C> {
     /// The database check (and export) it runs over.
     pub fn checks(&self) -> &C {
         &self.checks
+    }
+}
+
+impl<A: ProjectRename, C> Projects<A, C> {
+    /// Rename the project `from` to `to`, through the port: made only when
+    /// `apply`. A refusal is [`ProjectError::Refused`], a decline.
+    pub fn rename(&mut self, from: &str, to: &str, apply: bool) -> Result<Renamed, ProjectError> {
+        self.admin.rename(from, to, apply).map_err(|e| match e {
+            RenameError::Refused(report) => ProjectError::Refused(report),
+            RenameError::Failed(report) => ProjectError::Port(report),
+        })
     }
 }
 

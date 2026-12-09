@@ -17,20 +17,9 @@ use std::path::Path;
 
 use file_system::{Kind, Open};
 use os::LockKind;
+use ports::{RenameError, Renamed};
 
 use crate::{id, index, ProjectRegistry, RegistryError};
-
-/// What a rename did, or would do.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum Renamed {
-    /// Nothing to do: the project already has the new id (or it is the
-    /// old one).
-    Nothing,
-    /// It would make changes; not asked to.
-    Planned,
-    /// The changes were made.
-    Made,
-}
 
 /// The holder named for a session's lock, which records none: its file is
 /// named for the session.
@@ -201,6 +190,27 @@ impl<N> ProjectRegistry<N> {
             (Some(pid), Some(_started), Some(command)) => format!("{pid} {command}"),
             _ => UNKNOWN.to_string(),
         }
+    }
+}
+
+/// The refusals are the request's or the state's; the rest is a failure.
+impl<N> ports::ProjectRename for ProjectRegistry<N> {
+    fn rename(&mut self, from: &str, to: &str, apply: bool) -> Result<Renamed, RenameError> {
+        self.rename_project(from, to, apply).map_err(|e| {
+            let refused = matches!(
+                e,
+                RegistryError::InvalidId { .. }
+                    | RegistryError::RenameUnknown { .. }
+                    | RegistryError::RenameTargetTaken { .. }
+                    | RegistryError::RenameHeld { .. }
+            );
+            let report = coded_diagnostic::Report::of(&e);
+            if refused {
+                RenameError::Refused(report)
+            } else {
+                RenameError::Failed(report)
+            }
+        })
     }
 }
 

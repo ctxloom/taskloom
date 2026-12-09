@@ -11,7 +11,9 @@ use os::LockKind;
 use ports::ProjectIdentity;
 
 use crate::tests::{text, World};
-use crate::{index, RegistryError, Renamed};
+use ports::{ProjectRename, RenameError, Renamed};
+
+use crate::{index, RegistryError};
 
 impl World {
     fn projects_dir(&self) -> PathBuf {
@@ -354,4 +356,40 @@ fn test_a_registry_that_cannot_be_written_puts_the_directory_back() {
     assert!(world.exists(&world.dir("old-id").join("state.db")));
     assert!(!world.exists(&world.dir("new-id")));
     assert_eq!(world.read(&file), v1);
+}
+
+// ------------------------------------------------------------ the port
+
+#[test]
+fn test_the_port_sorts_a_refusal_from_a_failure() {
+    let world = World::new();
+    world.project("old-id");
+    let mut registry = world.registry(&[]);
+    assert!(matches!(
+        registry.rename("no-such", "new-id", true),
+        Err(RenameError::Refused(_))
+    ));
+    assert!(matches!(
+        registry.rename("../x", "new-id", true),
+        Err(RenameError::Refused(_))
+    ));
+    world.write(&index::path(&world.home().join(".ctxloom")), "projects: [");
+    assert!(matches!(
+        registry.rename("old-id", "new-id", true),
+        Err(RenameError::Failed(_))
+    ));
+}
+
+#[test]
+fn test_the_port_renames() {
+    let world = World::new();
+    world.project("old-id");
+    assert_eq!(
+        world.registry(&[]).rename("old-id", "new-id", false),
+        Ok(Renamed::Planned)
+    );
+    assert_eq!(
+        world.registry(&[]).rename("old-id", "new-id", true),
+        Ok(Renamed::Made)
+    );
 }

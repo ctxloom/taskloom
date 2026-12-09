@@ -125,6 +125,39 @@ pub trait ProjectAdmin {
     fn apply(&mut self, seen: &Survey, changes: &[Change]) -> Result<(), Report>;
 }
 
+/// What a rename did, or would do.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Renamed {
+    /// Nothing to do: the project already has the new id.
+    Nothing,
+    /// It would change something; not asked to.
+    Planned,
+    /// The changes were made.
+    Made,
+}
+
+/// Why a rename did not complete.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RenameError {
+    /// The request or the state forbids it: an unknown project, a taken
+    /// new id, a project in use, an id that is no path segment.
+    Refused(Report),
+    /// The registry or the projects directory broke.
+    Failed(Report),
+}
+
+/// A project's id renamed: its directory and registry entries move to the
+/// new id, and the old id stays an alias that resolves to it. Refused
+/// while the project is in use. A rename already made, or to a project's
+/// own id, changes nothing.
+///
+/// Synchronous, and it blocks on the filesystem and the registry's lock,
+/// as [`ProjectAdmin`] does.
+pub trait ProjectRename {
+    /// Rename `from` to `to`, made only when `apply`.
+    fn rename(&mut self, from: &str, to: &str, apply: bool) -> Result<Renamed, RenameError>;
+}
+
 /// What checking a project's database found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Checked {
