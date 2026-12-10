@@ -58,6 +58,7 @@ fn import(home: &Path) -> (Ran, Value) {
 /// Every task in the project's store, by harp; `None` when it has none.
 fn rust_tasks(home: &Path, project: &str) -> Option<BTreeMap<String, TaskState>> {
     let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
         .build()
         .unwrap();
     runtime.block_on(async {

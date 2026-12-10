@@ -325,23 +325,38 @@ fn test_the_importer_closes_the_store_it_imported_into() {
 // A watch on one service sees what another service wrote.
 #[test]
 fn test_a_watch_sees_what_another_service_writes() {
+    // One runtime for every call: a watch's one connection never connects
+    // again once its runtime is gone (angzarr-store-sqlite-connection-lost),
+    // as `block_on`'s runtime per call would end it.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime");
+    fn run<F: Future>(runtime: &tokio::runtime::Runtime, future: F) -> F::Output {
+        runtime.block_on(future)
+    }
+    macro_rules! block_on {
+        ($future:expr) => {
+            run(&runtime, $future)
+        };
+    }
     let dirs = Dirs::new();
     let taskloom = dirs.taskloom();
     let mut watcher = taskloom.tasks();
     assert!(
-        block_on(watcher.watch(WatchRequest::default()))
+        block_on!(watcher.watch(WatchRequest::default()))
             .unwrap()
             .is_none(),
         "no project yet: a watch binds none"
     );
-    block_on(taskloom.tasks().add(new_task("first"))).unwrap();
-    let mut watch = block_on(watcher.watch(WatchRequest::default()))
+    block_on!(taskloom.tasks().add(new_task("first"))).unwrap();
+    let mut watch = block_on!(watcher.watch(WatchRequest::default()))
         .unwrap()
         .expect("the project the add minted");
-    assert!(!block_on(watcher.poll(&mut watch)).unwrap(), "nothing yet");
-    block_on(taskloom.tasks().add(new_task("second"))).unwrap();
-    assert!(block_on(watcher.poll(&mut watch)).unwrap(), "the add seen");
-    assert!(!block_on(watcher.poll(&mut watch)).unwrap(), "once");
+    assert!(!block_on!(watcher.poll(&mut watch)).unwrap(), "nothing yet");
+    block_on!(taskloom.tasks().add(new_task("second"))).unwrap();
+    assert!(block_on!(watcher.poll(&mut watch)).unwrap(), "the add seen");
+    assert!(!block_on!(watcher.poll(&mut watch)).unwrap(), "once");
 }
 
 // CTXLOOM_PROJECT_ID, given to the builder, beats the working directory's

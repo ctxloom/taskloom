@@ -15,7 +15,7 @@ use angzarr_ports::angzarr_proto::v1::{event_page, CommandCause, EventMeta, Even
 use angzarr_ports::tombstone;
 use angzarr_ports::{Cause, EventStore, StoreError, StreamRef, Watch, Write};
 #[cfg(feature = "purge")]
-use angzarr_ports::{PositionKey, PositionStore, Purge};
+use angzarr_ports::{Mark, PositionKey, PositionStore, Purge};
 use coded_diagnostic::{code, Arg, Diagnostic};
 use file_system::{Fs, Os, Perms, Rooted};
 use os::Mode;
@@ -26,6 +26,9 @@ use super::SqliteStores;
 
 #[path = "damage.test.rs"]
 pub(crate) mod damage;
+
+/// The component whose writes these tests make.
+const OWNER: &str = "tasks";
 
 fn block_on<F: Future>(future: F) -> F::Output {
     tokio::runtime::Builder::new_current_thread()
@@ -141,7 +144,7 @@ fn event(sequence: u64, command: u8) -> EventPage {
 /// `pages` appended to `stream` at `expected`, through `store`.
 async fn append(store: &SqliteStore, stream: StreamRef<'_>, expected: u64, pages: &[EventPage]) {
     store
-        .write(Write::append(stream, expected, pages))
+        .write(Write::append(OWNER, stream, expected, pages))
         .await
         .unwrap();
 }
@@ -611,10 +614,7 @@ fn test_an_export_writes_the_database_whole_and_leaves_it_as_it_was() {
     let header = &lines[0]["header"];
     assert_eq!(header["generation"], angzarr_store_transfer::GENERATION);
     assert_eq!(header["store"], "angzarr-store-sqlite");
-    assert_eq!(
-        header["ledger"],
-        serde_json::json!([1, 2, 3, 4, 5, 6, 7, 8, 9])
-    );
+    assert_eq!(header["ledger"], serde_json::json!(build_versions()));
     let payload = &lines[1]["page"]["page"]["event"];
     assert_eq!(payload["@type"], "/ctxloom.tasks.v1.TaskAdded");
     assert_eq!(payload["harpId"], "dire-shore", "expanded by name");
@@ -755,7 +755,15 @@ fn test_purge_leaves_a_tombstone_keeps_the_stream_listed_and_no_position_on_it()
             handler: "list",
             stream: stream(1),
         };
-        store.write(Write::positions(&[(list, 2)])).await.unwrap();
+        let marks = [Mark {
+            stream: stream(1),
+            expected: 0,
+            next: 2,
+        }];
+        store
+            .write(Write::marks(list.handler, &marks))
+            .await
+            .unwrap();
 
         let stale = store.purge(stream(1), 1).await.unwrap_err();
         assert!(
@@ -782,7 +790,7 @@ fn test_purge_leaves_a_tombstone_keeps_the_stream_listed_and_no_position_on_it()
             "nothing after the tombstone: a repeat purge changes nothing"
         );
         let again = store
-            .write(Write::append(stream(1), 3, &[event(3, 4)]))
+            .write(Write::append(OWNER, stream(1), 3, &[event(3, 4)]))
             .await
             .unwrap();
         assert_eq!(
@@ -1243,6 +1251,14 @@ async fn tasks(store: &SqliteStore) -> usize {
     covers.iter().filter(|c| c.domain == "tasks").count()
 }
 
+/// The versions of the build's own migration set, in order.
+fn build_versions() -> Vec<u64> {
+    SqliteStore::build_migrations()
+        .iter()
+        .map(|m| m.version)
+        .collect()
+}
+
 /// The versions of the ledger of the store at `path` on disk, read
 /// without opening it.
 fn ledger(home: &Home, path: &Path) -> Vec<u64> {
@@ -1287,7 +1303,7 @@ fn test_reading_a_store_with_a_migration_pending_migrates_it_and_reads_its_tasks
     assert!(!stores.held.as_ref().unwrap().writable, "held read-only");
     assert_eq!(
         ledger(&home, &path),
-        [1, 2, 3, 4, 5, 6, 7, 8, 9],
+        build_versions(),
         "every migration applied"
     );
 }
@@ -1370,7 +1386,7 @@ fn test_a_store_newer_than_the_build_is_refused_and_left_as_it_was() {
     let mut stores = home.stores();
     let refusal = StoreError::NewerThanBuild {
         applied: 99,
-        build: 9,
+        build: *build_versions().last().unwrap(),
     };
     let read = block_on(stores.open_existing(&project("jolly-mute-magma", path.clone())))
         .map(|found| found.is_some());

@@ -521,6 +521,7 @@ fn test_an_unreadable_event_is_the_lists_bug_naming_its_type() {
         }],
         next_sequence: 1,
         snapshot: None,
+        notices: Vec::new(),
     };
     let list = TaskLists::default();
     let error = ready(list.dispatch(&ProjectRequest { events: Some(book) })).unwrap_err();

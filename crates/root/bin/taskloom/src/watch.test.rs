@@ -493,7 +493,7 @@ mod ticked {
                     };
                     let stream = StreamRef::try_from(&other).unwrap();
                     store
-                        .write(Write::append(stream, *elsewhere, &[page]))
+                        .write(Write::append("tasks", stream, *elsewhere, &[page]))
                         .await
                         .unwrap();
                     *elsewhere += 1;

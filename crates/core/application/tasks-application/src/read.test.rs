@@ -1047,7 +1047,7 @@ fn a_stream_the_task_list_cannot_fold_fails_every_read() {
             expected: 1,
             pages: std::slice::from_ref(&page),
         }),
-        ..Write::default()
+        ..Write::by("tasks")
     };
     ready(EventStore::write(service.stores.store.inner(), write)).unwrap();
     for _ in 0..2 {
