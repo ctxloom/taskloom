@@ -169,11 +169,19 @@ impl<N> ProjectRegistry<N> {
             return Ok(self.canonical(&self.cwd()?.join(root)));
         }
         let cwd = self.cwd()?;
-        let root = cwd
-            .ancestors()
-            .find(|dir| self.exists(&dir.join(".git")))
-            .unwrap_or(cwd);
-        Ok(self.canonical(root))
+        let root = self.git_root(cwd).unwrap_or_else(|| cwd.to_path_buf());
+        Ok(self.canonical(&root))
+    }
+
+    /// The nearest of `from` and its ancestors holding `.git` (a directory,
+    /// or a linked worktree's file). The walk is project-dir's: taskloom's
+    /// marker is the predicate, and it has no stop rule.
+    fn git_root(&self, from: &Path) -> Option<PathBuf> {
+        project_dir::nearest_ancestor(
+            from,
+            |_| false,
+            |dir| project_dir::holds_entry(&*self.fs, dir, ".git"),
+        )
     }
 
     /// `path`, canonical on the registry's filesystem.
@@ -198,7 +206,7 @@ impl<N> ProjectRegistry<N> {
             return Ok(None);
         }
         let cwd = self.cwd()?;
-        if cwd.ancestors().any(|dir| self.exists(&dir.join(".git"))) {
+        if self.git_root(cwd).is_some() {
             return Ok(None);
         }
         Ok(Some(self.canonical(cwd).display().to_string()))

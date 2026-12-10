@@ -76,6 +76,9 @@ angzarr-store-transfer = { git = "https://github.com/angzarr-io/angzarr", rev = 
 os = { git = "https://github.com/benjaminabbitt/rust-support", rev = "861d784b8058f24d3f8d06da653a9782c8080817" }
 file-system = { git = "https://github.com/benjaminabbitt/rust-support", rev = "861d784b8058f24d3f8d06da653a9782c8080817" }
 file-lock = { git = "https://github.com/benjaminabbitt/rust-support", rev = "861d784b8058f24d3f8d06da653a9782c8080817" }
+# project-dir: the one upward walk to a project root, taskloom's markers and
+# stop rule given as predicates.
+project-dir = { git = "https://github.com/benjaminabbitt/rust-support", rev = "861d784b8058f24d3f8d06da653a9782c8080817" }
 # tidemark: every persisted file's version; tidemark-files and tidemark-yaml,
 # a versioned YAML file read (migrated in memory, never written back by a
 # read) and written back losslessly: the project registry's `index.yaml`.

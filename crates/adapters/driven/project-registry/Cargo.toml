@@ -15,6 +15,7 @@ tidemark-yaml.workspace = true
 file-lock.workspace = true
 file-system.workspace = true
 os.workspace = true
+project-dir.workspace = true
 ports.workspace = true
 serde.workspace = true
 

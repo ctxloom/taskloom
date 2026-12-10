@@ -1845,6 +1845,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "project-dir"
+version = "0.1.0"
+source = "git+https://github.com/benjaminabbitt/rust-support?rev=93c5ca7324b2c4c9ff153c6590b2235bf6e04b5d#93c5ca7324b2c4c9ff153c6590b2235bf6e04b5d"
+dependencies = [
+ "coded-diagnostic",
+ "file-system",
+]
+
+[[package]]
 name = "project-registry"
 version = "0.1.0"
 dependencies = [
@@ -1857,6 +1866,7 @@ dependencies = [
  "os",
  "ports",
  "presentation",
+ "project-dir",
  "serde",
  "tidemark",
  "tidemark-files",
@@ -1880,7 +1890,7 @@ version = "0.14.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "03da047801ff44bb6a4d407d4860c05fd70bb81714e6b2f3812603d5b145b042"
 dependencies = [
- "heck 0.5.0",
+ "heck 0.4.1",
  "itertools",
  "log",
  "multimap",
@@ -3407,7 +3417,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]
