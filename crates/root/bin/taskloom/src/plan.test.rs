@@ -7,7 +7,7 @@ use std::process::Command;
 
 use super::{binary, disk, Isolated, Ran, Temp};
 
-/// A temporary home, and a work tree (CTXLOOM_ROOT) beside it.
+/// A temporary home, and a work tree (it holds a `.git`) beside it.
 struct World {
     home: Temp,
     tree: Temp,
@@ -25,15 +25,14 @@ impl World {
         disk::canonicalize(self.tree.path()).unwrap()
     }
 
-    /// `taskloom args` in the work tree, with only HOME, PATH, the work
-    /// root and the session set.
+    /// `taskloom args` in the work tree, with only HOME, PATH and the session
+    /// set.
     fn run(&self, args: &[&str]) -> Ran {
         let output = Command::new(binary())
             .args(args)
-            .current_dir(self.root())
             .isolated(self.home.path())
+            .working_in(self.root())
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("CTXLOOM_ROOT", self.root())
             .env("CTXLOOM_SESSION", "projects/p/sessions/inept-sixth-stick")
             .output()
             .expect("taskloom runs");

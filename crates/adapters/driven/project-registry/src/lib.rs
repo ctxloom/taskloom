@@ -1,7 +1,8 @@
 //! Project identity: which project a directory is, and where its store is.
 //!
-//! The work root is `CTXLOOM_ROOT`, else the nearest ancestor holding
-//! `.git`, else the working directory; canonical (symlinks resolved, else
+//! The work root is the one given ([`Environment::root`], never read from a
+//! variable), else the nearest ancestor holding `.git`, else the working
+//! directory; canonical (symlinks resolved, else
 //! cleaned lexically), and registered so.
 //! Registry entries are compared canonical too. Its project id is, in order: the
 //! one pinned (`--project`), `CTXLOOM_PROJECT_ID`, the marker
@@ -66,7 +67,7 @@ pub struct Environment {
     /// taskloom's data directory (TASKLOOM_HOME, else `$HOME/.ctxloom`):
     /// the directory that holds `projects/`.
     pub data_dir: Option<PathBuf>,
-    /// CTXLOOM_ROOT: the work root, overriding the search for `.git`.
+    /// The work root, overriding the search for `.git`.
     pub root: Option<PathBuf>,
     /// CTXLOOM_PROJECT_ID: the project, overriding the work root's.
     pub project_id: Option<String>,
@@ -156,7 +157,7 @@ impl<N> ProjectRegistry<N> {
         }
     }
 
-    /// The work root, canonical: CTXLOOM_ROOT (under the working directory
+    /// The work root, canonical: the one given (under the working directory
     /// if relative), else the nearest ancestor of the working directory
     /// holding `.git` (a directory, or a linked worktree's file), else the
     /// working directory.
@@ -185,7 +186,7 @@ impl<N> ProjectRegistry<N> {
         self.fs.exists(path).unwrap_or(false)
     }
 
-    /// The working directory, canonical, if neither CTXLOOM_ROOT nor a
+    /// The working directory, canonical, if no work root was given and no
     /// `.git` above it gives it a work root of its own.
     fn rootless(&self) -> Result<Option<String>, RegistryError> {
         if self

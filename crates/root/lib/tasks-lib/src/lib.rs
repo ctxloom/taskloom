@@ -4,7 +4,7 @@
 //! frontend wires an adapter of its own.
 //!
 //! [`Taskloom`] holds what the wiring reads from the process (HOME,
-//! CTXLOOM_ROOT, CTXLOOM_PROJECT_ID and the environment's variables as
+//! CTXLOOM_PROJECT_ID and the environment's variables as
 //! given), the `--config-set` overrides bound once here,
 //! and the one [`Fs`] every adapter is given, which holds the working
 //! directory (or why there is none: then only what needs it fails).
@@ -158,7 +158,7 @@ pub struct Taskloom {
     /// The filesystem, and with it the working directory ([`Fs::cwd`]):
     /// its only holder.
     fs: Arc<dyn Fs>,
-    /// HOME, CTXLOOM_ROOT and CTXLOOM_PROJECT_ID, as the registry reads
+    /// HOME, TASKLOOM_HOME and CTXLOOM_PROJECT_ID, as the registry reads
     /// them.
     env: Environment,
     /// The environment's variables as given: the configuration's layer,
@@ -332,7 +332,9 @@ impl Builder {
     /// Wiring as the process gives it, as the binary runs: the real
     /// filesystem over the working directory (`Os::without_cwd` when it
     /// cannot be read: no fallback, and only what needs it fails), HOME,
-    /// CTXLOOM_ROOT, CTXLOOM_PROJECT_ID, and the variables as given.
+    /// CTXLOOM_PROJECT_ID, and the variables as given. The work root is
+    /// never read from a variable: it is the working directory's walk to
+    /// `.git`, unless [`Builder::root`] names one.
     pub fn from_process() -> Builder {
         Builder::from_env(
             std::env::current_dir(),
@@ -384,7 +386,6 @@ impl Builder {
         Builder {
             home,
             data_dir,
-            root: var("CTXLOOM_ROOT").map(PathBuf::from),
             project_id: var("CTXLOOM_PROJECT_ID").and_then(|id| id.into_string().ok()),
             ..Builder::over(ground)
         }
@@ -409,7 +410,8 @@ impl Builder {
         }
     }
 
-    /// CTXLOOM_ROOT: the work root, overriding the search for `.git`.
+    /// The work root, overriding the search for `.git` from the working
+    /// directory.
     pub fn root(self, root: impl Into<PathBuf>) -> Builder {
         Builder {
             root: Some(root.into()),

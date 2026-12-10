@@ -4,8 +4,8 @@
 //! A read is about the project the work root resolves to (or the one
 //! pinned; the CLI has no flag that reads every project). A read that
 //! finds no project falls back to every project when the working
-//! directory lies in no work root of its own (no CTXLOOM_ROOT, no git
-//! repository); inside a work root it reads nothing.
+//! directory lies in no work root of its own (no git
+//! repository above it); inside a work root it reads nothing.
 
 use std::collections::{BTreeMap, BTreeSet};
 

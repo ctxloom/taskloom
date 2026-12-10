@@ -733,7 +733,7 @@ fn test_a_frontend_adds_its_own_messages_to_the_catalog() {
     }
 }
 
-// CTXLOOM_ROOT, given to the builder, is the work root: its config is the
+// A root given to the builder, is the work root: its config is the
 // one read, wherever the working directory is.
 #[test]
 fn test_a_root_given_is_the_work_root_the_configuration_reads() {
@@ -763,8 +763,8 @@ fn test_a_root_given_is_the_work_root_the_configuration_reads() {
     );
 }
 
-// What the process gives: HOME, CTXLOOM_ROOT and CTXLOOM_PROJECT_ID from
-// its variables, which are kept as given; and a working directory that
+// What the process gives: HOME and CTXLOOM_PROJECT_ID from
+// its variables (CTXLOOM_ROOT is ctxloom's and is never read), which are kept as given; and a working directory that
 // cannot be read is a filesystem that says so, not a refusal.
 #[test]
 fn test_the_process_is_read_from_its_variables_and_working_directory() {
@@ -779,7 +779,7 @@ fn test_the_process_is_read_from_its_variables_and_working_directory() {
     ];
     let builder = Builder::from_env(Ok(os::fixture(PROJECT)), vars.clone(), no_account());
     assert_eq!(builder.home, Some(os::fixture("/h")));
-    assert_eq!(builder.root, Some(os::fixture("/r")));
+    assert_eq!(builder.root, None, "CTXLOOM_ROOT is ctxloom's, never read");
     assert_eq!(builder.project_id.as_deref(), Some("jolly-mute-magma"));
     assert_eq!(builder.vars, vars);
     let taskloom = builder.build().unwrap();

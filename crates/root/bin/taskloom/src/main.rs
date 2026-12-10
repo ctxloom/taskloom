@@ -494,7 +494,7 @@ fn main() -> ExitCode {
         Ok(parsed) => parsed,
         Err(code) => return ExitCode::from(code),
     };
-    // The working directory, HOME, CTXLOOM_ROOT, CTXLOOM_PROJECT_ID and
+    // The working directory, HOME, CTXLOOM_PROJECT_ID and
     // the variables, read once; an unreadable working directory fails
     // only the commands that need it.
     let reporting = globals.reporting_format(&context);

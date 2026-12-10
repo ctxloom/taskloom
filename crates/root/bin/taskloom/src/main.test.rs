@@ -68,7 +68,7 @@ fn binary() -> &'static Path {
 pub(crate) trait Isolated {
     fn isolated(&mut self, home: impl AsRef<std::ffi::OsStr>) -> &mut Self;
 
-    /// Run in `dir`, which is its work root (CTXLOOM_ROOT), whatever is
+    /// Run in `dir`, which is its work root (it holds a `.git`), whatever is
     /// above it: a test's directories are in TMPDIR, which may be inside a
     /// checkout (a worktree's target/), and that checkout is no project of
     /// theirs. After [`Isolated::isolated`], which clears the environment.
@@ -92,13 +92,17 @@ impl Isolated for Command {
 
     fn working_in(&mut self, dir: impl AsRef<Path>) -> &mut Command {
         let dir = dir.as_ref();
-        self.current_dir(dir).env("CTXLOOM_ROOT", dir)
+        // A linked worktree's `.git` is a file, and is already its root.
+        if !disk::exists(dir.join(".git")) {
+            disk::create_dir_all(dir.join(".git")).unwrap();
+        }
+        self.current_dir(dir)
     }
 }
 
 /// A directory outside every work root whatever TMPDIR is: the host's top
 /// (`/`, or `C:\` on Windows), with no `.git` above it, which a process
-/// run there with no CTXLOOM_ROOT only reads.
+/// run there only reads.
 pub(crate) fn outside_every_work_root() -> &'static Path {
     Path::new(os::host().flavor().top())
 }
@@ -2124,3 +2128,68 @@ mod watch;
 
 #[path = "watch_cursor.test.rs"]
 mod watch_cursor;
+
+// taskloom resolves its own work root: the working directory's walk to
+// `.git`. CTXLOOM_ROOT, which ctxloom exports to a session, names the
+// session's project, not the directory a command runs in.
+#[test]
+fn test_ctxloom_root_does_not_retarget_the_working_directorys_project() {
+    let env = Env::new("retarget-harp");
+    let (a, b) = (Temp::new(), Temp::new());
+    for dir in [&a, &b] {
+        disk::create_dir_all(dir.path().join(".git")).unwrap();
+    }
+    let a_root = a.path().display().to_string();
+    let in_a = env.run_in(a.path(), &["tasks", "add", "in a", "--format", "json"], &[]);
+    assert!(in_a.ok, "{}", in_a.said());
+
+    let elsewhere = [("CTXLOOM_ROOT", a_root.as_str())];
+    let added = env.run_in(
+        b.path(),
+        &["tasks", "add", "in b", "--format", "json"],
+        &elsewhere,
+    );
+    assert!(added.ok, "{}", added.said());
+    let in_b = env.run_in(b.path(), &["tasks", "list", "--format", "json"], &[]);
+    assert_eq!(
+        texts(&in_b.json().as_array().unwrap().clone(), "text"),
+        ["in b"],
+        "the add landed in the working directory's project"
+    );
+    let a_again = env.run_in(a.path(), &["tasks", "list", "--format", "json"], &[]);
+    assert_eq!(
+        texts(&a_again.json().as_array().unwrap().clone(), "text"),
+        ["in a"],
+        "CTXLOOM_ROOT's project was not written"
+    );
+}
+
+// CTXLOOM_PROJECT_ID is the family's shared identity and still names the
+// project, wherever the command runs.
+#[test]
+fn test_ctxloom_project_id_still_names_the_project() {
+    let env = Env::new("identity-harp");
+    let (a, b) = (Temp::new(), Temp::new());
+    for dir in [&a, &b] {
+        disk::create_dir_all(dir.path().join(".git")).unwrap();
+    }
+    let in_a = env.run_in(a.path(), &["tasks", "add", "in a", "--format", "json"], &[]);
+    assert!(in_a.ok, "{}", in_a.said());
+    let shown = env.run_in(
+        a.path(),
+        &["manage", "project", "show", "--format", "json"],
+        &[],
+    );
+    let id = shown.json()["project_id"].as_str().unwrap().to_string();
+
+    let listed = env.run_in(
+        b.path(),
+        &["tasks", "list", "--format", "json"],
+        &[("CTXLOOM_PROJECT_ID", id.as_str())],
+    );
+    assert!(listed.ok, "{}", listed.said());
+    assert_eq!(
+        texts(&listed.json().as_array().unwrap().clone(), "text"),
+        ["in a"]
+    );
+}

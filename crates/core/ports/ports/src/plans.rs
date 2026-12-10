@@ -19,7 +19,7 @@ use coded_diagnostic::Report;
 /// does.
 pub trait PlanFiles {
     /// The work root, absolute, `/`-separated; refused where there is none
-    /// (no CTXLOOM_ROOT and no git repository above the working directory).
+    /// (no git repository above the working directory).
     fn work_root(&self) -> Result<String, Report>;
     /// The file's text, or None when it is missing, unreadable or not
     /// UTF-8.

@@ -241,7 +241,7 @@ fn test_the_work_root_is_the_nearest_ancestor_holding_git() {
     assert_eq!(
         registry.work_root().unwrap(),
         world.tree().join("a"),
-        "an empty CTXLOOM_ROOT is unset"
+        "an empty root is unset"
     );
 }
 
@@ -310,7 +310,7 @@ fn test_a_working_directory_that_cannot_be_read_is_an_error() {
     assert_eq!(
         registry.work_root().unwrap(),
         world.tree(),
-        "CTXLOOM_ROOT needs no working directory"
+        "a root given needs no working directory"
     );
 }
 

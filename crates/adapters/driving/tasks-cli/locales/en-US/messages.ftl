@@ -18,7 +18,7 @@ unrooted-project = project { $id }, resolved from { $via ->
   }
 no-project = no project here yet: nothing to list
 loadout-format = the loadout is printed only as yaml, not { $format }
-every-project = no project here: { $directory } is in no git repository, has no CTXLOOM_ROOT and no project of its own, so this reads every project; pass --project <id>, or work in a project, to read one
+every-project = no project here: { $directory } is in no git repository and has no project of its own, so this reads every project; pass --project <id>, or work in a project, to read one
 hidden = { $hidden } more matching tasks hidden by the default view ({ $completed } completed, { $deferred } deferred): add --all to include them
 omitted = { $omitted } more tasks omitted by --limit: raise or drop it to see them (summary's counts are unaffected)
 lint-violations = { $count } tag-standard violations found

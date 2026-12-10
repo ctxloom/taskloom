@@ -74,7 +74,7 @@ pub trait ProjectIdentity {
     fn every_project(&mut self) -> Result<Vec<Project>, Report>;
 
     /// The working directory, canonical, when it lies in no work root of
-    /// its own: no CTXLOOM_ROOT, and no git repository above it. A read
+    /// its own: no git repository above it. A read
     /// that finds no project there reads every project instead; inside a
     /// work root (`None`) it reads none.
     fn rootless_directory(&mut self) -> Result<Option<String>, Report>;

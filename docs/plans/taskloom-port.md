@@ -87,7 +87,7 @@ cutover ("What remains").
   read does (no project, or no store, is no task). Every read goes through
   one scan of the project's live tasks, or with `--global` every project's
   with a store (by project id, then harp id, as Go's); with no project,
-  outside any work root (no git repository, no CTXLOOM_ROOT), it reads
+  outside any work root (no git repository), it reads
   every project and says why, as Go's does, and inside one it reads
   nothing. A list takes statuses and the classes `@open` and `@terminal`,
   a term, a tag query, `--all`, `--limit` and `--compact`, and hides
@@ -785,7 +785,7 @@ restarted on a freed harp is under "Where it stands".
   (`~/.ctxloom/projects/index.yaml`). A write adopts or mints; a read only
   looks up; heal and repoint are commands. A linked worktree goes to its
   primary checkout unless it has its own marker. The work root is
-  `CTXLOOM_ROOT`, then the git root, then cwd. A project's database is
+  the git root above the cwd, else the cwd (taskloom never reads CTXLOOM_ROOT). A project's database is
   keyed by its id, so binding a directory to a different database is a
   change to the marker and the registry, and the database itself is never
   rewritten.

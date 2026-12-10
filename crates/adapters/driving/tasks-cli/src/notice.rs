@@ -13,7 +13,7 @@ pub enum Via {
     Flag,
     /// CTXLOOM_PROJECT_ID.
     Environment,
-    /// The working directory's work root: CTXLOOM_ROOT, the enclosing git
+    /// The working directory's work root: the enclosing git
     /// work tree, or the directory itself.
     #[default]
     WorkingDirectory,

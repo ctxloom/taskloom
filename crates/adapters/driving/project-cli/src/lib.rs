@@ -37,7 +37,7 @@ use render::{Orphans, Planned, Renaming, Show, YesIgnored};
 pub enum ProjectCommand {
     /// Show which project this directory is
     #[command(
-        after_help = "Examples:\n  taskloom manage project show\n\nThe project is the work root's: CTXLOOM_ROOT if set, else the enclosing git work tree,\nelse the directory's own. Its id is committed in .project-id; the registry at\n~/.ctxloom/projects maps it to the trees sharing it, and holds its database."
+        after_help = "Examples:\n  taskloom manage project show\n\nThe project is the work root's: the enclosing git work tree,\nelse the directory's own. Its id is committed in .project-id; the registry at\n~/.ctxloom/projects maps it to the trees sharing it, and holds its database."
     )]
     Show,
 }
