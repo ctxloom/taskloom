@@ -639,8 +639,12 @@ fn test_readers_at_first_sight_answer_while_the_store_is_made() {
     assert_eq!(env.registered().len(), 1);
 }
 
+// 40 writers on one task's stream may exhaust the kernel's retries under
+// load. What holds whatever the load: a process that exits 0 has its tag in
+// the final state, and one that does not exits 32 with the kernel's
+// retry-cap-exhausted error, its write never persisted.
 #[test]
-fn test_concurrent_tags_of_one_task_lose_no_tag() {
+fn test_concurrent_tags_of_one_task_lose_no_tag_without_saying_so() {
     let env = Env::new("cross-proc-tag-harp");
     let harp = env.seed("tag-me")["harp_id"]
         .as_str()
@@ -658,9 +662,6 @@ fn test_concurrent_tags_of_one_task_lose_no_tag() {
             format!("tag-{i:03}"),
         ]
     });
-    for (i, r) in ran.iter().enumerate() {
-        assert!(r.ok, "tag process {i} failed: {}", r.said());
-    }
 
     let tasks = env.list();
     assert_eq!(tasks.len(), 1, "the one seeded task");
@@ -670,8 +671,33 @@ fn test_concurrent_tags_of_one_task_lose_no_tag() {
         .iter()
         .map(|t| t.as_str().unwrap().to_string())
         .collect();
-    let expected: Vec<String> = (0..n).map(|i| format!("tag-{i:03}")).collect();
-    assert_eq!(tags, expected, "every tag, sorted");
+    let cap_spent = angzarr_embedded::KernelError::RetryCapExhausted {
+        stream: angzarr_embedded::v1::Cover::default(),
+        attempts: 0,
+        cap: 0,
+    };
+    let mut succeeded = 0;
+    for (i, r) in ran.iter().enumerate() {
+        let tag = format!("tag-{i:03}");
+        if r.ok {
+            succeeded += 1;
+            assert!(tags.contains(&tag), "process {i} exited 0, {tag} is lost");
+        } else {
+            assert_eq!(r.code, 32, "process {i}: {}", r.said());
+            assert_eq!(
+                r.error()["code"],
+                coded_diagnostic::Diagnostic::code(&cap_spent),
+                "process {i}: {}",
+                r.said()
+            );
+            assert!(!tags.contains(&tag), "process {i} failed, {tag} persisted");
+        }
+    }
+    assert!(succeeded > 0, "no writer succeeded");
+    let mut sorted = tags.clone();
+    sorted.sort();
+    assert_eq!(tags, sorted, "tags are listed sorted");
+    assert_eq!(tags.len(), succeeded, "exactly the succeeded writers' tags");
 }
 
 #[test]

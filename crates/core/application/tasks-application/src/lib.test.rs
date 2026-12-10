@@ -889,6 +889,42 @@ fn test_a_tag_that_gives_up_says_so() {
     assert!(error.dead_letters().is_empty(), "{error:?}");
 }
 
+// The concurrent writers' failure: every attempt loses its write to
+// another write. The give-up is a failing error, and the tag
+// is not in the stream, so a caller never reads a silent success.
+#[test]
+fn test_a_tag_that_keeps_losing_its_write_gives_up_and_persists_nothing() {
+    let mut service = service(&["swift-amber"]);
+    add(&mut service, new_task("Ship it")).unwrap();
+    service.retry = kernel_runner::backoff(
+        kernel_runner::KERNEL_RETRY.initial_backoff,
+        kernel_runner::KERNEL_RETRY.max_backoff,
+        2,
+    );
+    service
+        .stores
+        .store
+        .fail([Fault::Conflict, Fault::Conflict]);
+    let error = ready(service.tag(change("swift-amber", &["x"], &[]))).unwrap_err();
+    // The kernel answers a command whose retries are spent as its own
+    // cap-exhausted failure, which the use case reports as a failure.
+    let spent = angzarr_embedded::KernelError::RetryCapExhausted {
+        stream: angzarr_embedded::v1::Cover::default(),
+        attempts: 2,
+        cap: 2,
+    };
+    assert!(
+        matches!(&error, AppError::Failed(report) if report.code() == spent.code()),
+        "{error:?}"
+    );
+    assert_eq!(exit_code::ExitClass::exit(&error), exit_code::Exit::FAILED);
+    assert_eq!(
+        command_ids(&mut service, "swift-amber").len(),
+        1,
+        "only the add: nothing of the tag persisted"
+    );
+}
+
 #[test]
 fn test_a_tag_whose_project_does_not_resolve_fails_with_why() {
     let mut service = service(&[]);
