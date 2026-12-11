@@ -23,13 +23,15 @@
 //!   `recorded_at` (or an old event's `at` and `deferred_since`): at decide
 //!   time the kernel hands the decision's own events the metadata it stamps
 //!   them with, so the task decided is the task replayed;
-//! - no snapshot: a task's stream is short, and every load replays it.
+//! - the snapshot is the whole folded task: its anchor holds every field, so
+//!   a restored task is the task a replay folds, and a store's fold digest
+//!   carries it.
 
 use crate::domain::{
     AddNote, AddNoteEmits, AddNoteRefuses, AddTask, AddTaskEmits, AddTaskRefuses, Context,
     EditNote, EditNoteEmits, EditNoteRefuses, EditText, EditTextEmits, EditTextRefuses, Failed,
     PageContext, RemoveNote, RemoveNoteEmits, RemoveNoteRefuses, RemoveTask, RemoveTaskEmits,
-    RemoveTaskRefuses, Retag, RetagEmits, RetagRefuses, SetStatus, SetStatusEmits,
+    RemoveTaskRefuses, Report, Retag, RetagEmits, RetagRefuses, SetStatus, SetStatusEmits,
     SetStatusRefuses,
 };
 use crate::refusal::refuse;
@@ -237,6 +239,15 @@ impl crate::domain::Task for DefaultTask {
 
     fn apply_note_removed(state: &mut Self, event: &NoteRemoved, page: &PageContext<'_>) {
         fold(state, event.clone(), page);
+    }
+
+    fn snapshot(&self) -> Option<crate::domain::TaskState> {
+        Some(self.task.clone().into())
+    }
+
+    fn restore(&mut self, anchor: crate::domain::TaskState) -> Result<(), Report> {
+        self.task = anchor.into();
+        Ok(())
     }
 }
 

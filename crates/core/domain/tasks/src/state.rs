@@ -92,3 +92,44 @@ impl TryFrom<tasks_proto::v1::TaskState> for TaskState {
         })
     }
 }
+
+/// The anchor a snapshot holds: every field of the task.
+impl From<TaskState> for crate::domain::TaskState {
+    fn from(value: TaskState) -> Self {
+        crate::domain::TaskState {
+            harp_id: value.harp_id,
+            text: value.text,
+            status: value.status,
+            trigger: value.trigger,
+            origin_session: value.origin_session,
+            tags: value.tags,
+            created_at: value.created_at,
+            status_set_at: value.status_set_at,
+            deferred_since: value.deferred_since,
+            removed: value.removed,
+            prior_status: value.prior_status,
+            notes: value.notes,
+            last_note_id: value.last_note_id,
+        }
+    }
+}
+
+impl From<crate::domain::TaskState> for TaskState {
+    fn from(value: crate::domain::TaskState) -> Self {
+        TaskState {
+            harp_id: value.harp_id,
+            text: value.text,
+            status: value.status,
+            trigger: value.trigger,
+            origin_session: value.origin_session,
+            tags: value.tags,
+            created_at: value.created_at,
+            status_set_at: value.status_set_at,
+            deferred_since: value.deferred_since,
+            removed: value.removed,
+            prior_status: value.prior_status,
+            notes: value.notes,
+            last_note_id: value.last_note_id,
+        }
+    }
+}

@@ -255,6 +255,12 @@ mod on_the_kernel {
             }
         }
 
+        /// The store's fold digest of the schema stream.
+        fn digest(&self) -> Vec<angzarr_embedded::Folded> {
+            ready(Kernel::new(&self.registry).fold_digest::<SchemaAggregate, _>(&self.store))
+                .expect("the schema stream folds")
+        }
+
         fn state(&self) -> SchemaState {
             let cover = cover();
             let stream = StreamRef::try_from(&cover).unwrap();
@@ -335,5 +341,59 @@ mod on_the_kernel {
         };
         let wire = tasks_proto::v1::SchemaState::from(state.clone());
         assert_eq!(SchemaState::try_from(wire).unwrap(), state);
+    }
+
+    fn declaring(spelled: &str) -> Declare {
+        Declare {
+            add: tags(&[spelled]),
+            remove: vec![],
+        }
+    }
+
+    #[test]
+    fn test_a_schema_stream_digest_carries_the_folded_state() {
+        let mut schema = Schema::new();
+        schema.run(declaring("tagma.keys-per-item:area=1")).unwrap();
+        let digest = schema.digest();
+        let [folded] = digest.as_slice() else {
+            panic!("one stream, got {digest:?}");
+        };
+        assert!(folded.state.is_some(), "a digest that carries no state");
+    }
+
+    #[test]
+    fn test_schema_digests_differ_when_the_folded_states_differ() {
+        let digest_of = |spelled| {
+            let mut schema = Schema::new();
+            schema.run(declaring(spelled)).unwrap();
+            schema.digest()
+        };
+        let one = digest_of("tagma.keys-per-item:area=1");
+        let other = digest_of("tagma.keys-per-item:area=2");
+        assert_eq!(one[0].head, other[0].head, "the heads are equal");
+        assert_ne!(one[0].state, other[0].state);
+    }
+
+    #[test]
+    fn test_schema_digests_of_the_same_events_replayed_are_equal() {
+        let digest_of = || {
+            let mut schema = Schema::new();
+            schema.run(declaring("tagma.keys-per-item:area=1")).unwrap();
+            schema.run(declaring("tagma.keys-per-item:area=2")).unwrap();
+            schema.digest()
+        };
+        assert_eq!(digest_of(), digest_of());
+    }
+
+    #[test]
+    fn test_a_schema_restored_from_its_snapshot_holds_the_rules_the_fold_made() {
+        use crate::domain::Schema as _;
+        let mut schema = Schema::new();
+        schema.run(declaring("tagma.keys-per-item:area=1")).unwrap();
+        let folded = crate::schema::DefaultSchema::default();
+        let mut restored = crate::schema::DefaultSchema::default();
+        restored.restore(schema.state().into()).unwrap();
+        assert_ne!(restored, folded, "the restore took the rules");
+        assert_eq!(restored.state(), &schema.state());
     }
 }

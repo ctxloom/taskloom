@@ -176,6 +176,24 @@ impl TryFrom<tasks_proto::v1::SchemaState> for SchemaState {
     }
 }
 
+impl From<SchemaState> for crate::domain::SchemaState {
+    fn from(value: SchemaState) -> Self {
+        crate::domain::SchemaState {
+            tags: value.tags,
+            declared: value.declared,
+        }
+    }
+}
+
+impl From<crate::domain::SchemaState> for SchemaState {
+    fn from(value: crate::domain::SchemaState) -> Self {
+        SchemaState {
+            tags: value.tags,
+            declared: value.declared,
+        }
+    }
+}
+
 /// One value of every rejection, for the catalog test.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn samples() -> Vec<Box<dyn Diagnostic>> {
