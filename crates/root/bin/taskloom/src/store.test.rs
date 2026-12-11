@@ -165,9 +165,8 @@ fn test_store_fold_digest_is_a_line_per_stream_and_the_same_twice() {
         folded, streams,
         "a line per stream the export holds, at its head, in its order"
     );
-    // taskloom's aggregates take no snapshot, so no line holds a state:
-    // a finding against the plan's section 5.3.2.
-    assert!(digest.iter().all(|d| d.get("state").is_none()));
+    // taskloom's aggregates snapshot their state, so every line holds it.
+    assert!(digest.iter().all(|d| d.get("state").is_some()));
     assert_eq!(
         env.run(&["manage", "store", "fold-digest"]).stdout,
         ran.stdout,
@@ -212,7 +211,8 @@ fn test_a_store_export_reads_back_through_the_transfers_own_records() {
 }
 
 /// Every line of the export is an envelope of its own, and its `value` is
-/// the record alone: the header first, pages between, the end last.
+/// the record alone: the header first, pages and snapshots between, the end
+/// last.
 #[test]
 fn test_each_line_of_a_store_export_is_an_envelope_whose_value_is_the_record() {
     let env = Env::new("inept-sixth-stick");
@@ -224,7 +224,10 @@ fn test_each_line_of_a_store_export_is_an_envelope_whose_value_is_the_record() {
     assert!(records[0].get("header").is_some(), "{:?}", records[0]);
     assert!(records.last().unwrap().get("end").is_some());
     for record in &records[1..records.len() - 1] {
-        assert!(record.get("page").is_some(), "{record}");
+        assert!(
+            record.get("page").is_some() || record.get("snapshot").is_some(),
+            "{record}"
+        );
     }
     for record in &records {
         assert_eq!(

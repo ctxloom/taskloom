@@ -45,12 +45,11 @@ fn test_the_digest_folds_every_task_stream_then_the_schema_stream() {
         let (_, head) = ready(kernel.load::<tasks::TaskAggregate, _>(store, cover)).unwrap();
         assert_eq!(entry.head, head, "its head as the kernel loads it");
     }
-    // The task and schema aggregates take no snapshot (no `snapshot =
-    // ..`), so the runtime has no form of their state to show: a finding
-    // against the plan's section 5.3.2, whose digest compares the state.
+    // Each aggregate offers its folded state as its snapshot, so every
+    // stream's digest carries it.
     assert!(
-        folded.iter().all(|f| f.state.is_none()),
-        "no state for a domain with no snapshot form"
+        folded.iter().all(|f| f.state.is_some()),
+        "a digest that carries no state"
     );
     assert_eq!(
         ready(service.fold_digest(None)).unwrap(),

@@ -19,7 +19,7 @@
 
 use std::fmt;
 
-use angzarr_embedded::markup::{Context, Failed, Refuses, Snapshots};
+use angzarr_embedded::markup::{Context, Failed, Refuses, Report, Snapshots};
 use angzarr_embedded::v1::Uuid;
 use angzarr_embedded::{ids, WireError};
 use angzarr_embedded_macros::{aggregate, applies, handles_cmd};
@@ -178,8 +178,7 @@ impl TryFrom<tasks_proto::v1::SchemaState> for SchemaState {
     }
 }
 
-/// The schema aggregate: the store's rules, folded from its stream. No
-/// snapshot: a declare is a person's, so the stream stays short.
+/// The schema aggregate: the store's rules, folded from its stream.
 #[derive(Clone, Debug, Default)]
 pub struct SchemaAggregate {
     schema: SchemaState,
@@ -192,9 +191,37 @@ impl SchemaAggregate {
     }
 }
 
-/// Names the anchor, and takes no snapshots: the stream is folded whole.
+/// Snapshots the folded rules as its anchor, which holds every field of
+/// them: what a store's fold digest compares.
 impl Snapshots for SchemaAggregate {
     type Anchor = crate::generated::SchemaState;
+
+    fn snapshot(&self) -> Option<Self::Anchor> {
+        Some(self.schema.clone().into())
+    }
+
+    fn restore(&mut self, anchor: Self::Anchor) -> Result<(), Report> {
+        self.schema = anchor.into();
+        Ok(())
+    }
+}
+
+impl From<SchemaState> for crate::generated::SchemaState {
+    fn from(value: SchemaState) -> Self {
+        crate::generated::SchemaState {
+            tags: value.tags,
+            declared: value.declared,
+        }
+    }
+}
+
+impl From<crate::generated::SchemaState> for SchemaState {
+    fn from(value: crate::generated::SchemaState) -> Self {
+        SchemaState {
+            tags: value.tags,
+            declared: value.declared,
+        }
+    }
 }
 
 // The domain is SCHEMA_DOMAIN, spelled as the markup takes it, a literal

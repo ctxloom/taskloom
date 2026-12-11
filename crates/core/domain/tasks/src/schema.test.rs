@@ -348,3 +348,77 @@ mod on_the_kernel {
         assert_eq!(SchemaState::try_from(wire).unwrap(), state);
     }
 }
+
+mod digest {
+    use angzarr_embedded::testing::{Harness, Ready, Samples};
+    use angzarr_embedded::v1::Cover;
+    use angzarr_embedded::{Folded, Kernel, Registry};
+
+    use super::{tags, Declare, SCHEMA_DOMAIN};
+    use crate::schema::{schema_root, SchemaAggregate};
+
+    /// A schema stream that has had each of `declares` recorded, one
+    /// second apart.
+    fn schema(declares: &[&[&str]]) -> Harness<SchemaAggregate> {
+        let mut registry = Registry::new();
+        registry
+            .aggregate::<SchemaAggregate>(SchemaAggregate::default)
+            .unwrap();
+        let cover = Cover {
+            domain: SCHEMA_DOMAIN.to_string(),
+            root: Some(schema_root()),
+            edition: None,
+        };
+        let mut harness = Harness::new(registry, cover).with_samples(Samples::starting_at(100));
+        for add in declares {
+            harness.when(Declare {
+                add: tags(add),
+                remove: vec![],
+            });
+        }
+        harness
+    }
+
+    fn digest(harness: &Harness<SchemaAggregate>) -> Vec<Folded> {
+        Kernel::new(harness.registry())
+            .fold_digest::<SchemaAggregate, _>(harness.store())
+            .ready()
+            .expect("the schema stream folds")
+    }
+
+    #[test]
+    fn test_a_schema_stream_digest_carries_the_folded_state() {
+        let digest = digest(&schema(&[&["tagma.keys-per-item:area=1"]]));
+        let [folded] = digest.as_slice() else {
+            panic!("one stream, got {digest:?}");
+        };
+        assert!(folded.state.is_some(), "a digest that carries no state");
+    }
+
+    #[test]
+    fn test_schema_digests_differ_when_the_folded_states_differ() {
+        let one = digest(&schema(&[&["tagma.keys-per-item:area=1"]]));
+        let other = digest(&schema(&[&["tagma.keys-per-item:area=2"]]));
+        assert_eq!(one[0].head, other[0].head, "the heads are equal");
+        assert_ne!(one[0].state, other[0].state);
+    }
+
+    #[test]
+    fn test_schema_digests_of_the_same_events_replayed_are_equal() {
+        let declares: &[&[&str]] = &[
+            &["tagma.keys-per-item:area=1"],
+            &["tagma.range:\"x:y\"=1..5"],
+        ];
+        assert_eq!(digest(&schema(declares)), digest(&schema(declares)));
+    }
+
+    #[test]
+    fn test_a_schema_restored_from_its_snapshot_holds_the_rules_the_fold_made() {
+        use angzarr_embedded::markup::Snapshots;
+        let harness = schema(&[&["tagma.keys-per-item:area=1"]]);
+        let folded = harness.state();
+        let mut restored = SchemaAggregate::default();
+        restored.restore(folded.snapshot().unwrap()).unwrap();
+        assert_eq!(restored.state(), folded.state());
+    }
+}
