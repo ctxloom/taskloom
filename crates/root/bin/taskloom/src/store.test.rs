@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use serde_json::Value;
 
 use super::{
-    disk, project_with_store, Env, OLD_82F01B8, OLD_82F01B8_DIGEST, OLD_82F01B8_EXPORT,
-    OLD_82F01B8_LIST,
+    disk, project_with_store, Env, OLD_369F1BD, OLD_369F1BD_DIGEST, OLD_369F1BD_EXPORT,
+    OLD_369F1BD_LIST, OLD_82F01B8, OLD_82F01B8_DIGEST, OLD_82F01B8_EXPORT, OLD_82F01B8_LIST,
 };
 
 /// A project of two tasks, added through the binary: its database.
@@ -187,9 +187,8 @@ fn test_store_fold_digest_is_a_line_per_stream_and_the_same_twice() {
         folded, streams,
         "a line per stream the export holds, at its head, in its order"
     );
-    // taskloom's aggregates take no snapshot, so no line holds a state:
-    // a finding against the plan's section 5.3.2.
-    assert!(digest.iter().all(|d| d.get("state").is_none()));
+    // taskloom's aggregates snapshot their state, so every line holds it.
+    assert!(digest.iter().all(|d| d.get("state").is_some()));
     assert_eq!(
         env.run(&["manage", "store", "fold-digest"]).stdout,
         ran.stdout,
@@ -237,7 +236,8 @@ fn test_a_store_export_reads_back_through_the_transfers_own_records() {
 }
 
 /// Every line of the export is an envelope of its own, and its `value` is
-/// the record alone: the header first, pages between, the end last.
+/// the record alone: the header first, pages and snapshots between, the end
+/// last.
 #[test]
 fn test_each_line_of_a_store_export_is_an_envelope_whose_value_is_the_record() {
     let env = Env::new("inept-sixth-stick");
@@ -249,7 +249,10 @@ fn test_each_line_of_a_store_export_is_an_envelope_whose_value_is_the_record() {
     assert!(records[0].get("header").is_some(), "{:?}", records[0]);
     assert!(records.last().unwrap().get("end").is_some());
     for record in &records[1..records.len() - 1] {
-        assert!(record.get("page").is_some(), "{record}");
+        assert!(
+            record.get("page").is_some() || record.get("snapshot").is_some(),
+            "{record}"
+        );
     }
     for record in &records {
         assert_eq!(
@@ -377,10 +380,6 @@ fn old_store_beside(env: &Env, digest: &[u8]) -> PathBuf {
 /// crosses from that build's export, this build's fold of the import agrees
 /// with that build's digest, and the store, swapped in, lists the tasks
 /// that build listed, the old store kept whole beside it.
-///
-/// RED while the digest cannot agree: taskloom's aggregates take no
-/// snapshot, so neither digest holds a state, every stream is "not
-/// compared", and the crossing refuses to swap. Raised with the owner.
 #[test]
 fn test_store_import_crosses_a_store_82f01b8_wrote_and_lists_its_tasks() {
     let env = Env::new("crossing-harp");
@@ -397,6 +396,35 @@ fn test_store_import_crosses_a_store_82f01b8_wrote_and_lists_its_tasks() {
         listed["value"],
         "every task as d762d42 listed it (`tasks list --all`), field for field"
     );
+}
+
+/// The same crossing of a store whose aggregates snapshotted when it was
+/// written: its export holds snapshot records beside the pages, and the
+/// import takes them.
+#[test]
+fn test_store_import_crosses_a_store_whose_export_holds_snapshot_records() {
+    let env = Env::new("snapshot-crossing-harp");
+    let store = project_with_store(&env, OLD_369F1BD);
+    disk::write(
+        store.with_file_name("state.db.export.jsonl"),
+        OLD_369F1BD_EXPORT,
+    )
+    .unwrap();
+    disk::write(
+        store.with_file_name("state.db.digest.jsonl"),
+        OLD_369F1BD_DIGEST,
+    )
+    .unwrap();
+    let exported = String::from_utf8(OLD_369F1BD_EXPORT.to_vec()).unwrap();
+    assert!(exported.contains(r#""snapshot":{"cover""#), "the premise");
+    let ran = env.run(&["manage", "store", "import"]);
+    assert!(ran.ok, "{}", ran.said());
+    let backup = store.with_file_name("state.db.pre-crossing");
+    assert_eq!(disk::read(&backup).unwrap(), OLD_369F1BD, "kept whole");
+    let listed: Value = serde_json::from_slice(OLD_369F1BD_LIST).unwrap();
+    let all = env.run(&["tasks", "list", "--all", "--format", "json"]);
+    assert!(all.ok, "{}", all.said());
+    assert_eq!(all.json(), listed["value"], "every task as it was listed");
 }
 
 /// A crossing whose digests do not agree (here a stream's head, changed in

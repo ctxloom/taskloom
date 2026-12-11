@@ -42,8 +42,10 @@ pub(super) const OLD_82F01B8: &[u8] = include_bytes!("../testdata/82f01b8.db");
 /// record.
 pub(super) const OLD_82F01B8_EXPORT: &[u8] = include_bytes!("../testdata/82f01b8.export.jsonl");
 
-/// The same build's `taskloom manage store fold-digest` of it: an envelope
-/// a stream, with no state (its aggregates take no snapshot).
+/// `taskloom manage store fold-digest` of it, by a taskloom whose aggregates
+/// snapshot (an envelope a stream, each with its state): the store's own
+/// bytes are d762d42's, which wrote no snapshot, and the digest folds its
+/// events as any build loads them.
 pub(super) const OLD_82F01B8_DIGEST: &[u8] = include_bytes!("../testdata/82f01b8.digest.jsonl");
 
 /// A store an older generation wrote: the e996ea4 build of taskloom, on

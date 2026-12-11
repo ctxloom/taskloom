@@ -1926,6 +1926,18 @@ pub(crate) const OLD_82F01B8_DIGEST: &[u8] =
 pub(crate) const OLD_82F01B8_LIST: &[u8] =
     include_bytes!("../../../../adapters/driven/task-store-sqlite/testdata/82f01b8.list.json");
 
+/// A store taskloom 369f1bd wrote (angzarr 82f01b8, aggregates that
+/// snapshot): its pages and, with them, snapshot records, and that build's
+/// export, fold digest and `tasks list --all --format json` of it.
+pub(crate) const OLD_369F1BD: &[u8] =
+    include_bytes!("../../../../adapters/driven/task-store-sqlite/testdata/369f1bd.db");
+pub(crate) const OLD_369F1BD_EXPORT: &[u8] =
+    include_bytes!("../../../../adapters/driven/task-store-sqlite/testdata/369f1bd.export.jsonl");
+pub(crate) const OLD_369F1BD_DIGEST: &[u8] =
+    include_bytes!("../../../../adapters/driven/task-store-sqlite/testdata/369f1bd.digest.jsonl");
+pub(crate) const OLD_369F1BD_LIST: &[u8] =
+    include_bytes!("../../../../adapters/driven/task-store-sqlite/testdata/369f1bd.list.json");
+
 /// A project whose store file holds `bytes`, nothing beside it: the project
 /// is minted by a seeding `add`, then its store replaced.
 fn project_with_store(env: &Env, bytes: &[u8]) -> PathBuf {
