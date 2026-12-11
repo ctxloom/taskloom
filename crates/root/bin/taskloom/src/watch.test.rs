@@ -320,13 +320,14 @@ mod ticked {
     use std::sync::Arc;
     use std::task::Poll;
 
+    use angzarr_embedded::angzarr_store_sqlite::connect;
     use angzarr_embedded::angzarr_store_sqlite::SqliteStore;
     use angzarr_embedded::v1::event_meta::Causation;
     #[cfg(feature = "purge")]
-    use angzarr_embedded::v1::{command_page, Command, CommandBook, CommandPage};
-    use angzarr_embedded::v1::{Cover, EventMeta, EventPage, Uuid};
+    use angzarr_embedded::v1::CommandBook;
+    use angzarr_embedded::v1::{Cover, EventMeta, EventPage, Sequence, Uuid};
     #[cfg(feature = "purge")]
-    use angzarr_embedded::{ids, Kernel, Payload, Purge, Sampled};
+    use angzarr_embedded::{ids, CommandBookExt, Kernel, Payload, Purge, Sampled};
     use angzarr_embedded::{Any, EventStore, StreamRef, Timestamp, Write};
     use harp_names::HarpNames;
     use ports::{Project, ProjectIdentity};
@@ -396,7 +397,7 @@ mod ticked {
     #[cfg(feature = "purge")]
     fn task_stream(harp: &str) -> Cover {
         Cover {
-            domain: TASK_DOMAIN.to_string(),
+            aggregate: TASK_DOMAIN.to_string(),
             root: ids::compute_root(TASK_DOMAIN, harp).ok(),
             edition: None,
         }
@@ -405,16 +406,7 @@ mod ticked {
     #[cfg(feature = "purge")]
     /// Run `command` on `harp`'s stream in `store`, as command `id`.
     async fn command(store: &SqliteStore, harp: &str, command: TaskCommand, id: u8) {
-        let book = CommandBook {
-            cover: Some(task_stream(harp)),
-            page: Some(CommandPage {
-                body: Some(command_page::Body::Command(Command {
-                    payload: Some(command.to_any()),
-                    handling: None,
-                })),
-                ..CommandPage::default()
-            }),
-        };
+        let book = CommandBook::command(task_stream(harp), command.to_any());
         let registry = tasks_application::registry();
         let sampled = Sampled {
             now: Timestamp::default(),
@@ -424,7 +416,9 @@ mod ticked {
             .on_retryable(kernel_runner::KERNEL_RETRY)
             .handle::<TaskAggregate, _>(store, book, &sampled)
             .await
-            .unwrap_or_else(|failure| panic!("{failure:?}"));
+            .unwrap_or_else(|failure| panic!("{failure:?}"))
+            .accepted()
+            .expect("the command accepted");
     }
 
     impl Step {
@@ -469,7 +463,7 @@ mod ticked {
                 }
                 Step::Elsewhere => {
                     let other = Cover {
-                        domain: "elsewhere".to_string(),
+                        aggregate: "elsewhere".to_string(),
                         root: Some(Uuid::from_bytes([7; 16])),
                         edition: None,
                     };
@@ -483,13 +477,14 @@ mod ticked {
                             causation: Some(Causation::Command(
                                 angzarr_embedded::v1::CommandCause {
                                     command_id: Some(id.clone()),
+                                    provenance: None,
                                 },
                             )),
                             correlation_id: Some(id),
                             recorded_at: Some(Timestamp::default()),
                             rules_version: "v1".to_string(),
                         }),
-                        sequence: *elsewhere,
+                        sequence: Some(Sequence::at(*elsewhere)),
                     };
                     let stream = StreamRef::try_from(&other).unwrap();
                     store
@@ -552,7 +547,11 @@ mod ticked {
             let done = Arc::new(AtomicBool::new(false));
             let mut ticks = Scripted {
                 steps: steps(&harp).into(),
-                other: SqliteStore::open(&project.store).await.unwrap(),
+                other: SqliteStore::over(
+                    connect::to_write(&project.store, &connect::Settings::default())
+                        .await
+                        .unwrap(),
+                ),
                 elsewhere: 0,
                 done: Arc::clone(&done),
             };

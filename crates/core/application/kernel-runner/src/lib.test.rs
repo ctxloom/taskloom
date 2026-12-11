@@ -25,9 +25,7 @@ const MS: Duration = Duration::from_millis(1);
 
 fn registry() -> Registry {
     let mut registry = Registry::new();
-    registry
-        .aggregate::<TaskAggregate>(TaskAggregate::default)
-        .unwrap();
+    tasks::register_task(&mut registry, tasks::DefaultTask::default).unwrap();
     registry
 }
 
@@ -365,7 +363,10 @@ fn test_a_command_is_stamped_with_the_clock_and_the_id_given() {
         meta.causation,
         Some(angzarr_embedded::v1::event_meta::Causation::Command(
             angzarr_embedded::v1::CommandCause {
-                command_id: Some(id)
+                command_id: Some(id),
+                provenance: Some(angzarr_embedded::v1::command_cause::Provenance::Client(
+                    angzarr_embedded::v1::ClientCause {}
+                )),
             }
         ))
     );

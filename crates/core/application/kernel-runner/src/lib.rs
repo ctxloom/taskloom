@@ -44,9 +44,11 @@ use std::time::Duration;
 
 use angzarr_embedded::markup::TypedRefusal;
 use angzarr_embedded::v1::{CommandBook, Cover, Uuid};
+use std::convert::Infallible;
+
 use angzarr_embedded::{
-    DeadLetter, Domain, Failure, Handled, Kernel, OnRetryable, Payload, Recovery, Registry,
-    Rejected, Sampled, Store, Wait,
+    Aggregate, Answer, DeadLetter, Failure, Handled, Kernel, OnRetryable, Payload, Recovery,
+    Registry, Rejected, Sampled, Store, Wait,
 };
 use coded_diagnostic::{Diagnostic, Report};
 use ports::{Clock, Delay, Jitter};
@@ -139,9 +141,8 @@ impl<D: Delay + Jitter + Send> Wait for Ported<'_, D> {
 }
 
 /// What a domain's typed refusals are read back as: the domain's own
-/// rejection, from the refusal's TYPE and by nothing else (never its
-/// business status, which is the protos' option and may be edited), a
-/// diagnostic whose code, args and English are what a person is told.
+/// rejection, from the refusal's TYPE and by nothing else, a diagnostic
+/// whose code, args and English are what a person is told.
 pub trait Rejection:
     for<'a> TryFrom<&'a TypedRefusal> + Diagnostic + Clone + Send + Sync + 'static
 {
@@ -196,21 +197,26 @@ impl<C: Clock, D: Delay + Jitter + Send> Runner<'_, C, D> {
         command_id: &Uuid,
     ) -> Result<Result<Handled, Refusal<R>>, Unrun>
     where
-        A: Domain<Rejection = TypedRefusal>,
+        A: Aggregate<Rejection = TypedRefusal>,
         R: Rejection,
         S: Store,
     {
         let sampled = self.sampled(command_id);
         let waits = Ported::new(&mut *self.delay);
-        let handled = kernel(self.registry, self.retry, &waits)
+        let answer = kernel(self.registry, self.retry, &waits)
             .handle::<A, _>(store, book, &sampled)
             .await;
-        let answered = match &handled {
-            Ok(handled) => handled.dead_letters(),
+        let answered = match &answer {
+            Ok(Answer::Accepted(handled)) => handled.dead_letters(),
+            Ok(Answer::Refused(_)) => &[],
             Err(failure) => failure.dead_letters(),
         };
         self.dead_letters.extend_from_slice(answered);
-        self.settled(handled)
+        let answer = self.settled(answer)?;
+        Ok(match answer {
+            Answer::Accepted(handled) => Ok(handled),
+            Answer::Refused(rejected) => Err(refusal(&rejected)),
+        })
     }
 
     /// Run what `shape` makes of the `A` stream `stream`, as the kernel
@@ -226,7 +232,7 @@ impl<C: Clock, D: Delay + Jitter + Send> Runner<'_, C, D> {
         shape: impl FnMut(&A::State) -> (Option<P>, T),
     ) -> Result<Result<(Option<Handled>, T), Refusal<R>>, Unrun>
     where
-        A: Domain<Rejection = TypedRefusal>,
+        A: Aggregate<Rejection = TypedRefusal>,
         R: Rejection,
         S: Store,
         P: Payload,
@@ -237,12 +243,17 @@ impl<C: Clock, D: Delay + Jitter + Send> Runner<'_, C, D> {
             .handle_shaped::<A, _, _, _>(store, stream, &sampled, shape)
             .await;
         let answered = match &shaped {
-            Ok((Some(handled), _)) => handled.dead_letters(),
-            Ok((None, _)) => &[],
+            Ok((Some(Answer::Accepted(handled)), _)) => handled.dead_letters(),
+            Ok(_) => &[],
             Err(failure) => failure.dead_letters(),
         };
         self.dead_letters.extend_from_slice(answered);
-        self.settled(shaped)
+        let (answer, value) = self.settled(shaped)?;
+        Ok(match answer {
+            None => Ok((None, value)),
+            Some(Answer::Accepted(handled)) => Ok((Some(handled), value)),
+            Some(Answer::Refused(rejected)) => Err(refusal(&rejected)),
+        })
     }
 
     /// After the `failed`th failure (from 1, counted into `failed`) of
@@ -281,26 +292,13 @@ impl<C: Clock, D: Delay + Jitter + Send> Runner<'_, C, D> {
         }
     }
 
-    /// What the kernel answered, as the use case reads it: its answer, or
-    /// the domain's refusal; a retryable failure, which has had the
-    /// kernel's retries, given up on at once ([`Unrun::GaveUp`]); any
-    /// other failure, [`Unrun::Failed`].
-    fn settled<H, R: Rejection>(
-        &self,
-        handled: Result<H, Failure<Rejected>>,
-    ) -> Result<Result<H, Refusal<R>>, Unrun> {
-        match handled {
-            Ok(handled) => Ok(Ok(handled)),
-            Err(Failure::Rejected(rejected)) => {
-                let rejection = rejected
-                    .rejection::<TypedRefusal>()
-                    .and_then(|refusal| R::try_from(refusal).ok());
-                let report = match &rejection {
-                    Some(rejection) => Report::of(rejection),
-                    None => rejected.report().clone(),
-                };
-                Ok(Err(Refusal { rejection, report }))
-            }
+    /// What the kernel answered, as the use case reads it: its answer
+    /// (accepted or refused); a retryable failure, which has had the
+    /// kernel's retries, given up on at once ([`Unrun::GaveUp`]); any other
+    /// failure, [`Unrun::Failed`].
+    fn settled<H>(&self, answered: Result<H, Failure<Infallible>>) -> Result<H, Unrun> {
+        match answered {
+            Ok(answered) => Ok(answered),
             Err(failure) if failure.recovery() == Recovery::Retry => Err(Unrun::GaveUp {
                 attempts: attempts(&self.retry),
                 error: Report::of(&failure),
@@ -308,6 +306,20 @@ impl<C: Clock, D: Delay + Jitter + Send> Runner<'_, C, D> {
             Err(failure) => Err(Unrun::Failed(Report::of(&failure))),
         }
     }
+}
+
+/// A domain's refusal, as the use case reads it: its own rejection, from
+/// the typed refusal its handler made (none for one the router made on its
+/// behalf), and its report.
+fn refusal<R: Rejection>(rejected: &Rejected) -> Refusal<R> {
+    let rejection = rejected
+        .rejection::<TypedRefusal>()
+        .and_then(|refusal| R::try_from(refusal).ok());
+    let report = match &rejection {
+        Some(rejection) => Report::of(rejection),
+        None => rejected.report().clone(),
+    };
+    Refusal { rejection, report }
 }
 
 /// The kernel over `registry`, retrying as `retry` says, its waits

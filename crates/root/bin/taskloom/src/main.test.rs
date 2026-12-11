@@ -671,10 +671,15 @@ fn test_concurrent_tags_of_one_task_lose_no_tag_without_saying_so() {
         .iter()
         .map(|t| t.as_str().unwrap().to_string())
         .collect();
-    let cap_spent = angzarr_embedded::KernelError::RetryCapExhausted {
-        stream: angzarr_embedded::v1::Cover::default(),
+    // The kernel's cap spent is retryable (the store may settle), so the
+    // use case answers it as given up.
+    let gave_up = tasks_application::AppError::GaveUp {
         attempts: 0,
-        cap: 0,
+        error: coded_diagnostic::Report::of(&angzarr_embedded::KernelError::RetryCapExhausted {
+            stream: angzarr_embedded::v1::Cover::default(),
+            attempts: 0,
+            cap: 0,
+        }),
     };
     let mut succeeded = 0;
     for (i, r) in ran.iter().enumerate() {
@@ -686,7 +691,7 @@ fn test_concurrent_tags_of_one_task_lose_no_tag_without_saying_so() {
             assert_eq!(r.code, 32, "process {i}: {}", r.said());
             assert_eq!(
                 r.error()["code"],
-                coded_diagnostic::Diagnostic::code(&cap_spent),
+                coded_diagnostic::Diagnostic::code(&gave_up),
                 "process {i}: {}",
                 r.said()
             );
@@ -2019,7 +2024,10 @@ fn test_a_read_of_a_store_this_generation_wrote_migrates_and_backs_it_up_and_lis
     let ledger = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap()
-        .block_on(angzarr_embedded::angzarr_store_sqlite::SqliteStore::ledger_at(backup))
+        .block_on(angzarr_embedded::angzarr_store_sqlite::connect::ledger_at(
+            backup,
+            &angzarr_embedded::angzarr_store_sqlite::connect::Settings::default(),
+        ))
         .unwrap()
         .expect("a store there");
     let versions: Vec<u64> = ledger.iter().map(|r| r.version).collect();

@@ -282,14 +282,22 @@ fn test_fold_digest_writes_every_streams_line_in_the_stores_order() {
     let ran = world.run(&["store", "fold-digest"], Some("jolly-mute-magma"));
     assert_eq!(ran.code, 0, "{}", ran.err);
     let lines = envelopes(&ran.out);
-    assert_eq!(lines.len(), 2, "one line per stream");
+    assert_eq!(lines.len(), 3, "the header, then one line per stream");
     for line in &lines {
         assert_eq!(line["type"], "taskloom.cli.v1.FoldDigest");
         assert_eq!(line["error"], serde_json::Value::Null);
     }
-    assert_eq!(lines[0]["value"]["state"]["externalId"], "one");
-    assert_eq!(lines[1]["value"]["state"]["externalId"], "two");
-    assert_eq!(lines[1]["value"]["head"], "2");
+    assert_eq!(
+        lines[0]["value"]["header"]["format"],
+        angzarr_store_transfer::DIGEST_FORMAT
+    );
+    assert_eq!(
+        lines[0]["value"]["header"]["schema_version"],
+        angzarr_store_transfer::SCHEMA_VERSION
+    );
+    assert_eq!(lines[1]["value"]["state"]["externalId"], "one");
+    assert_eq!(lines[2]["value"]["state"]["externalId"], "two");
+    assert_eq!(lines[2]["value"]["head"], "2");
     assert_eq!(ran.err, "");
     assert_eq!(world.tasks.pins, [Some("jolly-mute-magma".to_string())]);
 }
@@ -301,7 +309,11 @@ fn test_fold_digest_in_text_is_a_human_line_a_stream() {
     assert_eq!(ran.code, 0, "{}", ran.err);
     assert_eq!(
         ran.out,
-        "tasks/AQEBAQEBAQEBAQEBAQEBAQ== head 1, with state\n"
+        format!(
+            "header: {} v{}\ntasks/AQEBAQEBAQEBAQEBAQEBAQ== head 1, with state\n",
+            angzarr_store_transfer::DIGEST_FORMAT,
+            angzarr_store_transfer::SCHEMA_VERSION
+        )
     );
     assert_eq!(ran.err, "");
 }
@@ -331,12 +343,13 @@ fn test_a_digest_that_fails_says_why_and_writes_nothing() {
 fn test_fold_digest_orders_the_streams_as_the_store_does_whichever_aggregate_folded_them() {
     let mut world = World::new();
     let mut schema = folded(9, "schema");
-    schema.cover.domain = "schema".to_string();
+    schema.cover.aggregate = "schema".to_string();
     world.tasks.folded = Ok(vec![folded(2, "task-2"), folded(1, "task-1"), schema]);
     let ran = world.run(&["store", "fold-digest"], None);
     assert_eq!(ran.code, 0, "{}", ran.err);
     let ids: Vec<String> = envelopes(&ran.out)
         .iter()
+        .skip(1)
         .map(|v| {
             v["value"]["state"]["externalId"]
                 .as_str()

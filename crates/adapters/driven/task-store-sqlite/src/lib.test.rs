@@ -8,9 +8,12 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use angzarr_embedded::angzarr_store_sqlite::connect::{self, Settings};
 use angzarr_embedded::angzarr_store_sqlite::{SqlError, SqliteStore};
 use angzarr_ports::angzarr_proto::v1::event_meta::Causation;
-use angzarr_ports::angzarr_proto::v1::{event_page, CommandCause, EventMeta, EventPage, Uuid};
+use angzarr_ports::angzarr_proto::v1::{
+    event_page, CommandCause, EventMeta, EventPage, Sequence, Uuid,
+};
 #[cfg(feature = "purge")]
 use angzarr_ports::tombstone;
 use angzarr_ports::{Cause, EventStore, StoreError, StreamRef, Watch, Write};
@@ -129,6 +132,7 @@ fn event(sequence: u64, command: u8) -> EventPage {
         meta: Some(EventMeta {
             causation: Some(Causation::Command(CommandCause {
                 command_id: Some(id.clone()),
+                provenance: None,
             })),
             correlation_id: Some(id),
             recorded_at: Some(Timestamp {
@@ -137,8 +141,15 @@ fn event(sequence: u64, command: u8) -> EventPage {
             }),
             rules_version: "markup-1".to_string(),
         }),
-        sequence,
+        sequence: Some(Sequence::at(sequence)),
     }
+}
+
+/// The store at `real`, opened to write as the stores open it.
+async fn open(real: &Path) -> Result<SqliteStore, StoreError> {
+    Ok(SqliteStore::over(
+        connect::to_write(real, &Settings::default()).await?,
+    ))
 }
 
 /// `pages` appended to `stream` at `expected`, through `store`.
@@ -164,7 +175,7 @@ fn written(home: &Home, path: &Path) {
     home.mkdir(path.parent().unwrap());
     let real = home.real(path);
     block_on(async {
-        let store = SqliteStore::open(&real).await.unwrap();
+        let store = open(&real).await.unwrap();
         append(&store, stream(1), 0, &[event(0, 1), event(1, 2)]).await;
         store.close().await.unwrap();
     });
@@ -251,7 +262,7 @@ fn test_a_fresh_store_is_created_where_the_path_policy_puts_it_and_migrated() {
     let os = Os::new(os::host(), Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
     assert!(os.exists(&real).unwrap(), "under the filesystem's root");
     // Migrated: a read-only open refuses a store with a migration pending.
-    let read = block_on(SqliteStore::open_existing(&real)).unwrap();
+    let read = block_on(super::open_existing(&real)).unwrap();
     assert!(read.is_some(), "every migration applied");
 }
 
@@ -399,7 +410,7 @@ fn test_closed_stores_leave_the_file_whole_when_the_close_returns() {
         Vec::<&str>::new(),
         "no log or index left the moment the close returns"
     );
-    let reopened = block_on(SqliteStore::open_existing(&home.real(&project.store)))
+    let reopened = block_on(super::open_existing(&home.real(&project.store)))
         .unwrap()
         .expect("the file");
     assert_eq!(
@@ -497,7 +508,7 @@ const PREDATES: &str = code!("predates-embedded");
 /// A store as taskloom wrote one before angzarr-embedded: annals-store-
 /// sql's (rev ed00923), holding one task stream of two events under
 /// annals' rules (`v1`), its only migration annals' first. Frozen from what
-/// annals-store-sql wrote (`SqliteStore::open`, then an append of
+/// annals-store-sql wrote (`connect::to_write`, then an append of
 /// `lib.test.rs`'s `event(0, 1)` and `event(1, 2)` to a `tasks` stream
 /// rooted at `[1; 16]`, closed so the file holds everything), so the test
 /// needs no annals once the store leaves it.
@@ -562,7 +573,7 @@ fn written_tasks(home: &Home, path: &Path) {
     home.mkdir(path.parent().unwrap());
     let real = home.real(path);
     block_on(async {
-        let store = SqliteStore::open(&real).await.unwrap();
+        let store = open(&real).await.unwrap();
         let mut page = event(0, 1);
         page.body = Some(event_page::Body::Event(task_added("dire-shore")));
         append(&store, stream(1), 0, &[page]).await;
@@ -612,7 +623,10 @@ fn test_an_export_writes_the_database_whole_and_leaves_it_as_it_was() {
         .collect();
     assert_eq!(lines.len(), 3, "header, the page, end");
     let header = &lines[0]["header"];
-    assert_eq!(header["generation"], angzarr_store_transfer::GENERATION);
+    assert_eq!(
+        header["schema_version"],
+        angzarr_store_transfer::SCHEMA_VERSION
+    );
     assert_eq!(header["store"], "angzarr-store-sqlite");
     assert_eq!(header["ledger"], serde_json::json!(build_versions()));
     let payload = &lines[1]["page"]["page"]["event"];
@@ -778,7 +792,7 @@ fn test_purge_leaves_a_tombstone_keeps_the_stream_listed_and_no_position_on_it()
         let slice = store.read(stream(1), 0, None).await.unwrap();
         assert_eq!(slice.next_sequence, 3, "sequences do not restart");
         assert!(
-            matches!(slice.pages.as_slice(), [page] if page.sequence == 2 && tombstone::is(page)),
+            matches!(slice.pages.as_slice(), [page] if page.plain_sequence() == 2 && tombstone::is(page)),
             "only the tombstone is left: {:?}",
             slice.pages
         );
@@ -961,7 +975,7 @@ fn test_a_check_that_cannot_run_fails_with_the_stores_error_the_drivers_text_as_
     });
     let cause = cause.unwrap_or_else(|| panic!("the store's cause: {failed}"));
     // As SQLite's read-only open fails it, here and now.
-    let direct = block_on(SqliteStore::open_existing(&home.real(&path)))
+    let direct = block_on(super::open_existing(&home.real(&path)))
         .map(|found| found.is_some())
         .unwrap_err();
     let direct = keyed(&direct, cause.code()).expect("the same cause");
@@ -1247,8 +1261,8 @@ fn backups(home: &Home, path: &Path) -> Vec<PathBuf> {
 /// How many task streams `store` holds.
 async fn tasks(store: &SqliteStore) -> usize {
     use angzarr_ports::ListStreams;
-    let covers = store.list_streams().await.unwrap();
-    covers.iter().filter(|c| c.domain == "tasks").count()
+    let covers = store.list_streams(None).await.unwrap();
+    covers.iter().filter(|c| c.aggregate == "tasks").count()
 }
 
 /// The versions of the build's own migration set, in order.
@@ -1262,7 +1276,7 @@ fn build_versions() -> Vec<u64> {
 /// The versions of the ledger of the store at `path` on disk, read
 /// without opening it.
 fn ledger(home: &Home, path: &Path) -> Vec<u64> {
-    block_on(SqliteStore::ledger_at(&home.real(path)))
+    block_on(connect::ledger_at(&home.real(path), &Settings::default()))
         .unwrap()
         .expect("a store there")
         .iter()
@@ -1482,7 +1496,11 @@ fn sql(real: &Path, sql: &str) {
 
 /// The wire stamp of the store at `path`, read without opening it.
 fn stamp(home: &Home, path: &Path) -> Option<angzarr_ports::WireStamp> {
-    block_on(SqliteStore::wire_stamp_at(&home.real(path))).unwrap()
+    block_on(connect::wire_stamp_at(
+        &home.real(path),
+        &Settings::default(),
+    ))
+    .unwrap()
 }
 
 #[test]
@@ -1551,7 +1569,7 @@ fn test_a_legacy_wire_store_is_backed_up_whole_before_its_schema_migrates() {
 fn test_a_legacy_wire_store_already_migrated_by_an_earlier_open_reads_too() {
     let home = Home::new();
     let (path, project) = archive(&home, OLD_BEFORE_0005, &[]);
-    block_on(async { SqliteStore::open(&home.real(&path)).await?.close().await }).unwrap();
+    block_on(async { open(&home.real(&path)).await?.close().await }).unwrap();
     let mut stores = home.stores();
     block_on(async {
         let store = stores.open(&project).await.expect("read");
@@ -1699,7 +1717,7 @@ fn test_an_export_of_a_migrated_legacy_wire_store_writes_every_page_in_the_curre
     use ports::StoreExport;
     let home = Home::new();
     let (path, _) = archive(&home, OLD_BEFORE_0005, &[]);
-    block_on(async { SqliteStore::open(&home.real(&path)).await?.close().await }).unwrap();
+    block_on(async { open(&home.real(&path)).await?.close().await }).unwrap();
     let mut out = Vec::new();
     let exported = home
         .stores()
@@ -1778,7 +1796,7 @@ fn test_a_read_that_fails_fails_with_the_read_only_opens_error() {
     let error = block_on(stores.open_existing(&project("jolly-mute-magma", path.clone())))
         .map(|found| found.is_some())
         .unwrap_err();
-    let read_only = block_on(SqliteStore::open_existing(&home.real(&path)))
+    let read_only = block_on(super::open_existing(&home.real(&path)))
         .map(|found| found.is_some())
         .unwrap_err();
     assert_eq!(error.to_string(), read_only.to_string());

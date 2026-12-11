@@ -164,17 +164,17 @@ fn test_a_removal_of_every_rule_still_leaves_the_stream_declared() {
 
 // ------------------------------------------- the aggregate, on the kernel
 //
-// The implementation's own (not among the reviewed red tests): the marked-up
-// aggregate over the rules above, driven through angzarr-embedded's kernel
+// The implementation's own (not among the reviewed red tests): the generated
+// adapter over the rules above, driven through angzarr-embedded's kernel
 // over angzarr-ports' in-memory store, as the binary drives it.
 
 mod on_the_kernel {
 
     use angzarr_embedded::angzarr_ports::memory::MemoryStore;
-    use angzarr_embedded::v1::{command_page, Command, CommandBook, CommandPage, Cover, Uuid};
+    use angzarr_embedded::v1::{CommandBook, Cover, Uuid};
     use angzarr_embedded::{
-        Domain, EventStore, Failure, Handled, Kernel, OnRetryable, Payload, Registry, Sampled,
-        Stream, StreamRef, Timestamp,
+        Aggregate, Answer, CommandBookExt, EventStore, Handled, Kernel, OnRetryable, Payload,
+        Registry, Sampled, Stream, StreamRef, Timestamp,
     };
     use coded_diagnostic::{code, Diagnostic};
 
@@ -189,7 +189,7 @@ mod on_the_kernel {
 
     fn cover() -> Cover {
         Cover {
-            domain: SCHEMA_DOMAIN.to_string(),
+            aggregate: SCHEMA_DOMAIN.to_string(),
             root: Some(schema_root()),
             edition: None,
         }
@@ -204,9 +204,7 @@ mod on_the_kernel {
     impl Schema {
         fn new() -> Schema {
             let mut registry = Registry::new();
-            registry
-                .aggregate::<SchemaAggregate>(SchemaAggregate::default)
-                .unwrap();
+            crate::register_schema(&mut registry, crate::schema::DefaultSchema::default).unwrap();
             Schema {
                 store: MemoryStore::new(),
                 registry,
@@ -216,16 +214,7 @@ mod on_the_kernel {
 
         fn run(&mut self, declare: Declare) -> Result<Vec<SchemaEvent>, String> {
             self.id += 1;
-            let book = CommandBook {
-                cover: Some(cover()),
-                page: Some(CommandPage {
-                    body: Some(command_page::Body::Command(Command {
-                        payload: Some(SchemaCommand::from(declare).to_any()),
-                        handling: None,
-                    })),
-                    ..CommandPage::default()
-                }),
-            };
+            let book = CommandBook::command(cover(), SchemaCommand::from(declare).to_any());
             let sampled = Sampled {
                 now: Timestamp {
                     seconds: 100,
@@ -242,7 +231,7 @@ mod on_the_kernel {
                     .handle::<SchemaAggregate, _>(&self.store, book, &sampled),
             );
             match handled {
-                Ok(Handled::Applied(recorded)) => Ok(recorded
+                Ok(Answer::Accepted(Handled::Applied(recorded))) => Ok(recorded
                     .books()
                     .iter()
                     .flat_map(|book| &book.pages)
@@ -254,8 +243,8 @@ mod on_the_kernel {
                         .unwrap()
                     })
                     .collect()),
-                Ok(Handled::Duplicate(..)) => panic!("a fresh command id"),
-                Err(Failure::Rejected(rejected)) => Err(rejected
+                Ok(Answer::Accepted(Handled::Duplicate(..))) => panic!("a fresh command id"),
+                Ok(Answer::Refused(rejected)) => Err(rejected
                     .rejection::<angzarr_embedded::markup::TypedRefusal>()
                     .and_then(|refusal| crate::schema::SchemaRejection::try_from(refusal).ok())
                     .map_or_else(
@@ -280,7 +269,7 @@ mod on_the_kernel {
 
     #[test]
     fn test_the_aggregate_is_the_schema_domain() {
-        assert_eq!(<SchemaAggregate as Domain>::NAME, SCHEMA_DOMAIN);
+        assert_eq!(<SchemaAggregate as Aggregate>::NAME, SCHEMA_DOMAIN);
     }
 
     #[test]

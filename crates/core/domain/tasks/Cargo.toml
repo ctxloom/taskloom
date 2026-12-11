@@ -11,7 +11,6 @@ publish.workspace = true
 # The task aggregate on angzarr-embedded's markup (`TaskAggregate`).
 angzarr-embedded.workspace = true
 coded-diagnostic.workspace = true
-angzarr-embedded-macros.workspace = true
 # The generated domain layer names prost::Name and the wire types.
 prost.workspace = true
 tagma-core.workspace = true

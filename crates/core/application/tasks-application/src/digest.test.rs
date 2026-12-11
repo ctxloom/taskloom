@@ -100,7 +100,7 @@ fn test_the_digest_of_a_known_sequence_is_its_domains_and_heads() {
     let digest = ready(service.fold_digest(None)).unwrap();
     let shape: Vec<(String, u64)> = digest
         .iter()
-        .map(|f| (f.cover.domain.clone(), f.head))
+        .map(|f| (f.cover.aggregate.clone(), f.head))
         .collect();
     assert_eq!(
         shape,

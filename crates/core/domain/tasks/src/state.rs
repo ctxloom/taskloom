@@ -4,7 +4,7 @@ use angzarr_embedded::{Timestamp, WireError};
 
 use crate::{Note, Tag};
 
-/// The tasks domain's name: every task stream's `Cover.domain`.
+/// The tasks aggregate's name: every task stream's `Cover.aggregate`.
 pub const TASK_DOMAIN: &str = "tasks";
 
 /// The task, folded from its events. Derived values (whether the status is

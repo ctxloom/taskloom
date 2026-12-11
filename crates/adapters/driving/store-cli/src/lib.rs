@@ -215,8 +215,10 @@ impl View for Record {
     const TYPE: &'static str = "taskloom.cli.v1.StoreRecord";
 }
 
-/// One line of the digest: a stream's cover, head and state as the
-/// envelope's value; in text, its place and its head.
+/// One line of the digest, the transfer's as the envelope's value: its
+/// header (what it is and its version), then each stream's cover, head
+/// and state; in text, the header's format and version, then each
+/// stream's place and head.
 struct StreamDigest(Value);
 
 impl Render for StreamDigest {
@@ -225,6 +227,14 @@ impl Render for StreamDigest {
     }
 
     fn text(&self, out: &mut dyn Write) -> io::Result<()> {
+        if let Some(header) = self.0.get("header") {
+            return writeln!(
+                out,
+                "header: {} v{}",
+                header["format"].as_str().unwrap_or("?"),
+                count(&header["schema_version"])
+            );
+        }
         let state = if self.0.get("state").is_some() {
             ", with state"
         } else {
@@ -243,12 +253,12 @@ impl View for StreamDigest {
     const TYPE: &'static str = "taskloom.cli.v1.FoldDigest";
 }
 
-/// A stream as `domain/root` (the root as the transfer writes it).
+/// A stream as `aggregate/root` (the root as the transfer writes it).
 fn stream_words(cover: &Value) -> String {
     let word = |v: &Value| v.as_str().unwrap_or("?").to_string();
     format!(
         "{}/{}",
-        word(&cover["domain"]),
+        word(&cover["aggregate"]),
         word(&cover["root"]["value"])
     )
 }
@@ -269,10 +279,9 @@ fn record_words(record: &Value) -> String {
     };
     match kind.as_str() {
         "header" => format!(
-            "header: {} v{}, generation {}, store {}",
+            "header: {} v{}, store {}",
             body["format"].as_str().unwrap_or("?"),
-            count(&body["formatVersion"]),
-            body["generation"].as_str().unwrap_or("?"),
+            count(&body["schema_version"]),
             body["store"].as_str().unwrap_or("?"),
         ),
         "page" => {
@@ -293,11 +302,11 @@ fn record_words(record: &Value) -> String {
     }
 }
 
-/// A stream's place in the store's order: its domain, its edition (main,
+/// A stream's place in the store's order: its aggregate, its edition (main,
 /// none, first), its root's bytes.
 fn stream_order(cover: &Cover) -> (&str, Option<&str>, &[u8]) {
     let root = cover.root.as_ref().map_or(&[][..], |r| &r.value[..]);
-    (&cover.domain, cover.edition.as_deref(), root)
+    (&cover.aggregate, cover.edition.as_deref(), root)
 }
 
 /// A fold, as the digest writes it.

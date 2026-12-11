@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use angzarr_embedded::angzarr_store_sqlite::connect::{self, Settings};
 use angzarr_embedded::angzarr_store_sqlite::SqliteStore;
 use angzarr_embedded::testing::{At, FaultyStore};
 use angzarr_ports::StoreError;
@@ -41,7 +42,8 @@ impl TaskStores for Stores {
         project: &Project,
     ) -> Result<Option<&FaultyStore<SqliteStore>>, StoreError> {
         if self.held.is_none() {
-            let Some(store) = SqliteStore::open_existing(&project.store).await? else {
+            let read = connect::to_read(&project.store, &Settings::default()).await?;
+            let Some(store) = read.map(SqliteStore::over) else {
                 return Ok(None);
             };
             let store = FaultyStore::new(store);

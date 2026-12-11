@@ -47,8 +47,22 @@ fn lines(text: &str) -> Vec<Value> {
     lines_of(text, STORE_RECORD)
 }
 
+/// A digest's streams: its first line is its header (what it is and its
+/// version), each line after it a stream.
 fn digest_lines(text: &str) -> Vec<Value> {
-    lines_of(text, FOLD_DIGEST)
+    let mut lines = lines_of(text, FOLD_DIGEST);
+    let header = lines.remove(0);
+    assert_eq!(
+        header["header"]["format"],
+        angzarr_store_transfer::DIGEST_FORMAT,
+        "{header}"
+    );
+    assert_eq!(
+        header["header"]["schema_version"],
+        angzarr_store_transfer::SCHEMA_VERSION,
+        "{header}"
+    );
+    lines
 }
 
 #[test]
@@ -61,7 +75,10 @@ fn test_store_export_writes_the_projects_database_as_jsonl_and_leaves_it_as_it_w
     let records = lines(&ran.stdout);
     let header = &records[0]["header"];
     assert_eq!(header["format"], "angzarr-store-jsonl");
-    assert_eq!(header["generation"], angzarr_store_transfer::GENERATION);
+    assert_eq!(
+        header["schema_version"],
+        angzarr_store_transfer::SCHEMA_VERSION
+    );
     assert_eq!(header["store"], "angzarr-store-sqlite");
     assert_eq!(
         header["ledger"],
@@ -195,7 +212,10 @@ fn test_a_store_export_reads_back_through_the_transfers_own_records() {
         panic!("a header first: {records:?}");
     };
     assert_eq!(header.format, angzarr_store_transfer::FORMAT);
-    assert_eq!(header.generation, angzarr_store_transfer::GENERATION);
+    assert_eq!(
+        header.schema_version,
+        angzarr_store_transfer::SCHEMA_VERSION
+    );
     let Some(Record::End(end)) = records.last() else {
         panic!("an end last: {records:?}");
     };
@@ -297,8 +317,20 @@ fn test_store_fold_digest_in_text_is_a_human_line_a_stream_and_not_json() {
     assert!(ran.ok, "{}", ran.said());
     assert_eq!(ran.stderr, "");
     let lines: Vec<&str> = ran.stdout.lines().collect();
-    assert!(!lines.is_empty());
-    for line in &lines {
+    assert_eq!(
+        lines.first().copied(),
+        Some(
+            format!(
+                "header: {} v{}",
+                angzarr_store_transfer::DIGEST_FORMAT,
+                angzarr_store_transfer::SCHEMA_VERSION
+            )
+            .as_str()
+        ),
+        "the header first"
+    );
+    assert!(lines.len() > 1, "a line a stream after the header");
+    for line in &lines[1..] {
         assert!(
             serde_json::from_str::<Value>(line).is_err(),
             "a JSON line under text: {line}"

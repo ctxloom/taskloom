@@ -72,7 +72,7 @@ fn command_ids(service: &mut Fake, harp: &str) -> Vec<angzarr_embedded::v1::Uuid
         .iter()
         .filter_map(|p| match p.meta.as_ref()?.causation.as_ref()? {
             Causation::Command(cause) => cause.command_id.clone(),
-            Causation::Fact(_) => None,
+            Causation::Fact(_) | Causation::Event(_) => None,
         })
         .collect()
 }
@@ -907,14 +907,15 @@ fn test_a_tag_that_keeps_losing_its_write_gives_up_and_persists_nothing() {
         .fail([Fault::Conflict, Fault::Conflict]);
     let error = ready(service.tag(change("swift-amber", &["x"], &[]))).unwrap_err();
     // The kernel answers a command whose retries are spent as its own
-    // cap-exhausted failure, which the use case reports as a failure.
+    // cap-exhausted error, a retryable one (the store may settle); the use
+    // case reports it as given up, a failure.
     let spent = angzarr_embedded::KernelError::RetryCapExhausted {
         stream: angzarr_embedded::v1::Cover::default(),
         attempts: 2,
         cap: 2,
     };
     assert!(
-        matches!(&error, AppError::Failed(report) if report.code() == spent.code()),
+        matches!(&error, AppError::GaveUp { attempts: 2, error } if error.code() == spent.code()),
         "{error:?}"
     );
     assert_eq!(exit_code::ExitClass::exit(&error), exit_code::Exit::FAILED);
@@ -1736,11 +1737,25 @@ fn broken_policy() -> angzarr_embedded::angzarr_router::policy::PolicyDispatch {
     angzarr_embedded::angzarr_router::policy::PolicyDispatch::new(
         "tasks-broken",
         tasks::TASK_DOMAIN,
-        tasks::TASK_DOMAIN,
     )
-    .on_event("ctxloom.tasks.v1.TaskAdded", |_, _| {
+    .on_event(tasks::TASK_DOMAIN, "ctxloom.tasks.v1.TaskAdded", |_, _| {
         Err(angzarr_embedded::angzarr_router::error::CodedError::bug("toy-broken", []).into())
     })
+}
+
+/// [`broken_policy`]'s descriptor, as a generated one would declare it:
+/// from the tasks aggregate to itself, sending nothing.
+fn broken_policy_descriptor() -> angzarr_embedded::v1::ComponentDescriptor {
+    use angzarr_embedded::v1::{component_descriptor, ComponentDescriptor, PolicyDescriptor};
+    ComponentDescriptor {
+        name: "tasks-broken".to_string(),
+        rules_version: "test".to_string(),
+        kind: Some(component_descriptor::Kind::Policy(PolicyDescriptor {
+            input_aggregates: vec![tasks::TASK_DOMAIN.to_string()],
+            output_aggregate: tasks::TASK_DOMAIN.to_string(),
+            sends: Vec::new(),
+        })),
+    }
 }
 
 // The letters a write returns are the kernel's own answer: a policy step
@@ -1749,7 +1764,10 @@ fn broken_policy() -> angzarr_embedded::angzarr_router::policy::PolicyDispatch {
 #[test]
 fn test_a_writes_dead_letters_are_the_kernels_answer_and_the_stores() {
     let mut service = service(&["swift-amber"]);
-    service.registry.policy_dispatch(broken_policy()).unwrap();
+    service
+        .registry
+        .described_policy(broken_policy_descriptor(), broken_policy())
+        .unwrap();
     let error = add(&mut service, new_task("Ship it")).unwrap_err();
     let letters = error.dead_letters();
     assert_eq!(letters.len(), 1, "{error:?}");
@@ -2036,8 +2054,8 @@ fn test_a_blank_request_id_is_refused_before_anything_is_read() {
 
 /// Another process seeding `store`'s schema stream with `tags` alone.
 fn seeded_meanwhile(store: &angzarr_embedded::angzarr_ports::memory::MemoryStore, tags: &[&str]) {
-    use angzarr_embedded::v1::{command_page, Command, CommandBook, CommandPage, Cover};
-    use angzarr_embedded::{Kernel, Sampled};
+    use angzarr_embedded::v1::{CommandBook, Cover};
+    use angzarr_embedded::{CommandBookExt, Kernel, Sampled};
     let registry = crate::registry();
     let declare = tasks::schema::Declare {
         add: tags
@@ -2046,20 +2064,12 @@ fn seeded_meanwhile(store: &angzarr_embedded::angzarr_ports::memory::MemoryStore
             .collect(),
         remove: vec![],
     };
-    let book = CommandBook {
-        cover: Some(Cover {
-            domain: tasks::schema::SCHEMA_DOMAIN.to_string(),
-            root: Some(tasks::schema::schema_root()),
-            edition: None,
-        }),
-        page: Some(CommandPage {
-            body: Some(command_page::Body::Command(Command {
-                payload: Some(tasks::schema::SchemaCommand::from(declare).to_any()),
-                handling: None,
-            })),
-            ..CommandPage::default()
-        }),
+    let cover = Cover {
+        aggregate: tasks::schema::SCHEMA_DOMAIN.to_string(),
+        root: Some(tasks::schema::schema_root()),
+        edition: None,
     };
+    let book = CommandBook::command(cover, tasks::schema::SchemaCommand::from(declare).to_any());
     let sampled = Sampled {
         now: ports::Timestamp {
             seconds: 1_700_000_000,
@@ -2072,13 +2082,15 @@ fn seeded_meanwhile(store: &angzarr_embedded::angzarr_ports::memory::MemoryStore
             .on_retryable(kernel_runner::KERNEL_RETRY)
             .handle::<tasks::schema::SchemaAggregate, _>(store, book, &sampled),
     )
-    .unwrap_or_else(|failure| panic!("{failure:?}"));
+    .unwrap_or_else(|failure| panic!("{failure:?}"))
+    .accepted()
+    .expect("the seed accepted");
 }
 
 /// The events on `service`'s store's schema stream.
 fn schema_events(service: &mut Fake) -> usize {
     let cover = angzarr_embedded::v1::Cover {
-        domain: tasks::schema::SCHEMA_DOMAIN.to_string(),
+        aggregate: tasks::schema::SCHEMA_DOMAIN.to_string(),
         root: Some(tasks::schema::schema_root()),
         edition: None,
     };

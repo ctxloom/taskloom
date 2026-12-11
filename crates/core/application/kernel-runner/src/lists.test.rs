@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
 use angzarr_embedded::angzarr_ports::memory::MemoryStore;
+use angzarr_embedded::angzarr_router::cpb::{ProjectRequest, ProjectResponse};
 use angzarr_embedded::angzarr_router::error::CodedError;
-use angzarr_embedded::angzarr_router::hpb::{ProjectRequest, ProjectResponse};
 use angzarr_embedded::testing::block_on_ready as ready;
 use angzarr_embedded::v1::{CommandBook, Cover, Uuid};
 use angzarr_embedded::{
@@ -56,7 +56,7 @@ impl ProjectorHandler for Recorder {
             }
         }
         let root = root(events.cover.as_ref());
-        let first = events.pages.first().map_or(0, |page| page.sequence);
+        let first = events.pages.first().map_or(0, |page| page.plain_sequence());
         self.books
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -81,9 +81,7 @@ fn failing_once() -> CatchUp<Recorder> {
 
 fn registry() -> Registry {
     let mut registry = Registry::new();
-    registry
-        .aggregate::<TaskAggregate>(TaskAggregate::default)
-        .unwrap();
+    tasks::register_task(&mut registry, tasks::DefaultTask::default).unwrap();
     registry
 }
 

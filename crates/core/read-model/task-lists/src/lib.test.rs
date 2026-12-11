@@ -6,9 +6,9 @@
 
 use angzarr_embedded::angzarr_ports::memory::MemoryStore;
 use angzarr_embedded::testing::FaultyStore;
-use angzarr_embedded::v1::{command_page, Command, CommandBook, CommandPage, Cover, Uuid};
+use angzarr_embedded::v1::{CommandBook, Cover, Sequence, Uuid};
 use angzarr_embedded::{
-    ids, Any, CatchUp, Kernel, OnRetryable, Payload, Registry, Sampled, Timestamp,
+    ids, Any, CatchUp, CommandBookExt, Kernel, OnRetryable, Payload, Registry, Sampled, Timestamp,
 };
 #[cfg(feature = "purge")]
 use angzarr_embedded::{EventStore, Purge, StreamRef};
@@ -35,9 +35,7 @@ struct Project {
 impl Project {
     fn new() -> Project {
         let mut registry = Registry::new();
-        registry
-            .aggregate::<TaskAggregate>(TaskAggregate::default)
-            .unwrap();
+        tasks::register_task(&mut registry, tasks::DefaultTask::default).unwrap();
         Project {
             store: MemoryStore::new(),
             registry,
@@ -97,23 +95,14 @@ impl Project {
 
 fn cover(harp: &str) -> Cover {
     Cover {
-        domain: tasks::TASK_DOMAIN.to_string(),
+        aggregate: tasks::TASK_DOMAIN.to_string(),
         root: Some(ids::compute_root(tasks::TASK_DOMAIN, harp).unwrap()),
         edition: None,
     }
 }
 
 fn book(harp: &str, payload: Any) -> CommandBook {
-    CommandBook {
-        cover: Some(cover(harp)),
-        page: Some(CommandPage {
-            body: Some(command_page::Body::Command(Command {
-                payload: Some(payload),
-                handling: None,
-            })),
-            ..CommandPage::default()
-        }),
-    }
+    CommandBook::command(cover(harp), payload)
 }
 
 fn add(harp: &str, text: &str) -> AddTask {
@@ -489,11 +478,11 @@ fn test_a_stream_closed_and_written_again_read_by_another_process_is_the_new_tas
 /// the stream, its length, and the list's name.
 #[test]
 fn test_the_list_answers_each_book_with_its_projection() {
-    use angzarr_embedded::angzarr_router::hpb::ProjectRequest;
+    use angzarr_embedded::angzarr_router::cpb::ProjectRequest;
     use angzarr_embedded::ProjectorHandler;
     let book = angzarr_embedded::v1::EventBook {
         cover: Some(cover(FIRST)),
-        next_sequence: 0,
+        next_sequence: Some(Sequence::at(0)),
         ..angzarr_embedded::v1::EventBook::default()
     };
     let request = ProjectRequest { events: Some(book) };
@@ -506,22 +495,21 @@ fn test_the_list_answers_each_book_with_its_projection() {
 /// the type it could not read; the list keeps nothing of it.
 #[test]
 fn test_an_unreadable_event_is_the_lists_bug_naming_its_type() {
-    use angzarr_embedded::angzarr_router::hpb::ProjectRequest;
+    use angzarr_embedded::angzarr_router::cpb::ProjectRequest;
     use angzarr_embedded::ProjectorHandler;
     let unknown = "/toy.v9.Unknown";
     let book = angzarr_embedded::v1::EventBook {
         cover: Some(cover(FIRST)),
         pages: vec![angzarr_embedded::v1::EventPage {
-            sequence: 0,
+            sequence: Some(Sequence::at(0)),
             body: Some(angzarr_embedded::v1::event_page::Body::Event(Any {
                 type_url: unknown.to_string(),
                 value: Vec::new(),
             })),
             meta: None,
         }],
-        next_sequence: 1,
-        snapshot: None,
-        notices: Vec::new(),
+        next_sequence: Some(Sequence::at(1)),
+        ..angzarr_embedded::v1::EventBook::default()
     };
     let list = TaskLists::default();
     let error = ready(list.dispatch(&ProjectRequest { events: Some(book) })).unwrap_err();

@@ -375,10 +375,10 @@ pub(crate) fn instant_of(
 const PAGE_ID_PREFIX: &str = "ctxloom-task-import:";
 
 /// The command id the page `sequence` of the task `harp_id` of the project
-/// `source` is imported under: a fact's id (angzarr's `fact_command_id`)
+/// `source` is imported under: a fact's id (angzarr's `external_fact_id`)
 /// whose external id is the page's address.
 pub fn page_command_id(source: &str, harp_id: &str, sequence: usize) -> Uuid {
-    ids::fact_command_id(&format!("{PAGE_ID_PREFIX}{source}:{harp_id}:{sequence}"))
+    ids::external_fact_id(&format!("{PAGE_ID_PREFIX}{source}:{harp_id}:{sequence}"))
 }
 
 /// [`MergeService::merge`] over the ports.

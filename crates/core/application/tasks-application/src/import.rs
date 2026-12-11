@@ -651,11 +651,11 @@ const RECORD_ID_PREFIX: &str = "ctxloom-go-task-log:";
 
 /// The command id a record imports under: a UUIDv5 of its line. A record
 /// is an external fact, and this is the id angzarr gives a fact
-/// (`ids::fact_command_id`) whose external id is the line, prefixed. The
+/// (`ids::external_fact_id`) whose external id is the line, prefixed. The
 /// fold counts a line once, so within a log the line is the record's
 /// identity.
 pub fn record_command_id(raw: &str) -> Uuid {
-    ids::fact_command_id(&format!("{RECORD_ID_PREFIX}{raw}"))
+    ids::external_fact_id(&format!("{RECORD_ID_PREFIX}{raw}"))
 }
 
 /// The key a repair add names a displaced add by: the text hash of its

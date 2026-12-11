@@ -33,6 +33,10 @@ crate = "angzarr-bus"
 allow = ["AGPL-3.0-only WITH AdditionRef-angzarr-runtime-exception"]
 
 [[licenses.exceptions]]
+crate = "angzarr-coordination"
+allow = ["AGPL-3.0-only WITH AdditionRef-angzarr-runtime-exception"]
+
+[[licenses.exceptions]]
 crate = "angzarr-embedded"
 allow = ["AGPL-3.0-only WITH AdditionRef-angzarr-runtime-exception"]
 

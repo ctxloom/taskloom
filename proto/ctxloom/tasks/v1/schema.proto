@@ -16,7 +16,7 @@ import "tagma/v1/tag.proto";
 message SchemaState {
   option (io.angzarr.v1.component) = {
     component_name: "schema"
-    aggregate: {domain: "schema"}
+    aggregate: {aggregate: "schema"}
   };
 
   // Normalized: unique, sorted by their canonical spelling.
@@ -54,12 +54,9 @@ message SchemaRetagged {
 
 // A declare adding and removing nothing.
 message SchemaTagRequired {
-  option (io.angzarr.v1.refusal_status) = REFUSAL_STATUS_INVALID_ARGUMENT;
 }
 
 // A tag outside `tagma.*` and `taskloom.*`: a task's tag, not a rule.
 message SchemaNotConfig {
-  option (io.angzarr.v1.refusal_status) = REFUSAL_STATUS_INVALID_ARGUMENT;
-
   string tag = 1;
 }

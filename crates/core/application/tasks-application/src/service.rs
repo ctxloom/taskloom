@@ -13,8 +13,6 @@ use ports::{
     Clock, CommandIds, Configuration, ConfigurationWriter, Delay, Jitter, Names, ProjectIdentity,
     TaskStores, WatchedStores,
 };
-use tasks::schema::SchemaAggregate;
-use tasks::TaskAggregate;
 
 use crate::add::Adding;
 use crate::change::Changing;
@@ -86,10 +84,7 @@ pub trait TaskService {
 /// store's schema stream's.
 pub fn registry() -> Registry {
     let mut registry = Registry::new();
-    registry
-        .aggregate::<TaskAggregate>(TaskAggregate::default)
-        .and_then(|registry| registry.aggregate::<SchemaAggregate>(SchemaAggregate::default))
-        .expect("the task and schema domains, each once");
+    tasks::register(&mut registry).expect("the task and schema aggregates, each once");
     registry
 }
 

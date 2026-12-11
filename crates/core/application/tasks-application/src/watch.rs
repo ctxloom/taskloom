@@ -21,7 +21,7 @@ use std::future::Future;
 use angzarr_embedded::angzarr_ports::tombstone;
 use angzarr_embedded::v1::event_page::Body;
 use angzarr_embedded::v1::{Cover, EventPage};
-use angzarr_embedded::{Domain, PageContext, Payload, ReadStore, ReadUnit, StreamRef};
+use angzarr_embedded::{Aggregate, PageContext, Payload, ReadStore, ReadUnit, StreamRef};
 use coded_diagnostic::Report;
 use ports::{HeldToken, Project, ProjectIdentity, WatchedStores};
 use tasks::{TaskAggregate, TaskEvent, TASK_DOMAIN};
@@ -259,7 +259,7 @@ impl<I, S: WatchedStores> Watching<'_, I, S> {
                     if !expired {
                         found.push(Found::Expired {
                             stream: key.clone(),
-                            resumed_at: slice.pages[at].sequence + 1,
+                            resumed_at: slice.pages[at].plain_sequence() + 1,
                         });
                     }
                     (TaskAggregate::default(), &slice.pages[at + 1..], 0)
@@ -280,7 +280,7 @@ impl<I, S: WatchedStores> Watching<'_, I, S> {
                 fold(&mut task, &cover, page)?;
                 found.push(Found::Event {
                     stream: key.clone(),
-                    sequence: page.sequence,
+                    sequence: page.plain_sequence(),
                     task: seen(&task),
                 });
             }
@@ -299,11 +299,7 @@ fn fold(task: &mut TaskAggregate, cover: &Cover, page: &EventPage) -> Result<(),
         return Ok(());
     };
     let event = TaskEvent::from_any(&payload).map_err(|e| AppError::Failed(Report::of(&e)))?;
-    let at = PageContext {
-        cover: Some(cover),
-        sequence: page.sequence,
-        meta: page.meta.as_ref(),
-    };
+    let at = PageContext::of(Some(cover), page);
     TaskAggregate::apply(task, &event, &at);
     Ok(())
 }

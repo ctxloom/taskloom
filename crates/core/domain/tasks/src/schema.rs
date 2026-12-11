@@ -13,28 +13,26 @@
 //! a malformed one is recorded, for `taskloom manage schema check` to report.
 //!
 //! The commands and events are generated from
-//! `proto/ctxloom/tasks/v1/schema.proto`; [`SchemaAggregate`] is the
-//! aggregate angzarr-embedded runs, thin handlers over [`declared`] and
-//! [`apply_schema`], as [`crate::TaskAggregate`] is over `lib.rs`'s rules.
+//! `proto/ctxloom/tasks/v1/schema.proto`; [`DefaultSchema`] implements its
+//! generated interface, thin handlers over [`declared`] and
+//! [`apply_schema`], as [`crate::DefaultTask`] is over `lib.rs`'s rules, and
+//! [`SchemaAggregate`] is the generated adapter angzarr-embedded runs.
 
 use std::fmt;
 
-use angzarr_embedded::markup::{Context, Failed, Refuses, Snapshots};
 use angzarr_embedded::v1::Uuid;
 use angzarr_embedded::{ids, WireError};
-use angzarr_embedded_macros::{aggregate, applies, handles_cmd};
 use coded_diagnostic::{code, Arg, Diagnostic};
 
-use crate::refusal::refuse;
-use crate::{normalized, SchemaNotConfig, SchemaTagRequired, Tag};
-pub use crate::{Declare, SchemaRetagged};
+pub use crate::default_schema::DefaultSchema;
+pub use crate::domain::{Declare, SchemaCommand, SchemaEvent, SchemaRetagged};
+use crate::{normalized, Tag};
 
-/// The schema aggregate's commands.
-pub type SchemaCommand = crate::SchemaStateCommand;
-/// The schema aggregate's events.
-pub type SchemaEvent = crate::SchemaStateEvent;
+/// The schema aggregate as angzarr-embedded runs it: the generated adapter
+/// over [`DefaultSchema`].
+pub type SchemaAggregate = crate::adapters::Schema;
 
-/// The schema stream's domain: its `Cover.domain`. Not [`crate::TASK_DOMAIN`],
+/// The schema stream's aggregate: its `Cover.aggregate`. Not [`crate::TASK_DOMAIN`],
 /// so a task list, which projects the tasks domain, never lists it.
 pub const SCHEMA_DOMAIN: &str = "schema";
 
@@ -175,57 +173,6 @@ impl TryFrom<tasks_proto::v1::SchemaState> for SchemaState {
                 .collect::<Result<Vec<_>, _>>()?,
             declared: value.declared,
         })
-    }
-}
-
-/// The schema aggregate: the store's rules, folded from its stream. No
-/// snapshot: a declare is a person's, so the stream stays short.
-#[derive(Clone, Debug, Default)]
-pub struct SchemaAggregate {
-    schema: SchemaState,
-}
-
-impl SchemaAggregate {
-    /// The folded rules.
-    pub fn state(&self) -> &SchemaState {
-        &self.schema
-    }
-}
-
-/// Names the anchor, and takes no snapshots: the stream is folded whole.
-impl Snapshots for SchemaAggregate {
-    type Anchor = crate::generated::SchemaState;
-}
-
-// The domain is SCHEMA_DOMAIN, spelled as the markup takes it, a literal
-// (`schema.test.rs` holds them to each other).
-#[aggregate(
-    domain = "schema",
-    command = SchemaCommand,
-    event = SchemaEvent
-)]
-impl SchemaAggregate {
-    /// Add and remove schema tags; `None` when the rules do not change.
-    #[handles_cmd(Declare, refuses(SchemaTagRequired, SchemaNotConfig))]
-    fn declare(
-        &self,
-        cmd: Declare,
-        ctx: &Context,
-    ) -> Result<Option<SchemaRetagged>, Failed<Refuses<Self, Declare>>> {
-        let _ = ctx;
-        declared(&self.schema, &cmd).map_err(|rejection| {
-            refuse!(
-                SchemaRejection,
-                rejection,
-                Refuses<Self, Declare>,
-                [TagRequired => SchemaTagRequired, NotConfig{tag} => SchemaNotConfig]
-            )
-        })
-    }
-
-    #[applies(SchemaRetagged)]
-    fn schema_retagged(&mut self, event: SchemaRetagged) {
-        apply_schema(&mut self.schema, &event);
     }
 }
 

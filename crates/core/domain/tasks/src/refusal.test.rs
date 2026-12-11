@@ -1,18 +1,41 @@
 //! A rejection travels as a typed refusal message of the protos, and comes
 //! back as the `TaskRejection` (or `SchemaRejection`) whose code, args and
-//! English a person reads. The mapping is by the refusal's TYPE; the
-//! business status a refusal is refused under is the proto's option, read
-//! from the generated `REFUSAL_STATUS` and nowhere else.
+//! English a person reads. The mapping is by the refusal's TYPE alone: a
+//! refusal is an OK answer, with no status of its own.
 
-use angzarr_embedded::markup::{Refusing, TypedRefusal};
+use angzarr_embedded::markup::{DomainMessage, TypedRefusal};
+use angzarr_embedded::v1::{component_descriptor, ComponentDescriptor};
+use prost::{Message, Name};
 
-use crate::schema::{SchemaAggregate, SchemaRejection};
+use crate::schema::SchemaRejection;
 use crate::{
     AddNote, AddTask, Blank, BlockerRequired, Declare, EditNote, EditText, HarpIdRequired, NoNote,
     NoTask, RemoveNote, RemoveTask, Removed, Retag, SchemaNotConfig, SchemaTagRequired, SetStatus,
-    StatusRequired, StatusReserved, TagRequired, TaskAggregate, TaskExists, TaskRejection,
-    TextRequired, TriggerRequired, TriggerWithStatus, Unresolved,
+    StatusRequired, StatusReserved, TagRequired, TaskExists, TaskRejection, TextRequired,
+    TriggerRequired, TriggerWithStatus, Unresolved,
 };
+
+/// The refusals command `C` lists, by full name, as the generated
+/// descriptor of the component `name` declares them.
+fn refuses<C: DomainMessage>(name: &str) -> Vec<String>
+where
+    C::Wire: Name,
+{
+    let (_, encoded) = crate::descriptors::DESCRIPTORS
+        .iter()
+        .find(|(component, _)| *component == name)
+        .expect("a descriptor of the component");
+    let descriptor = ComponentDescriptor::decode(*encoded).expect("a descriptor decodes");
+    let Some(component_descriptor::Kind::Aggregate(aggregate)) = descriptor.kind else {
+        panic!("{name} is an aggregate");
+    };
+    aggregate
+        .commands
+        .into_iter()
+        .find(|command| command.type_name == C::Wire::full_name())
+        .map(|command| command.refuses)
+        .expect("the aggregate takes the command")
+}
 
 /// Every task rejection beside the typed refusal it travels as.
 fn every_task_refusal() -> Vec<(TaskRejection, TypedRefusal)> {
@@ -132,10 +155,9 @@ fn test_a_refusal_of_another_domain_or_type_is_no_rejection_of_ours() {
 
 /// Whether the refusals `command` lists include the one `rejection`
 /// travels as.
-fn lists<C>(rejection: &TaskRejection) -> bool
+fn lists<C: DomainMessage>(rejection: &TaskRejection) -> bool
 where
-    TaskAggregate: Refusing<C>,
-    C: angzarr_embedded::markup::DomainMessage,
+    C::Wire: Name,
 {
     let refusal = every_task_refusal()
         .into_iter()
@@ -143,12 +165,9 @@ where
         .map(|(_, refusal)| refusal)
         .expect("a typed refusal for every rejection");
     let travelled = refusal.packed().type_url.clone();
-    <TaskAggregate as Refusing<C>>::REFUSES
+    refuses::<C>("task")
         .iter()
-        .any(|listed| {
-            travelled.ends_with(&format!("/{}", listed.full_name()))
-                || travelled == listed.full_name()
-        })
+        .any(|listed| travelled.ends_with(&format!("/{listed}")) || travelled == *listed)
 }
 
 /// The refusals each command lists are the ones its rules raise: what the
@@ -241,19 +260,20 @@ fn test_each_command_lists_the_refusals_its_rules_raise() {
     assert!(!lists::<AddNote>(&no_note()), "an add names no note");
     assert!(!lists::<RemoveTask>(&TaskRejection::TextRequired));
     assert_eq!(
-        <SchemaAggregate as Refusing<Declare>>::REFUSES.len(),
+        refuses::<Declare>("schema").len(),
         2,
         "a declare lists its two"
     );
 }
 
-/// The status is the proto's alone: no hand-written source of the domain
-/// spells a business status but `refusal.rs`, the one place that reads the
-/// generated constant.
+/// A refusal has no status: no hand-written source of the domain spells
+/// one.
 #[test]
-fn test_no_other_hand_written_source_of_the_domain_names_a_status() {
+fn test_no_hand_written_source_of_the_domain_names_a_status() {
     let sources = [
-        ("aggregate.rs", include_str!("aggregate.rs")),
+        ("default_task.rs", include_str!("default_task.rs")),
+        ("default_schema.rs", include_str!("default_schema.rs")),
+        ("refusal.rs", include_str!("refusal.rs")),
         ("schema.rs", include_str!("schema.rs")),
         ("lib.rs", include_str!("lib.rs")),
         ("rejection.rs", include_str!("rejection.rs")),
@@ -262,7 +282,7 @@ fn test_no_other_hand_written_source_of_the_domain_names_a_status() {
         for forbidden in ["BusinessStatus", "REFUSAL_STATUS", "with_status"] {
             assert!(
                 !source.contains(forbidden),
-                "{name} spells {forbidden}: a status is the proto's option alone"
+                "{name} spells {forbidden}: a refusal has no status"
             );
         }
     }

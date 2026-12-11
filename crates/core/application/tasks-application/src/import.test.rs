@@ -873,7 +873,7 @@ fn test_a_command_id_is_the_lines_and_only_its() {
     assert_ne!(record_command_id("a"), record_command_id("b"));
     assert_ne!(
         record_command_id("a"),
-        angzarr_embedded::ids::fact_command_id("a"),
+        angzarr_embedded::ids::external_fact_id("a"),
         "prefixed, so no other fact's id"
     );
 }
@@ -882,7 +882,7 @@ fn test_a_command_id_is_the_lines_and_only_its() {
 fn test_a_command_id_keeps_the_prefix_imported_stores_already_hold() {
     assert_eq!(
         record_command_id("a"),
-        angzarr_embedded::ids::fact_command_id("ctxloom-go-task-log:a"),
+        angzarr_embedded::ids::external_fact_id("ctxloom-go-task-log:a"),
         "a store imported before the rename finds its records again"
     );
 }

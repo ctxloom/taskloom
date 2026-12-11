@@ -28,11 +28,11 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use angzarr_embedded::angzarr_ports::tombstone;
+use angzarr_embedded::angzarr_router::cpb::{ProjectRequest, ProjectResponse};
 use angzarr_embedded::angzarr_router::error::CodedError;
-use angzarr_embedded::angzarr_router::hpb::{ProjectRequest, ProjectResponse};
 use angzarr_embedded::v1::event_page::Body;
 use angzarr_embedded::v1::{Cover, EventBook};
-use angzarr_embedded::{CatchUp, Domain, PageContext, Payload, PayloadError, ProjectorHandler};
+use angzarr_embedded::{Aggregate, CatchUp, PageContext, Payload, PayloadError, ProjectorHandler};
 use tasks::{RemovalReason, TaskAggregate, TaskEvent, TaskState, TASK_DOMAIN};
 
 /// One list of a project's tasks: every live task (none removed).
@@ -100,11 +100,7 @@ impl TaskList {
             let Some(Body::Event(event)) = page.body.clone() else {
                 continue;
             };
-            let at = PageContext {
-                cover: book.cover.as_ref(),
-                sequence: page.sequence,
-                meta: page.meta.as_ref(),
-            };
+            let at = PageContext::of(book.cover.as_ref(), page);
             TaskAggregate::apply(&mut task, &TaskEvent::from_any(&event)?, &at);
             (pruned, closed) = (is_pruned(&event), false);
         }

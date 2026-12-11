@@ -7,8 +7,8 @@
 //!   the seam says it is on disk ([`Fs::real_path`]), so a re-rooted
 //!   filesystem holds the database (and its write-ahead log) too.
 //! - [`SqliteStores::open`] opens it to write, creating its directory and
-//!   the file ([`SqliteStore::open`]); `open_existing` opens it read-only
-//!   ([`SqliteStore::open_existing`]) and never creates it, finding no
+//!   the file (`connect::to_write`); `open_existing` opens it read-only
+//!   (`connect::to_read`) and never creates it, finding no
 //!   store where there is no file. Each holds the store it opened, for its
 //!   project, until another is asked for; a store held to write serves a
 //!   read. A store given up for another is closed first, and
@@ -32,7 +32,7 @@
 //!   with the wire that wrote it, and a read decodes it as its own version
 //!   and maps it to the current types; page bytes are never rewritten.
 //!   Before anything is opened, a store not yet stamped is surveyed on a
-//!   read-only connection ([`SqliteStore::detect_wire_at`]) and refused,
+//!   read-only connection (`connect::detect_wire_at`) and refused,
 //!   untouched, if the open would refuse it: transient messages of the old
 //!   wire it holds (`WireLegacyTransient`) or rows that fit no wire
 //!   (`WireUnrecognised`). A store stamped with a newer wire than this
@@ -42,7 +42,7 @@
 //!   [`StoreOpenError::PredatesEmbedded`] with its `path` and the
 //!   `backup` to move it to (`state.db.pre-embedded`), and left exactly
 //!   as it was: never migrated in place (the owner's ruling D2). Its
-//!   ledger is read before either open ([`SqliteStore::ledger_at`]), which
+//!   ledger is read before either open (`probe`), which
 //!   migrates nothing.
 //! - Every open to write holds the store's lock, `state.db.lock` beside it,
 //!   SHARED while the store is open, waiting up to 10 s
@@ -94,6 +94,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use angzarr_embedded::angzarr_store_sqlite::connect::{self, Settings};
 use angzarr_embedded::angzarr_store_sqlite::{Integrity, SqlError, SqliteStore};
 use angzarr_ports::{StoreError, Watch};
 use angzarr_store_transfer::{check_ledger, descriptor_pool};
@@ -191,7 +192,7 @@ impl SqliteStores {
         } else {
             None
         };
-        let store = SqliteStore::open(&real).await?;
+        let store = SqliteStore::over(connect::to_write(&real, &Settings::default()).await?);
         let store = private(&*self.fs, path, store).await?;
         Ok(&self.hold(path, true, store, lock).store)
     }
@@ -229,7 +230,7 @@ impl SqliteStores {
         refuse_if_unusable(&*self.fs, &real, path)
             .await
             .map_err(Refused::into_store_error)?;
-        match SqliteStore::open_existing(&real).await? {
+        match open_existing(&real).await? {
             Some(store) => {
                 let store = private(&*self.fs, path, store).await?;
                 Ok(Some(self.hold(path, false, store, None)))
@@ -387,7 +388,7 @@ impl StoreExport for SqliteStores {
 
 /// The database at `path` exported to `out`, and closed; none if there is
 /// none. Its
-/// ledger is read first, without opening it ([`SqliteStore::ledger_at`]),
+/// ledger is read first, without opening it (`connect::ledger_at`),
 /// and must be exactly the build's set ([`check_ledger`]), so the open
 /// that follows migrates nothing.
 async fn export(
@@ -395,15 +396,13 @@ async fn export(
     descriptors: &[&[u8]],
     out: &mut Vec<u8>,
 ) -> Result<Option<Exported>, Report> {
-    let Some(ledger) = SqliteStore::ledger_at(path).await.map_err(|e| report(&e))? else {
+    let ledger = connect::ledger_at(path, &Settings::default()).await;
+    let Some(ledger) = ledger.map_err(|e| report(&e))? else {
         return Ok(None);
     };
     check_ledger(&SqliteStore::build_migrations(), &ledger).map_err(|e| Report::of(&e))?;
     let pool = descriptor_pool(descriptors).map_err(|e| Report::of(&e))?;
-    let Some(store) = SqliteStore::open_existing(path)
-        .await
-        .map_err(|e| report(&e))?
-    else {
+    let Some(store) = open_existing(path).await.map_err(|e| report(&e))? else {
         return Ok(None);
     };
     let end = angzarr_store_transfer::export(&store, &pool, out)
@@ -416,6 +415,14 @@ async fn export(
     }))
 }
 
+/// The store at `real`, opened read-only (and migrated if need be, as
+/// every open is); `None` if there is no file there.
+async fn open_existing(real: &Path) -> Result<Option<SqliteStore>, StoreError> {
+    Ok(connect::to_read(real, &Settings::default())
+        .await?
+        .map(SqliteStore::over))
+}
+
 /// The database at `path`, checked read-only, and closed; absent if there
 /// is none. A file too damaged to open is damage, not a failure to check.
 async fn check(path: &Path) -> Result<Checked, StoreError> {
@@ -424,7 +431,7 @@ async fn check(path: &Path) -> Result<Checked, StoreError> {
         detail: String::new(),
     }
     .code();
-    let mut store = match SqliteStore::open_existing(path).await {
+    let mut store = match open_existing(path).await {
         Ok(Some(store)) => store,
         Ok(None) => return Ok(Checked::Absent),
         Err(StoreError::Unavailable(cause)) if cause.code == damaged_file => {
@@ -508,7 +515,7 @@ async fn refuse_if_unusable(fs: &dyn Fs, real: &Path, path: &Path) -> Result<(),
 
 /// A store not yet stamped with its wire (one a build before the stamp
 /// wrote, which the open is about to migrate) is surveyed by the shape of
-/// its rows ([`SqliteStore::detect_wire_at`], which writes nothing) and
+/// its rows (`connect::detect_wire_at`, which writes nothing) and
 /// refused with the refusal the open would give, before anything is
 /// migrated or backed up. The survey reads a COPY of the store in a
 /// directory of its own, since a read-only connection to a store in WAL
@@ -520,7 +527,7 @@ async fn refuse_wire(real: &Path) -> Result<(), StoreError> {
     let Ok(copy) = Copy::of(real) else {
         return Ok(());
     };
-    match SqliteStore::detect_wire_at(copy.database()).await {
+    match connect::detect_wire_at(copy.database(), &Settings::default()).await {
         Ok(detected) => detected.refusal.map_or(Ok(()), Err),
         Err(_) => Ok(()),
     }

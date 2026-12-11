@@ -1,7 +1,8 @@
 //! A task on angzarr-embedded, driven through its kernel exactly as the
 //! binary drives it: `Kernel::handle` over angzarr-ports' in-memory
 //! store, which checks, identifies, deduplicates against the store, hands
-//! the command to the marked-up [`TaskAggregate`] through angzarr-router,
+//! the command to the generated adapter [`TaskAggregate`] (over
+//! [`DefaultTask`]) through angzarr-router,
 //! and commits. The task's rules, and the runtime's own: the instant is the context's `recorded_at`, and a
 //! refusal is business-fatal, a key and its args, never English.
 //!
@@ -15,17 +16,24 @@
 use std::collections::BTreeMap;
 
 use angzarr_embedded::angzarr_proto::v1::AngzarrReason;
-use angzarr_embedded::markup::{
-    Context, Emit, Failed, PageContext, Snapshots, TypedRefusal, Unrefusable,
-};
+use std::convert::Infallible;
+
+use angzarr_embedded::markup::TypedRefusal;
 use angzarr_embedded::testing::{Harness, Ready, Samples};
-use angzarr_embedded::v1::{command_page, Command, CommandBook, CommandPage, Cover, Uuid};
+use angzarr_embedded::v1::{CommandBook, Cover, Uuid};
 use angzarr_embedded::{
-    ids, pack, Any, CommandBookExt, CoverExt, Domain, Failure, Handled, Kernel, KernelError,
-    OnRetryable, Payload, Recovery, Registry, Rejected, Sampled, Timestamp,
+    ids, pack, spec_coded, Aggregate, Answer, Any, CommandBookExt, CoverExt, Failure, Handled,
+    Kernel, KernelError, OnRetryable, Payload, Recovery, Registry, Rejected, Sampled, Timestamp,
 };
-use angzarr_embedded_macros::{aggregate, applies, handles_cmd};
 use coded_diagnostic::{code, Arg, Diagnostic};
+
+use super::DefaultTask;
+use crate::domain::{
+    AddNoteEmits, AddNoteRefuses, AddTaskEmits, AddTaskRefuses, Context, EditNoteEmits,
+    EditNoteRefuses, EditTextEmits, EditTextRefuses, Failed, PageContext, RemoveNoteEmits,
+    RemoveNoteRefuses, RemoveTaskEmits, RemoveTaskRefuses, RetagEmits, RetagRefuses,
+    SetStatusEmits, SetStatusRefuses,
+};
 
 use crate::{
     check, AddNote, AddTask, EditNote, EditText, Note, NoteAdded, NoteEdited, NoteRemoved,
@@ -85,9 +93,7 @@ struct Task {
 impl Task {
     fn new() -> Task {
         let mut registry = Registry::new();
-        registry
-            .aggregate::<TaskAggregate>(TaskAggregate::default)
-            .unwrap();
+        crate::register_task(&mut registry, DefaultTask::default).unwrap();
         Task {
             harness: Harness::new(registry, cover()).with_samples(Samples::starting_at(100)),
         }
@@ -103,9 +109,9 @@ impl Task {
     /// Run `command` one second after the last: the events it committed,
     /// or its refusal.
     fn run(&mut self, command: impl Into<TaskCommand>) -> Result<Vec<TaskEvent>, Said> {
-        match self.harness.when(command).result() {
-            Ok(events) => Ok(events),
-            Err(Failure::Rejected(rejected)) => Err(said_of(&rejected)),
+        match self.harness.when(command).handled() {
+            Ok(Answer::Accepted(handled)) => Ok(events(&handled.books())),
+            Ok(Answer::Refused(rejected)) => Err(said_of(&rejected)),
             // The router's refusal of a command not to this stream.
             Err(Failure::Kernel(KernelError::Router(error))) if error.code == not_its_stream() => {
                 Err((error.code.to_string(), error.extras.into_iter().collect()))
@@ -115,7 +121,7 @@ impl Task {
     }
 
     /// Handle `book` through the kernel, one second after the last command.
-    fn try_run(&mut self, book: CommandBook) -> Result<Handled, Box<Failure<Rejected>>> {
+    fn try_run(&mut self, book: CommandBook) -> Result<Answer, Box<Failure<Infallible>>> {
         self.harness.when_book(book).handled().map_err(Box::new)
     }
 
@@ -125,7 +131,7 @@ impl Task {
         &mut self,
         book: CommandBook,
         now: Timestamp,
-    ) -> Result<Handled, Box<Failure<Rejected>>> {
+    ) -> Result<Answer, Box<Failure<Infallible>>> {
         let sampled = Sampled {
             now,
             command_id: Samples::command_id(0),
@@ -184,7 +190,7 @@ fn root() -> Uuid {
 
 fn cover() -> Cover {
     Cover {
-        domain: TASK_DOMAIN.to_string(),
+        aggregate: TASK_DOMAIN.to_string(),
         root: Some(root()),
         edition: None,
     }
@@ -196,16 +202,7 @@ fn at(seconds: i64) -> Timestamp {
 
 /// A client's command to the task's stream, with no ids of its own.
 fn book(payload: Any) -> CommandBook {
-    CommandBook {
-        cover: Some(cover()),
-        page: Some(CommandPage {
-            body: Some(command_page::Body::Command(Command {
-                payload: Some(payload),
-                handling: None,
-            })),
-            ..CommandPage::default()
-        }),
-    }
+    CommandBook::command(cover(), payload)
 }
 
 /// `book`, carrying the client's own command id: what a retry resends.
@@ -300,7 +297,7 @@ fn an_add_on_a_fresh_stream_records_task_added_at_the_sampled_instant() {
             sampled,
         )
         .unwrap_or_else(|failure| panic!("applied, not {failure:?}"));
-    let Handled::Applied(recorded) = handled else {
+    let Answer::Accepted(Handled::Applied(recorded)) = handled else {
         panic!("a fresh command is applied");
     };
     let events = events(recorded.books());
@@ -342,8 +339,8 @@ fn an_add_on_a_stream_with_history_is_refused_task_exists() {
     );
     assert_eq!(
         refusal.code(),
-        AngzarrReason::CommandRefused.as_str_name(),
-        "on the wire a typed refusal; the domain's key is read from its type"
+        "ctxloom.tasks.v1.TaskExists",
+        "on the wire a typed refusal, keyed by its type; the domain's key is read from it"
     );
     assert_eq!(
         refusal
@@ -404,7 +401,7 @@ fn a_trigger_on_a_non_deferred_status_is_refused() {
 
 #[test]
 fn the_aggregate_is_the_tasks_domain() {
-    assert_eq!(<TaskAggregate as Domain>::NAME, TASK_DOMAIN);
+    assert_eq!(<TaskAggregate as Aggregate>::NAME, TASK_DOMAIN);
 }
 
 // ------------------------------------------------------------ usage
@@ -712,7 +709,7 @@ fn test_add_without_a_harp_id_is_refused() {
     });
     let book = CommandBook::command_of(Cover::natural(TASK_DOMAIN, " "), &blank);
     let refused = match task.try_run(book).map_err(|failure| *failure) {
-        Err(Failure::Rejected(rejected)) => said_of(&rejected),
+        Ok(Answer::Refused(rejected)) => said_of(&rejected),
         other => panic!("refused, not {}", other.is_ok()),
     };
     assert_eq!(Err(refused), self::refused(TaskRejection::HarpIdRequired));
@@ -731,8 +728,15 @@ fn test_add_naming_another_harp_than_its_stream_is_refused() {
         Err((
             not_its_stream(),
             [
-                ("domain".to_string(), "tasks".to_string()),
-                ("key".to_string(), "other-harp".to_string())
+                (
+                    "input_type".to_string(),
+                    "ctxloom.tasks.v1.AddTask".to_string()
+                ),
+                ("key".to_string(), "other-harp".to_string()),
+                (
+                    "stream".to_string(),
+                    format!("tasks/{}", ids::compute_root(TASK_DOMAIN, HARP).unwrap())
+                )
             ]
             .into()
         ))
@@ -964,10 +968,10 @@ fn test_a_removal_without_a_reason_is_undecodable_a_bug_not_a_refusal() {
 fn test_a_retried_command_is_answered_with_its_first_events() {
     let mut task = Task::new();
     let first = with_id(book(TaskCommand::from(add("Ship it")).to_any()), 7);
-    let Ok(Handled::Applied(_)) = task.try_run(first.clone()) else {
+    let Ok(Answer::Accepted(Handled::Applied(_))) = task.try_run(first.clone()) else {
         panic!("the first send applies");
     };
-    let Ok(Handled::Duplicate(original, _)) = task.try_run(first) else {
+    let Ok(Answer::Accepted(Handled::Duplicate(original, _))) = task.try_run(first) else {
         panic!("the retry is a duplicate");
     };
     assert_eq!(original.pages.len(), 1);
@@ -1736,12 +1740,13 @@ fn test_check_refuses_what_decide_refuses_of_a_note_command_alone() {
 // events with, so the task decided is the task replayed, for old events
 // and new ones alike.
 
-/// A task aggregate deciding with the task's own handlers and folding with
-/// its own applier, its continuation keeping the task it decided
-/// ([`DECIDED`]): the task as the kernel folds it at decide time.
-#[derive(Clone, Debug, Default)]
+/// An implementation of the task's interface deciding with the task's own
+/// rules and folding with its own appliers, each decision's continuation
+/// keeping the task it decided ([`DECIDED`]): the task as the kernel folds
+/// it at decide time. It takes an add, a status change and a text edit.
+#[derive(Clone, Debug, Default, PartialEq)]
 struct Probe {
-    task: TaskAggregate,
+    task: DefaultTask,
 }
 
 std::thread_local! {
@@ -1750,98 +1755,133 @@ std::thread_local! {
 }
 
 /// Keep `probe`'s task as the decision left it.
-fn keep(probe: &Probe, _: &Context) -> Result<Option<TaskAdded>, Failed<Unrefusable>> {
+fn keep(probe: &Probe) {
     DECIDED.with(|decided| decided.borrow_mut().push(probe.task.state().clone()));
-    Ok(None)
 }
 
-/// The task's applier, as the kernel calls it: `event` and its page.
-fn fold(probe: &mut Probe, event: impl Into<TaskEvent>, page: &PageContext) {
-    <TaskAggregate as Domain>::apply(&mut probe.task, &event.into(), page);
-}
+/// What a probe is sent beyond an add, a status change and a text edit.
+const PROBED: &str = "the probe takes an add, a status change and a text edit";
 
-impl Snapshots for Probe {
-    type Anchor = crate::generated::TaskState;
-}
-
-#[aggregate(domain = "tasks", command = TaskCommand, event = TaskEvent)]
-impl Probe {
-    #[handles_cmd(AddTask, rooted_by = harp_id)]
-    fn add_task(&self, cmd: AddTask, ctx: &Context) -> Result<Emit<Self>, Failed<Unrefusable>> {
-        Ok(Emit::of(
-            self.task
-                .add_task(cmd, ctx)
-                .unwrap_or_else(|_| panic!("the probe's commands are accepted")),
+impl crate::domain::Task for Probe {
+    fn add_task(
+        &self,
+        cmd: &AddTask,
+        ctx: &Context,
+    ) -> Result<AddTaskEmits<Self>, Failed<AddTaskRefuses>> {
+        let added = crate::task_added(self.task.state(), ctx.command.had_prior_events, cmd)
+            .unwrap_or_else(|_| panic!("the probe's commands are accepted"));
+        Ok(
+            AddTaskEmits::from(added).then(|probe: &Probe, _: &Context| {
+                keep(probe);
+                Ok(AddTaskEmits::none())
+            }),
         )
-        .then(keep))
     }
 
-    #[handles_cmd(SetStatus)]
-    fn set_status(&self, cmd: SetStatus, ctx: &Context) -> Result<Emit<Self>, Failed<Unrefusable>> {
-        Ok(Emit::of(
-            self.task
-                .set_status(cmd, ctx)
-                .unwrap_or_else(|_| panic!("the probe's commands are accepted")),
+    fn set_status(
+        &self,
+        cmd: &SetStatus,
+        _ctx: &Context,
+    ) -> Result<SetStatusEmits<Self>, Failed<SetStatusRefuses>> {
+        let changed = crate::status_changed(self.task.state(), cmd)
+            .unwrap_or_else(|_| panic!("the probe's commands are accepted"));
+        Ok(changed.map_or_else(SetStatusEmits::none, Into::into).then(
+            |probe: &Probe, _: &Context| {
+                keep(probe);
+                Ok(SetStatusEmits::none())
+            },
+        ))
+    }
+
+    fn edit_text(
+        &self,
+        cmd: &EditText,
+        _ctx: &Context,
+    ) -> Result<EditTextEmits<Self>, Failed<EditTextRefuses>> {
+        let edited = crate::text_edited(self.task.state(), cmd)
+            .unwrap_or_else(|_| panic!("the probe's commands are accepted"));
+        Ok(
+            EditTextEmits::from(edited).then(|probe: &Probe, _: &Context| {
+                keep(probe);
+                Ok(EditTextEmits::none())
+            }),
         )
-        .then(keep))
     }
 
-    #[handles_cmd(EditText)]
-    fn edit_text(&self, cmd: EditText, ctx: &Context) -> Result<Emit<Self>, Failed<Unrefusable>> {
-        Ok(Emit::of(
-            self.task
-                .edit_text(cmd, ctx)
-                .unwrap_or_else(|_| panic!("the probe's commands are accepted")),
-        )
-        .then(keep))
+    fn retag(&self, _: &Retag, _: &Context) -> Result<RetagEmits<Self>, Failed<RetagRefuses>> {
+        unreachable!("{PROBED}")
     }
 
-    #[applies(TaskAdded)]
-    fn task_added(&mut self, event: TaskAdded, page: &PageContext) {
-        fold(self, event, page);
+    fn remove_task(
+        &self,
+        _: &RemoveTask,
+        _: &Context,
+    ) -> Result<RemoveTaskEmits<Self>, Failed<RemoveTaskRefuses>> {
+        unreachable!("{PROBED}")
     }
 
-    #[applies(StatusChanged)]
-    fn status_changed(&mut self, event: StatusChanged, page: &PageContext) {
-        fold(self, event, page);
+    fn add_note(
+        &self,
+        _: &AddNote,
+        _: &Context,
+    ) -> Result<AddNoteEmits<Self>, Failed<AddNoteRefuses>> {
+        unreachable!("{PROBED}")
     }
 
-    #[applies(TextEdited)]
-    fn text_edited(&mut self, event: TextEdited, page: &PageContext) {
-        fold(self, event, page);
+    fn edit_note(
+        &self,
+        _: &EditNote,
+        _: &Context,
+    ) -> Result<EditNoteEmits<Self>, Failed<EditNoteRefuses>> {
+        unreachable!("{PROBED}")
     }
 
-    #[applies(Retagged)]
-    fn retagged(&mut self, event: Retagged, page: &PageContext) {
-        fold(self, event, page);
+    fn remove_note(
+        &self,
+        _: &RemoveNote,
+        _: &Context,
+    ) -> Result<RemoveNoteEmits<Self>, Failed<RemoveNoteRefuses>> {
+        unreachable!("{PROBED}")
     }
 
-    #[applies(TaskRemoved)]
-    fn task_removed(&mut self, event: TaskRemoved, page: &PageContext) {
-        fold(self, event, page);
+    fn apply_task_added(state: &mut Self, event: &TaskAdded, page: &PageContext<'_>) {
+        DefaultTask::apply_task_added(&mut state.task, event, page);
     }
 
-    #[applies(NoteAdded)]
-    fn note_added(&mut self, event: NoteAdded, page: &PageContext) {
-        fold(self, event, page);
+    fn apply_status_changed(state: &mut Self, event: &StatusChanged, page: &PageContext<'_>) {
+        DefaultTask::apply_status_changed(&mut state.task, event, page);
     }
 
-    #[applies(NoteEdited)]
-    fn note_edited(&mut self, event: NoteEdited, page: &PageContext) {
-        fold(self, event, page);
+    fn apply_text_edited(state: &mut Self, event: &TextEdited, page: &PageContext<'_>) {
+        DefaultTask::apply_text_edited(&mut state.task, event, page);
     }
 
-    #[applies(NoteRemoved)]
-    fn note_removed(&mut self, event: NoteRemoved, page: &PageContext) {
-        fold(self, event, page);
+    fn apply_retagged(state: &mut Self, event: &Retagged, page: &PageContext<'_>) {
+        DefaultTask::apply_retagged(&mut state.task, event, page);
+    }
+
+    fn apply_task_removed(state: &mut Self, event: &TaskRemoved, page: &PageContext<'_>) {
+        DefaultTask::apply_task_removed(&mut state.task, event, page);
+    }
+
+    fn apply_note_added(state: &mut Self, event: &NoteAdded, page: &PageContext<'_>) {
+        DefaultTask::apply_note_added(&mut state.task, event, page);
+    }
+
+    fn apply_note_edited(state: &mut Self, event: &NoteEdited, page: &PageContext<'_>) {
+        DefaultTask::apply_note_edited(&mut state.task, event, page);
+    }
+
+    fn apply_note_removed(state: &mut Self, event: &NoteRemoved, page: &PageContext<'_>) {
+        DefaultTask::apply_note_removed(&mut state.task, event, page);
     }
 }
 
 /// The task's stream, decided by a [`Probe`]: each command one second
 /// after the last (from second 101), as [`Task`]'s.
-fn probe() -> Harness<Probe> {
+fn probe() -> Harness<crate::adapters::Task<Probe>> {
     let mut registry = Registry::new();
-    registry.aggregate::<Probe>(Probe::default).unwrap();
+    crate::register_task(&mut registry, Probe::default).unwrap();
     Harness::new(registry, cover()).with_samples(Samples::starting_at(100))
 }
 
@@ -1849,7 +1889,7 @@ fn probe() -> Harness<Probe> {
 /// events folded at decide time, and the task replayed from the store
 /// after.
 fn decided_and_replayed(
-    probe: &mut Harness<Probe>,
+    probe: &mut Harness<crate::adapters::Task<Probe>>,
     command: impl Into<TaskCommand>,
 ) -> (TaskState, TaskState) {
     DECIDED.with(|decided| decided.borrow_mut().clear());
@@ -1860,7 +1900,7 @@ fn decided_and_replayed(
 }
 
 /// The `recorded_at` of `probe`'s stored page at `sequence`.
-fn recorded_at(probe: &Harness<Probe>, sequence: usize) -> Timestamp {
+fn recorded_at(probe: &Harness<crate::adapters::Task<Probe>>, sequence: usize) -> Timestamp {
     probe.pages()[sequence]
         .meta
         .as_ref()
@@ -2149,7 +2189,7 @@ fn an_import_on_a_clock_pinned_at_the_records_instant_folds_at_it() {
     for (sampled, book) in records {
         DECIDED.with(|decided| decided.borrow_mut().clear());
         Kernel::new(task.registry())
-            .handle::<Probe, _>(task.store(), book, &sampled)
+            .handle::<crate::adapters::Task<Probe>, _>(task.store(), book, &sampled)
             .ready()
             .unwrap_or_else(|failure| panic!("applied, not {failure:?}"));
         let decided = DECIDED.with(|decided| decided.take());
@@ -2188,11 +2228,7 @@ fn an_import_on_a_clock_pinned_at_the_records_instant_folds_at_it() {
 
 /// angzarr-embedded's refusal of a command naming another stream: its code.
 fn not_its_stream() -> String {
-    let refused = angzarr_embedded::markup::NotItsStream {
-        domain: String::new(),
-        key: String::new(),
-    };
-    refused.code().to_string()
+    spec_coded(AngzarrReason::NotItsStream, []).code.to_string()
 }
 
 // ---------------------------------------------------------------- Blocked
