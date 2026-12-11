@@ -2336,3 +2336,57 @@ fn test_a_trigger_with_a_status_that_parks_nothing_is_still_refused_naming_defer
         })
     );
 }
+
+impl Task {
+    /// The store's fold digest of the task streams: what two builds
+    /// compare after a store has crossed.
+    fn digest(&self) -> Vec<angzarr_embedded::Folded> {
+        Kernel::new(self.harness.registry())
+            .fold_digest::<TaskAggregate, _>(self.harness.store())
+            .ready()
+            .expect("the task streams fold")
+    }
+}
+
+#[test]
+fn test_a_task_stream_digest_carries_the_folded_state() {
+    let digest = Task::added("Write the tour").digest();
+    let [folded] = digest.as_slice() else {
+        panic!("one stream, got {digest:?}");
+    };
+    assert!(folded.state.is_some(), "a digest that carries no state");
+}
+
+#[test]
+fn test_task_digests_differ_when_the_folded_states_differ() {
+    let written = Task::added("Write the tour").digest();
+    let rewritten = Task::added("Write the full tour").digest();
+    assert_eq!(written[0].head, rewritten[0].head, "the heads are equal");
+    assert_ne!(written[0].state, rewritten[0].state);
+}
+
+#[test]
+fn test_task_digests_of_the_same_events_replayed_are_equal() {
+    let edit = || EditText {
+        text: "Write the full tour".to_string(),
+    };
+    let mut first = Task::added("Write the tour");
+    first.run(edit()).unwrap();
+    let mut second = Task::added("Write the tour");
+    second.run(edit()).unwrap();
+    assert_eq!(first.digest(), second.digest());
+    assert_eq!(first.digest(), first.digest(), "a fold is repeatable");
+}
+
+#[test]
+fn test_a_task_restored_from_its_snapshot_is_the_task_the_fold_made() {
+    let mut task = Task::added("Write the tour");
+    task.run(EditText {
+        text: "Write the full tour".to_string(),
+    })
+    .unwrap();
+    let folded = task.harness.state();
+    let mut restored = TaskAggregate::default();
+    restored.restore(folded.snapshot().unwrap()).unwrap();
+    assert_eq!(restored.state(), folded.state());
+}

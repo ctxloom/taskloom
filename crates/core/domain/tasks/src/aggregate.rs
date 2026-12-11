@@ -24,9 +24,10 @@
 //!   decide time the kernel hands the decision's own
 //!   events the metadata it stamps them with, so the task decided is the
 //!   task replayed;
-//! - no snapshot: a task's stream is short, and every load replays it.
+//! - the snapshot is the whole folded task: its anchor holds every field, so
+//!   a restored task is the task a replay folds.
 
-use angzarr_embedded::markup::{Context, Failed, PageContext, Refuses, Snapshots};
+use angzarr_embedded::markup::{Context, Failed, PageContext, Refuses, Report, Snapshots};
 use angzarr_embedded_macros::{aggregate, applies, handles_cmd};
 
 use crate::refusal::refuse;
@@ -61,9 +62,19 @@ fn fold(task: &mut TaskState, event: TaskEvent, page: &PageContext) {
     crate::apply(task, &event, recorded_at.unwrap_or_default());
 }
 
-/// Names the anchor, and takes no snapshots: the stream is folded whole.
+/// Snapshots the folded task as its anchor, which holds every field of it:
+/// what a store's fold digest compares.
 impl Snapshots for TaskAggregate {
     type Anchor = crate::generated::TaskState;
+
+    fn snapshot(&self) -> Option<Self::Anchor> {
+        Some(self.task.clone().into())
+    }
+
+    fn restore(&mut self, anchor: Self::Anchor) -> Result<(), Report> {
+        self.task = anchor.into();
+        Ok(())
+    }
 }
 
 // The domain is TASK_DOMAIN, spelled as the markup takes it, a literal
