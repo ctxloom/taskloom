@@ -1,7 +1,9 @@
 //! The `store` command group: `export` and `fold-digest`
 //! (store-export-import.plan.md, D7 (a)), translated into the project use
 //! cases' export and the tasks' digest, their lines written to
-//! stdout. They carry a project's database to a build of another proto
+//! stdout; and `import`, the crossing of every registered project's store
+//! from an older build's format (the project use cases name the projects,
+//! the tasks' crossing carries each), a line a project. They carry a project's database to a build of another proto
 //! generation: the build before the crossing exports its own store, and
 //! each build's digest of its own store must agree after.
 //!
@@ -29,7 +31,7 @@ use presentation::{Catalog, Format, Render};
 use project_application::{ProjectAdmin, Projects, StoreExport};
 use serde::Serialize;
 use serde_json::Value;
-use tasks_application::{DigestService, Folded};
+use tasks_application::{Crossing, CrossingService, DigestService, Folded};
 
 #[cfg(any(test, feature = "test-support"))]
 pub use error::diagnostic_samples;
@@ -50,6 +52,11 @@ pub enum Command {
         after_help = "Examples:\n  taskloom manage store fold-digest\n\nOne line per stream (an envelope under json, a human line under text), in the store's order: its cover, head and state as this build\nfolds it (no state for a domain that takes no snapshot). Two builds' digests of one\nstore's crossing must be the same bytes."
     )]
     FoldDigest,
+    /// Carry every registered project's store from an older taskloom's format
+    #[command(
+        after_help = "Examples:\n  taskloom manage store import\n  taskloom manage store import --project jolly-mute-magma\n\nEvery project the registry names (or the --project one alone), a line each. A store an\nolder taskloom wrote crosses from its export and fold digest, written beside it by that\ntaskloom (state.db.export.jsonl from `manage store export`, state.db.digest.jsonl from\n`manage store fold-digest`): landed in a fresh store, folded, compared with the digest,\nand swapped in only when every stream agrees, the old store kept whole as\nstate.db.pre-crossing. A store of this format, or none, is left as it is. A store that\ndoes not cross is left as it was; the others still cross."
+    )]
+    Import,
 }
 
 /// What the mounting binary gives the group.
@@ -86,12 +93,15 @@ pub async fn run<A, C, T>(
 where
     A: ProjectAdmin,
     C: StoreExport,
-    T: DigestService,
+    T: DigestService + CrossingService,
 {
     let output = Output::new(settings.prog, settings.format, catalog).stream();
     let done = match command {
         Command::Export => export(settings, use_cases.projects, &output, out),
         Command::FoldDigest => digest(settings, use_cases.tasks, &output, out).await,
+        Command::Import => {
+            return import(settings, use_cases, &output, out, err).await;
+        }
     };
     match done {
         Ok(()) => Exit::OK,
@@ -138,6 +148,152 @@ async fn digest<T: DigestService>(
     let mut lines = Lines::new(output, out, StreamDigest);
     write_digest(&digested, &pool, &mut lines).map_err(CliError::Digest)?;
     lines.end().map_err(output_failed)
+}
+
+/// `store import`: each project's store crossed in turn, a line each (its
+/// failure on its line); every project is tried whatever came before. The
+/// exit is the worst: a failure, else a refusal, else success.
+async fn import<A: ProjectAdmin, C, T: CrossingService>(
+    settings: &Settings<'_>,
+    use_cases: UseCases<'_, A, C, T>,
+    output: &Output<'_>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Exit {
+    let projects = match use_cases.projects.stores_to_cross(settings.project) {
+        Ok(projects) => projects,
+        Err(error) => {
+            let error = CliError::Project(error);
+            let exit = error.exit();
+            let _ = output.failed(&Failure::of(error), out, err);
+            return exit;
+        }
+    };
+    let mut exit = Exit::OK;
+    for project in projects {
+        let id = project.id.clone();
+        let store = project.store.display().to_string();
+        let crossed = use_cases.tasks.cross(project, settings.descriptors).await;
+        let said = match crossed {
+            Ok(crossing) => output.answer(
+                out,
+                &Crossed {
+                    id,
+                    store,
+                    crossing,
+                },
+            ),
+            Err(error) => {
+                let error = CliError::Tasks(error);
+                exit = worse(exit, error.exit());
+                let view = NotCrossed { id, store };
+                output.answer_failed(out, &view, &Failure::of(error), err)
+            }
+        };
+        if let Err(e) = said {
+            let error = output_failed(e);
+            let exit = error.exit();
+            let _ = output.failed(&Failure::of(error), out, err);
+            return exit;
+        }
+    }
+    exit
+}
+
+/// The worse of two exits: a failure outranks a refusal, which outranks
+/// success.
+fn worse(a: Exit, b: Exit) -> Exit {
+    let rank = |exit: Exit| match exit {
+        e if e == Exit::FAILED => 2,
+        e if e == Exit::OK => 0,
+        _ => 1,
+    };
+    if rank(b) > rank(a) {
+        b
+    } else {
+        a
+    }
+}
+
+/// A project's crossing that came to something: crossed, current or
+/// absent.
+struct Crossed {
+    id: String,
+    store: String,
+    crossing: Crossing,
+}
+
+impl Render for Crossed {
+    fn json(&self) -> impl Serialize + '_ {
+        let (outcome, crossed) = match &self.crossing {
+            Crossing::Absent => ("absent", None),
+            Crossing::Current => ("current", None),
+            Crossing::Crossed {
+                backup,
+                records,
+                streams,
+            } => (
+                "crossed",
+                Some((backup.display().to_string(), records, streams)),
+            ),
+        };
+        let mut value = serde_json::json!({
+            "project": self.id,
+            "store": self.store,
+            "outcome": outcome,
+        });
+        if let Some((backup, records, streams)) = crossed {
+            value["backup"] = backup.into();
+            value["records"] = (*records).into();
+            value["streams"] = (*streams).into();
+        }
+        value
+    }
+
+    fn text(&self, out: &mut dyn Write) -> io::Result<()> {
+        match &self.crossing {
+            Crossing::Absent => writeln!(out, "{}: no database", self.id),
+            Crossing::Current => writeln!(out, "{}: current", self.id),
+            Crossing::Crossed {
+                backup,
+                records,
+                streams,
+            } => writeln!(
+                out,
+                "{}: crossed, {records} records over {streams} streams; the old store is at {}",
+                self.id,
+                backup.display()
+            ),
+        }
+    }
+}
+
+impl View for Crossed {
+    const TYPE: &'static str = "taskloom.cli.v1.StoreCrossing";
+}
+
+/// A project whose store did not cross: its line, beside the failure.
+struct NotCrossed {
+    id: String,
+    store: String,
+}
+
+impl Render for NotCrossed {
+    fn json(&self) -> impl Serialize + '_ {
+        serde_json::json!({
+            "project": self.id,
+            "store": self.store,
+            "outcome": "not-crossed",
+        })
+    }
+
+    fn text(&self, out: &mut dyn Write) -> io::Result<()> {
+        writeln!(out, "{}: not crossed", self.id)
+    }
+}
+
+impl View for NotCrossed {
+    const TYPE: &'static str = "taskloom.cli.v1.StoreCrossing";
 }
 
 fn output_failed(error: io::Error) -> CliError {

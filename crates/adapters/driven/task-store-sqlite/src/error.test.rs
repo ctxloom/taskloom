@@ -48,6 +48,30 @@ fn test_each_error_displays_its_code_and_args_never_english() {
                 code!("lock"),
                 r#" path=/home/u/.ctxloom/projects/jolly-mute-magma/state.db.lock ext_err_txt="permission denied""#
             ),
+            concat!(
+                code!("needs-export"),
+                " path=/home/u/.ctxloom/projects/jolly-mute-magma/state.db \
+             export=/home/u/.ctxloom/projects/jolly-mute-magma/state.db.export.jsonl \
+             digest=/home/u/.ctxloom/projects/jolly-mute-magma/state.db.digest.jsonl"
+            ),
+            concat!(
+                code!("needs-import"),
+                " path=/home/u/.ctxloom/projects/jolly-mute-magma/state.db"
+            ),
+            concat!(
+                code!("backup-exists"),
+                " path=/home/u/.ctxloom/projects/jolly-mute-magma/state.db \
+             backup=/home/u/.ctxloom/projects/jolly-mute-magma/state.db.pre-crossing"
+            ),
+            concat!(
+                code!("not-an-export"),
+                " path=/home/u/.ctxloom/projects/jolly-mute-magma/state.db.export.jsonl \
+             line=3 kind=taskloom.cli.v1.StoreRecord"
+            ),
+            concat!(
+                code!("crossing"),
+                r#" path=/home/u/.ctxloom/projects/jolly-mute-magma/state.db.crossing ext_err_txt="no space left on device""#
+            ),
         ]
     );
 }

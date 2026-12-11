@@ -1908,22 +1908,23 @@ fn test_in_json_each_project_command_writes_one_document_and_errors_an_envelope(
     assert_eq!(refused.error()["code"], codes::unknown_project());
 }
 
-/// A store as the e996ea4 build wrote one, migration 0005 pending (see
-/// task-store-sqlite's tests): two tasks, in the angzarr wire before the
-/// event page's `payload` became `body` (v0). This build reads it through
-/// angzarr's mapping.
+/// A store as the e996ea4 build wrote one (see task-store-sqlite's
+/// tests): two tasks, in angzarr's legacy wire (v0). An older build's
+/// store: this build refuses it until it crosses.
 const OLD_GENERATION: &[u8] =
     include_bytes!("../../../../adapters/driven/task-store-sqlite/testdata/before-0005.db");
 
-/// The same store with its event pages in the wire this build reads:
-/// migration 0005 pending, two tasks.
-const THIS_GENERATION_BEFORE_0005: &[u8] =
-    include_bytes!("../../../../adapters/driven/task-store-sqlite/testdata/current-before-0005.db");
-
-/// A store with a migration (version 99) this build does not have: the
-/// store is newer than the build.
-const NEWER_THAN_THE_BUILD: &[u8] =
-    include_bytes!("../../../../adapters/driven/task-store-sqlite/testdata/current-newer.db");
+/// A store taskloom d762d42 wrote (angzarr 82f01b8; see task-store-
+/// sqlite's crossing tests), and that build's export and fold digest of it,
+/// an envelope a line, and its `tasks list --all --format json`.
+pub(crate) const OLD_82F01B8: &[u8] =
+    include_bytes!("../../../../adapters/driven/task-store-sqlite/testdata/82f01b8.db");
+pub(crate) const OLD_82F01B8_EXPORT: &[u8] =
+    include_bytes!("../../../../adapters/driven/task-store-sqlite/testdata/82f01b8.export.jsonl");
+pub(crate) const OLD_82F01B8_DIGEST: &[u8] =
+    include_bytes!("../../../../adapters/driven/task-store-sqlite/testdata/82f01b8.digest.jsonl");
+pub(crate) const OLD_82F01B8_LIST: &[u8] =
+    include_bytes!("../../../../adapters/driven/task-store-sqlite/testdata/82f01b8.list.json");
 
 /// A project whose store file holds `bytes`, nothing beside it: the project
 /// is minted by a seeding `add`, then its store replaced.
@@ -1960,32 +1961,45 @@ fn tree(dir: &Path) -> Vec<(std::ffi::OsString, Vec<u8>, std::time::SystemTime)>
         .collect()
 }
 
-/// A store an older build wrote, its event pages of angzarr's legacy wire,
-/// is read like any other: every command that opens it migrates its schema
-/// (backed up beside it first, as any migration is) and reads its pages
-/// through the mapping to the current types.
+/// The cause a store's refusal carries inside angzarr's
+/// `store-unavailable`: its code and args.
+fn store_cause(ran: &Ran) -> Value {
+    let error = ran.error();
+    assert_eq!(error["code"], "angzarr-ports-store-unavailable", "{error}");
+    error["ext"]["args"]["cause"].clone()
+}
+
+/// A store an older build wrote is in a format this build cannot open: every
+/// command refuses it, naming where that build writes its export and
+/// digest beside it, and it is left byte for byte as it was; once both are
+/// there, the refusal names the import.
 #[test]
-fn test_a_store_an_older_generation_wrote_is_read_by_every_command() {
-    let env = Env::new("old-generation-harp");
-    let store = project_with_store(&env, OLD_GENERATION);
-    let listed = env.run(&["tasks", "list", "--format", "json"]);
-    assert!(listed.ok, "{}", listed.said());
-    assert_eq!(listed.json().as_array().unwrap().len(), 2, "both tasks");
-    let shown = env.run(&["manage", "schema", "show", "--format", "json"]);
-    assert!(shown.ok, "{}", shown.said());
-    let added = env.run(&["tasks", "add", "one more", "--format", "json"]);
-    assert!(added.ok, "{}", added.said());
-    assert_eq!(env.list().len(), 3, "written beside the legacy pages");
-    let backups: Vec<_> = tree(store.parent().unwrap())
-        .into_iter()
-        .map(|(name, ..)| name.to_string_lossy().into_owned())
-        .filter(|n| n.starts_with("state.db.pre-"))
-        .collect();
-    assert_eq!(
-        backups.len(),
-        1,
-        "one backup, before the migration: {backups:?}"
-    );
+fn test_a_store_an_older_build_wrote_is_refused_by_every_command_naming_the_crossing() {
+    for (session, bytes) in [
+        ("old-82f01b8-harp", OLD_82F01B8),
+        ("old-generation-harp", OLD_GENERATION),
+    ] {
+        let env = Env::new(session);
+        let store = project_with_store(&env, bytes);
+        let beside = |name: &str| store.with_file_name(name).display().to_string();
+        for args in [
+            &["tasks", "list", "--format", "json"][..],
+            &["tasks", "add", "one more", "--format", "json"],
+            &["manage", "schema", "show", "--format", "json"],
+        ] {
+            let ran = env.run(args);
+            assert_eq!(ran.code, 32, "{args:?}: {}", ran.said());
+            let cause = store_cause(&ran);
+            assert_eq!(cause["code"], "task-store-sqlite-needs-export", "{cause}");
+            assert_eq!(cause["args"]["export"], beside("state.db.export.jsonl"));
+            assert_eq!(cause["args"]["digest"], beside("state.db.digest.jsonl"));
+        }
+        assert_eq!(disk::read(&store).unwrap(), bytes, "{session}: as it was");
+        disk::write(store.with_file_name("state.db.export.jsonl"), b"").unwrap();
+        disk::write(store.with_file_name("state.db.digest.jsonl"), b"").unwrap();
+        let ran = env.run(&["tasks", "list", "--format", "json"]);
+        assert_eq!(store_cause(&ran)["code"], "task-store-sqlite-needs-import");
+    }
 }
 
 /// Archived by hand as the message says, the project starts a store of its
@@ -1998,44 +2012,6 @@ fn test_with_the_old_store_moved_aside_the_project_starts_a_new_one() {
     let added = env.run(&["tasks", "add", "afresh", "--format", "json"]);
     assert!(added.ok, "{}", added.said());
     assert_eq!(env.list().len(), 1, "only the new store's task");
-}
-
-/// The owner ruled 2026-10-31: both read and write migrate on startup. A
-/// listing of a project whose store an older build of this generation wrote
-/// migrates it, backed up beside it first, and lists its tasks.
-#[test]
-fn test_a_read_of_a_store_this_generation_wrote_migrates_and_backs_it_up_and_lists_its_tasks() {
-    let env = Env::new("before-0005-harp");
-    let store = project_with_store(&env, THIS_GENERATION_BEFORE_0005);
-    let listed = env.run(&["tasks", "list", "--format", "json"]);
-    assert!(listed.ok, "{}", listed.said());
-    assert_eq!(listed.json().as_array().unwrap().len(), 2, "both tasks");
-    let backups: Vec<PathBuf> = disk::read_dir(store.parent().unwrap())
-        .unwrap()
-        .into_iter()
-        .filter(|p| {
-            p.file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with("state.db.pre-4-"))
-        })
-        .collect();
-    let [backup] = backups.as_slice() else {
-        panic!("one backup, at the store's level before 0005: {backups:?}");
-    };
-    let ledger = tokio::runtime::Builder::new_current_thread()
-        .build()
-        .unwrap()
-        .block_on(angzarr_embedded::angzarr_store_sqlite::connect::ledger_at(
-            backup,
-            &angzarr_embedded::angzarr_store_sqlite::connect::Settings::default(),
-        ))
-        .unwrap()
-        .expect("a store there");
-    let versions: Vec<u64> = ledger.iter().map(|r| r.version).collect();
-    assert_eq!(
-        versions,
-        [1, 2, 3, 4],
-        "the store as it was before migrating"
-    );
 }
 
 /// Ruling 131: every command closes its store before the process exits, so

@@ -264,6 +264,9 @@ const RULED_COMMANDS: &[&[&str]] = &[
     // merge report. A ruling replaces this line.
     &["manage", "store", "export"],
     &["manage", "store", "fold-digest"],
+    // The crossing's verb: the owner's P1 ruling (2026-12-11), named to
+    // fit taskloom's CLI beside `export`.
+    &["manage", "store", "import"],
     &["manage", "version"],
     // companion standard §2, owner 2026-12-08: the verb a companion answers.
     &["version"],
@@ -325,7 +328,7 @@ fn test_each_group_has_exactly_its_ruled_verbs() {
     );
     assert_eq!(
         children(&["manage", "store"]),
-        set(&["export", "fold-digest"])
+        set(&["export", "fold-digest", "import"])
     );
 }
 

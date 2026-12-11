@@ -37,6 +37,32 @@ pub enum StoreOpenError {
     /// holding it (a directory that cannot be written, a lock path that is
     /// no file).
     Lock { path: String, detail: String },
+    /// The store at `path` was written by an older build, in a format this
+    /// one cannot open: the older build writes its export to `export` and
+    /// its fold digest to `digest`, beside it, for `store import` to carry
+    /// it across. Never opened.
+    NeedsExport {
+        path: String,
+        export: String,
+        digest: String,
+    },
+    /// The store at `path` was written by an older build, and its export
+    /// and digest are beside it: `store import` carries it across. Never
+    /// opened.
+    NeedsImport { path: String },
+    /// The crossing would move the store at `path` aside to `backup`, and
+    /// something is there already, which is never overwritten.
+    BackupExists { path: String, backup: String },
+    /// Line `line` of the file at `path` is not the older build's envelope
+    /// of a record of the kind the crossing reads there (`kind`).
+    NotAnExport {
+        path: String,
+        line: u64,
+        kind: String,
+    },
+    /// A file of the crossing at `path` could not be read, moved or
+    /// removed.
+    Crossing { path: String, detail: String },
 }
 
 /// The arg `holder` of [`StoreOpenError::Held`] where the holder left no
@@ -64,6 +90,11 @@ impl StoreOpenError {
             StoreOpenError::Restrict { .. } => code!("restrict"),
             StoreOpenError::Held { .. } => code!("held"),
             StoreOpenError::Lock { .. } => code!("lock"),
+            StoreOpenError::NeedsExport { .. } => code!("needs-export"),
+            StoreOpenError::NeedsImport { .. } => code!("needs-import"),
+            StoreOpenError::BackupExists { .. } => code!("backup-exists"),
+            StoreOpenError::NotAnExport { .. } => code!("not-an-export"),
+            StoreOpenError::Crossing { .. } => code!("crossing"),
         }
     }
 
@@ -73,7 +104,8 @@ impl StoreOpenError {
             StoreOpenError::CreateDir { path, detail }
             | StoreOpenError::Unplaced { path, detail }
             | StoreOpenError::Restrict { path, detail }
-            | StoreOpenError::Lock { path, detail } => vec![
+            | StoreOpenError::Lock { path, detail }
+            | StoreOpenError::Crossing { path, detail } => vec![
                 ("path", path.as_str().into()),
                 ("ext_err_txt", detail.as_str().into()),
             ],
@@ -83,6 +115,25 @@ impl StoreOpenError {
             StoreOpenError::PredatesEmbedded { path, backup } => vec![
                 ("path", path.as_str().into()),
                 ("backup", backup.as_str().into()),
+            ],
+            StoreOpenError::NeedsExport {
+                path,
+                export,
+                digest,
+            } => vec![
+                ("path", path.as_str().into()),
+                ("export", export.as_str().into()),
+                ("digest", digest.as_str().into()),
+            ],
+            StoreOpenError::NeedsImport { path } => vec![("path", path.as_str().into())],
+            StoreOpenError::BackupExists { path, backup } => vec![
+                ("path", path.as_str().into()),
+                ("backup", backup.as_str().into()),
+            ],
+            StoreOpenError::NotAnExport { path, line, kind } => vec![
+                ("path", path.as_str().into()),
+                ("line", (*line).into()),
+                ("kind", kind.as_str().into()),
             ],
             StoreOpenError::Held { lock, holder } => vec![
                 ("lock", lock.as_str().into()),
@@ -111,6 +162,7 @@ impl StoreOpenError {
             .into_iter()
             .filter_map(|(name, arg)| match arg {
                 Arg::Str(text) => Some((name, angzarr_ports::Arg::Str(text))),
+                Arg::Uint(n) => Some((name, angzarr_ports::Arg::Uint(n))),
                 _ => None,
             });
         angzarr_ports::Cause::new(self.key(), args)
@@ -158,6 +210,27 @@ pub fn diagnostic_samples() -> Vec<Box<dyn Diagnostic>> {
         Box::new(StoreOpenError::Lock {
             path: format!("{}/state.db.lock", path()),
             detail: "permission denied".to_string(),
+        }),
+        Box::new(StoreOpenError::NeedsExport {
+            path: format!("{}/state.db", path()),
+            export: format!("{}/state.db.export.jsonl", path()),
+            digest: format!("{}/state.db.digest.jsonl", path()),
+        }),
+        Box::new(StoreOpenError::NeedsImport {
+            path: format!("{}/state.db", path()),
+        }),
+        Box::new(StoreOpenError::BackupExists {
+            path: format!("{}/state.db", path()),
+            backup: format!("{}/state.db.pre-crossing", path()),
+        }),
+        Box::new(StoreOpenError::NotAnExport {
+            path: format!("{}/state.db.export.jsonl", path()),
+            line: 3,
+            kind: "taskloom.cli.v1.StoreRecord".to_string(),
+        }),
+        Box::new(StoreOpenError::Crossing {
+            path: format!("{}/state.db.crossing", path()),
+            detail: "no space left on device".to_string(),
         }),
     ]
 }

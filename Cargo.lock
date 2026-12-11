@@ -2762,6 +2762,7 @@ dependencies = [
  "angzarr-embedded",
  "angzarr-ports",
  "angzarr-store-transfer",
+ "base64",
  "coded-diagnostic",
  "file-lock",
  "file-system",

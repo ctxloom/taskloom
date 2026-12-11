@@ -1,0 +1,83 @@
+{
+  "tidemark": 1,
+  "source": "taskloom",
+  "type": "taskloom.cli.v1.TaskList",
+  "value": [
+    {
+      "harp_id": "unissued-shriek",
+      "text": "Fixture task one, edited",
+      "status": "In Progress",
+      "checked": false,
+      "text_hash": "c3b883922c56",
+      "trigger": "",
+      "origin_session": "",
+      "tags": [],
+      "created_at": "2026-12-11T17:38:32.940567327Z",
+      "deferred_since": null,
+      "derived_priority": null
+    },
+    {
+      "harp_id": "vehicular-likeness",
+      "text": "Fixture task two",
+      "status": "To Do",
+      "checked": false,
+      "text_hash": "d00d67ea4233",
+      "trigger": "",
+      "origin_session": "",
+      "tags": [],
+      "created_at": "2026-12-11T17:38:33.002074131Z",
+      "deferred_since": null,
+      "derived_priority": null
+    },
+    {
+      "harp_id": "blissful-output",
+      "text": "Fixture task three",
+      "status": "Done",
+      "checked": true,
+      "text_hash": "718e19a70ef2",
+      "trigger": "",
+      "origin_session": "",
+      "tags": [],
+      "created_at": "2026-12-11T17:38:33.059319942Z",
+      "deferred_since": null,
+      "derived_priority": null
+    },
+    {
+      "harp_id": "scrubbed-cupcake",
+      "text": "Fixture task four",
+      "status": "To Do",
+      "checked": false,
+      "text_hash": "6b5257520839",
+      "trigger": "",
+      "origin_session": "",
+      "tags": [
+        "area:docs"
+      ],
+      "created_at": "2026-12-11T17:38:33.670146882Z",
+      "deferred_since": null,
+      "derived_priority": null
+    }
+  ],
+  "notes": [
+    {
+      "tidemark": 1,
+      "source": "taskloom",
+      "message": "project /home/babbitt/workspace/worktrees/taskloom-p1.logs/fixture-clean/proj (careless-deferred-confider), resolved from the working directory",
+      "code": "tasks-cli-project",
+      "severity_text": "INFO",
+      "severity_number": 9,
+      "tags": [],
+      "children": [],
+      "rendered": "taskloom: note: project /home/babbitt/workspace/worktrees/taskloom-p1.logs/fixture-clean/proj (careless-deferred-confider), resolved from the working directory\n",
+      "ext": {
+        "tidemark": 1,
+        "args": {
+          "root": "/home/babbitt/workspace/worktrees/taskloom-p1.logs/fixture-clean/proj",
+          "id": "careless-deferred-confider",
+          "via": "working-directory"
+        }
+      }
+    }
+  ],
+  "error": null
+}

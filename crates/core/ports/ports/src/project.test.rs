@@ -2,7 +2,8 @@
 
 use std::path::PathBuf;
 
-use super::{IdSource, Registered, Survey};
+use super::{Compared, IdSource, Registered, Survey};
+use angzarr_ports::angzarr_proto::v1::Cover;
 
 fn entry(id: &str, path: &str) -> Registered {
     Registered {
@@ -59,4 +60,47 @@ fn test_each_source_has_a_stable_name() {
         names,
         ["flag", "environment", "marker", "legacy-marker", "registry"]
     );
+}
+
+#[test]
+fn test_every_registered_project_is_named_once_in_the_registrys_order() {
+    assert_eq!(survey().registered(), ["a", "b"]);
+}
+
+#[test]
+fn test_a_registry_with_no_entry_names_no_project() {
+    let survey = Survey {
+        registry: Vec::new(),
+        ..survey()
+    };
+    assert!(survey.registered().is_empty());
+}
+
+fn cover(aggregate: &str) -> Cover {
+    Cover {
+        aggregate: aggregate.to_string(),
+        ..Cover::default()
+    }
+}
+
+#[test]
+fn test_digests_agree_only_when_every_stream_compared_equal() {
+    let equal = Compared {
+        equal: vec![cover("tasks")],
+        ..Compared::default()
+    };
+    assert!(equal.all_equal());
+    let uncompared = Compared {
+        not_compared: vec![cover("tasks")],
+        ..equal.clone()
+    };
+    assert!(
+        !uncompared.all_equal(),
+        "a stream not compared is not equal"
+    );
+    let differing = Compared {
+        differ: vec![cover("schema")],
+        ..equal
+    };
+    assert!(!differing.all_equal());
 }

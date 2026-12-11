@@ -1,13 +1,18 @@
 //! Acceptance: `taskloom manage store export` and `fold-digest`, the real
 //! binary in a temporary home (store-export-import.plan.md, D7 (a)): the
 //! project's database written whole as JSONL and left as it was, and its
-//! streams' digest, one line each, the same every time.
+//! streams' digest, one line each, the same every time. And
+//! `manage store import`: a store taskloom d762d42 wrote (angzarr 82f01b8)
+//! carried across from that build's export and digest.
 
 use std::path::PathBuf;
 
 use serde_json::Value;
 
-use super::{disk, Env};
+use super::{
+    disk, project_with_store, Env, OLD_82F01B8, OLD_82F01B8_DIGEST, OLD_82F01B8_EXPORT,
+    OLD_82F01B8_LIST,
+};
 
 /// A project of two tasks, added through the binary: its database.
 fn seeded(env: &Env) -> PathBuf {
@@ -351,4 +356,78 @@ fn test_store_export_in_json_says_nothing_on_stderr() {
     let ran = env.run(&["manage", "store", "export", "--format", "json"]);
     assert!(ran.ok, "{}", ran.said());
     assert_eq!(ran.stderr, "");
+}
+
+// ---------------------------------------------------------------- import
+
+/// A project whose store is the one d762d42 wrote, its export and `digest`
+/// beside it: the store.
+fn old_store_beside(env: &Env, digest: &[u8]) -> PathBuf {
+    let store = project_with_store(env, OLD_82F01B8);
+    disk::write(
+        store.with_file_name("state.db.export.jsonl"),
+        OLD_82F01B8_EXPORT,
+    )
+    .unwrap();
+    disk::write(store.with_file_name("state.db.digest.jsonl"), digest).unwrap();
+    store
+}
+
+/// The old-shape test of the crossing: a store taskloom d762d42 wrote
+/// crosses from that build's export, this build's fold of the import agrees
+/// with that build's digest, and the store, swapped in, lists the tasks
+/// that build listed, the old store kept whole beside it.
+///
+/// RED while the digest cannot agree: taskloom's aggregates take no
+/// snapshot, so neither digest holds a state, every stream is "not
+/// compared", and the crossing refuses to swap. Raised with the owner.
+#[test]
+fn test_store_import_crosses_a_store_82f01b8_wrote_and_lists_its_tasks() {
+    let env = Env::new("crossing-harp");
+    let store = old_store_beside(&env, OLD_82F01B8_DIGEST);
+    let ran = env.run(&["manage", "store", "import"]);
+    assert!(ran.ok, "{}", ran.said());
+    let backup = store.with_file_name("state.db.pre-crossing");
+    assert_eq!(disk::read(&backup).unwrap(), OLD_82F01B8, "kept whole");
+    let listed: Value = serde_json::from_slice(OLD_82F01B8_LIST).unwrap();
+    let all = env.run(&["tasks", "list", "--all", "--format", "json"]);
+    assert!(all.ok, "{}", all.said());
+    assert_eq!(
+        all.json(),
+        listed["value"],
+        "every task as d762d42 listed it (`tasks list --all`), field for field"
+    );
+}
+
+/// A crossing whose digests do not agree (here a stream's head, changed in
+/// the older build's digest) refuses to swap: the store is left byte for
+/// byte as it was, the fresh store is removed, and no backup is made.
+#[test]
+fn test_store_import_whose_digest_differs_leaves_the_store_as_it_was() {
+    let env = Env::new("differ-harp");
+    let digest = String::from_utf8(OLD_82F01B8_DIGEST.to_vec())
+        .unwrap()
+        .replacen(r#""head":"2""#, r#""head":"3""#, 1);
+    let store = old_store_beside(&env, digest.as_bytes());
+    let ran = env.run(&["manage", "store", "import"]);
+    assert_eq!(ran.code, 48, "{}", ran.said());
+    let error = ran.error();
+    assert_eq!(error["code"], "tasks-application-digests-differ");
+    assert_eq!(error["ext"]["args"]["differ"], 1, "{error}");
+    assert_eq!(disk::read(&store).unwrap(), OLD_82F01B8, "as it was");
+    for name in ["state.db.crossing", "state.db.pre-crossing"] {
+        assert!(!disk::exists(store.with_file_name(name)), "{name}");
+    }
+}
+
+/// A store this build made is current: the import leaves it, and says so.
+#[test]
+fn test_store_import_leaves_a_store_of_this_format_as_it_is() {
+    let env = Env::new("current-crossing-harp");
+    let store = seeded(&env);
+    let before = disk::read(&store).unwrap();
+    let ran = env.run(&["manage", "store", "import", "--format", "text"]);
+    assert!(ran.ok, "{}", ran.said());
+    assert!(ran.stdout.ends_with(": current\n"), "{}", ran.stdout);
+    assert_eq!(disk::read(&store).unwrap(), before);
 }

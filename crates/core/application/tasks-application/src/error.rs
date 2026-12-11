@@ -86,6 +86,17 @@ pub enum AppError {
     ImportNoSource { source: String },
     /// A `tasks import` whose source is the target project itself.
     ImportSameProject { project: String },
+    /// A store's crossing could not run, or its store refused it (an older
+    /// build's store with no export beside it): the port's diagnostic.
+    Crossing(Report),
+    /// A store's crossing refused to swap: `differ` of its streams folded
+    /// otherwise in this build than in the older one, and `not_compared`
+    /// had no state to compare. The store at `store` is left as it was.
+    DigestsDiffer {
+        store: String,
+        differ: u64,
+        not_compared: u64,
+    },
     /// `error`, from a write whose kernel calls answered `dead_letters`
     /// (never none): `error`'s diagnostic, its code, args and English,
     /// with the letters beside it for the driving adapter to say.
@@ -152,8 +163,10 @@ impl ExitClass for AppError {
             | AppError::PermitNotDeclared { .. }
             | AppError::PermitInUse { .. }
             | AppError::SchemaInitConflict { .. }
+            | AppError::DigestsDiffer { .. }
             | AppError::Priority(_) => Exit::REFUSED,
             AppError::Failed(_)
+            | AppError::Crossing(_)
             | AppError::Identity(_)
             | AppError::GaveUp { .. }
             | AppError::HarpsExhausted { .. }
@@ -230,6 +243,7 @@ impl Diagnostic for AppError {
             | AppError::Configuration(cause)
             | AppError::TagQuery(cause)
             | AppError::Prune(cause)
+            | AppError::Crossing(cause)
             | AppError::Priority(cause) => cause.code(),
             AppError::DeadLettered { error, .. } => error.code(),
             AppError::GaveUp { .. } => code!("gave-up"),
@@ -249,6 +263,7 @@ impl Diagnostic for AppError {
             AppError::PermitNotDeclared { .. } => code!("permit-not-declared"),
             AppError::PermitInUse { .. } => code!("permit-in-use"),
             AppError::SchemaInitConflict { .. } => code!("schema-init-conflict"),
+            AppError::DigestsDiffer { .. } => code!("digests-differ"),
         }
     }
 
@@ -261,6 +276,7 @@ impl Diagnostic for AppError {
             | AppError::Configuration(cause)
             | AppError::TagQuery(cause)
             | AppError::Prune(cause)
+            | AppError::Crossing(cause)
             | AppError::Priority(cause) => cause.args(),
             AppError::DeadLettered { error, .. } => error.args(),
             AppError::GaveUp { attempts, error } => vec![
@@ -300,6 +316,15 @@ impl Diagnostic for AppError {
                 ("permit", permit.as_str().into()),
                 ("harp_ids", quoted(harp_ids).into()),
                 ("count", harp_ids.len().into()),
+            ],
+            AppError::DigestsDiffer {
+                store,
+                differ,
+                not_compared,
+            } => vec![
+                ("store", store.as_str().into()),
+                ("differ", (*differ).into()),
+                ("not_compared", (*not_compared).into()),
             ],
         }
     }
@@ -343,6 +368,11 @@ pub fn diagnostic_samples() -> Vec<Box<dyn Diagnostic>> {
         }),
         Box::new(AppError::ImportSameProject {
             project: "jolly-mute-magma".to_string(),
+        }),
+        Box::new(AppError::DigestsDiffer {
+            store: "/home/u/.ctxloom/projects/jolly-mute-magma/state.db".to_string(),
+            differ: 1,
+            not_compared: 4,
         }),
         Box::new(crate::import::NoJsonlLog {
             project: "jolly-mute-magma".to_string(),

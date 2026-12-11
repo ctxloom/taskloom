@@ -30,6 +30,7 @@
 mod add;
 mod calendar;
 mod change;
+mod crossing;
 mod digest;
 mod error;
 mod import;
@@ -97,6 +98,7 @@ pub fn no_task_sample() -> AppError {
 
 pub use add::{NewTask, KEYED_PROBES};
 pub use change::{NewNote, NoteEdit, NoteRemoval, StatusChange, TagChange, TextEdit};
+pub use crossing::{Crossing, CrossingService};
 pub use digest::{DigestService, Folded};
 pub use duration_text::DurationError;
 #[cfg(any(test, feature = "test-support"))]

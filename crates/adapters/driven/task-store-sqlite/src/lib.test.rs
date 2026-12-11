@@ -1221,30 +1221,12 @@ fn test_reading_another_project_does_not_serve_the_held_one() {
 //
 // The owner ruled (2026-10-31) that both a read and a write migrate a store
 // on opening it: angzarr-store-sqlite's every open does, backing the store
-// up beside itself first (`state.db.pre-<applied level>-<UTC time>`); a
-// store newer than the build, and one from before angzarr-embedded, are
-// refused and left as they were.
-
-/// A store as this build's generation writes one, with migrations 0001 to
-/// 0004 applied, so 0005 is pending here: [`OLD_BEFORE_0005`] with each
-/// event page re-encoded in the wire this build reads (`payload` 3, `meta`
-/// 8 and `sequence` 9 as `event` 1, `meta` 2 and `sequence` 3), with
-/// Python's sqlite3, closed (its log checkpointed and removed). Two tasks
-/// beside the schema stream.
-const BEFORE_0005: &[u8] = include_bytes!("../testdata/current-before-0005.db");
-
-/// A store of an older generation of the wire: what the e996ea4 build of
-/// taskloom wrote, on angzarr-store-sqlite 07154a2 (migrations 0001 to
-/// 0004), `taskloom tasks add` twice in a project of its own, closed so the
-/// file holds everything (its log empty). Its event pages are `EventPage`s
-/// of the `payload` layout, which this build does not decode: it is an
-/// legacy wire (v0), read through angzarr's mapping.
-const OLD_BEFORE_0005: &[u8] = include_bytes!("../testdata/before-0005.db");
-
-/// A store newer than this build: [`BEFORE_0005`] with a migration this
-/// build does not have (version 99) recorded as applied, added with
-/// Python's sqlite3 and closed (its log checkpointed and removed).
-const NEWER: &[u8] = include_bytes!("../testdata/current-newer.db");
+// up beside itself first (`state.db.pre-<applied level>-<UTC time>`). A
+// store of this format whose ledger is behind the build's (a later build
+// of the format adds a migration) is migrated so; one newer than the build,
+// and one from before angzarr-embedded, are refused and left as they were.
+// A store an older build of another format wrote crosses instead
+// (`crossing.test.rs`).
 
 /// The backups beside the store at `path`, by name.
 fn backups(home: &Home, path: &Path) -> Vec<PathBuf> {
@@ -1256,13 +1238,6 @@ fn backups(home: &Home, path: &Path) -> Vec<PathBuf> {
         .filter(|e| e.name.to_string_lossy().starts_with("state.db.pre-"))
         .map(|e| dir.join(e.name))
         .collect()
-}
-
-/// How many task streams `store` holds.
-async fn tasks(store: &SqliteStore) -> usize {
-    use angzarr_ports::ListStreams;
-    let covers = store.list_streams(None).await.unwrap();
-    covers.iter().filter(|c| c.aggregate == "tasks").count()
 }
 
 /// The versions of the build's own migration set, in order.
@@ -1299,66 +1274,6 @@ fn the_backup(home: &Home, path: &Path, level: u64) -> PathBuf {
 }
 
 #[test]
-fn test_reading_a_store_with_a_migration_pending_migrates_it_and_reads_its_tasks() {
-    let home = Home::new();
-    let path = store_in(home.path(), "jolly-mute-magma");
-    home.mkdir(path.parent().unwrap());
-    home.write(&path, BEFORE_0005);
-    let project = project("jolly-mute-magma", path.clone());
-    let mut stores = home.stores();
-    block_on(async {
-        let store = stores
-            .open_existing(&project)
-            .await
-            .expect("migrated, not refused")
-            .expect("found");
-        assert_eq!(tasks(store).await, 2, "both tasks read back");
-    });
-    assert!(!stores.held.as_ref().unwrap().writable, "held read-only");
-    assert_eq!(
-        ledger(&home, &path),
-        build_versions(),
-        "every migration applied"
-    );
-}
-
-#[test]
-fn test_a_read_backs_a_pending_store_up_as_it_was_before_migrating_it() {
-    let home = Home::new();
-    let path = store_in(home.path(), "jolly-mute-magma");
-    home.mkdir(path.parent().unwrap());
-    home.write(&path, BEFORE_0005);
-    let mut stores = home.stores();
-    block_on(stores.open_existing(&project("jolly-mute-magma", path.clone())))
-        .expect("migrated")
-        .expect("found");
-    let backup = the_backup(&home, &path, 4);
-    assert_eq!(
-        ledger(&home, &backup),
-        [1, 2, 3, 4],
-        "the store before migrating"
-    );
-}
-
-#[test]
-fn test_a_write_backs_a_pending_store_up_before_migrating_it() {
-    let home = Home::new();
-    let path = store_in(home.path(), "jolly-mute-magma");
-    home.mkdir(path.parent().unwrap());
-    home.write(&path, BEFORE_0005);
-    let mut stores = home.stores();
-    block_on(async {
-        let store = stores
-            .open(&project("jolly-mute-magma", path.clone()))
-            .await
-            .expect("migrated");
-        assert_eq!(tasks(store).await, 2);
-    });
-    let backup = the_backup(&home, &path, 4);
-    assert_eq!(ledger(&home, &backup), [1, 2, 3, 4]);
-}
-
-#[test]
 fn test_a_current_store_is_neither_backed_up_nor_migrated() {
     let home = Home::new();
     let path = store_in(home.path(), "jolly-mute-magma");
@@ -1391,12 +1306,24 @@ fn test_reading_a_database_older_than_every_migration_backs_it_up_and_migrates_i
     );
 }
 
+/// The store at `path`, written by this build, with a migration this
+/// build does not have (version 99) recorded as applied: a store a newer
+/// build wrote.
+fn newer(home: &Home, path: &Path) {
+    written(home, path);
+    sql(
+        &home.real(path),
+        "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) \
+         VALUES (99, 'newer', 1, x'00', 0)",
+    );
+}
+
 #[test]
 fn test_a_store_newer_than_the_build_is_refused_and_left_as_it_was() {
     let home = Home::new();
     let path = store_in(home.path(), "jolly-mute-magma");
-    home.mkdir(path.parent().unwrap());
-    home.write(&path, NEWER);
+    newer(&home, &path);
+    let before = home.read(&path);
     let mut stores = home.stores();
     let refusal = StoreError::NewerThanBuild {
         applied: 99,
@@ -1408,20 +1335,9 @@ fn test_a_store_newer_than_the_build_is_refused_and_left_as_it_was() {
     let written = block_on(stores.open(&project("jolly-mute-magma", path.clone()))).map(drop);
     assert_eq!(written, Err(refusal), "to write");
     assert!(stores.held.is_none());
-    assert_eq!(home.read(&path), NEWER, "the file as it was");
+    assert_eq!(home.read(&path), before, "the file as it was");
     assert_eq!(backups(&home, &path), Vec::<PathBuf>::new(), "no backup");
 }
-
-// ------------------------------------------- a store of an older wire
-//
-// A store whose event pages are of the legacy wire (`payload` field 3,
-// `meta` 8, `sequence` 9, angzarr's `io.angzarr.v0`) is read as any other:
-// angzarr-store-sqlite stamps it (migration 0009, backed up first like any
-// migration), decodes each of its rows as its own version and maps it to
-// the current types. The page bytes are never rewritten. A legacy store
-// holding transient messages of that wire (outbox entries, dead letters),
-// or rows that fit no wire this build knows, or a stamp newer than the
-// build's, is refused before anything is opened, leaving it as it was.
 
 /// What a directory holds: each entry's name, bytes and modification time.
 fn tree(home: &Home, dir: &Path) -> Vec<(std::ffi::OsString, Vec<u8>, std::time::SystemTime)> {
@@ -1435,48 +1351,6 @@ fn tree(home: &Home, dir: &Path) -> Vec<(std::ffi::OsString, Vec<u8>, std::time:
             (e.name, home.read(&path), modified)
         })
         .collect()
-}
-
-/// The store `bytes` at a project's path, with `beside` (a file name and
-/// its bytes) beside it.
-fn archive(home: &Home, bytes: &[u8], beside: &[(&str, &[u8])]) -> (PathBuf, Project) {
-    let path = store_in(home.path(), "jolly-mute-magma");
-    home.mkdir(path.parent().unwrap());
-    home.write(&path, bytes);
-    for (name, bytes) in beside {
-        home.write(&path.with_file_name(name), bytes);
-    }
-    let project = project("jolly-mute-magma", path.clone());
-    (path, project)
-}
-
-/// Every event row of the database at `real`, key and page bytes as
-/// stored, read as the file stands (`immutable`: nothing is made beside
-/// it): what "page bytes are never rewritten" is judged on.
-fn stored_pages(real: &Path) -> Vec<(String, Vec<u8>, i64, Vec<u8>)> {
-    use sqlx::sqlite::SqliteConnectOptions;
-    use sqlx::{ConnectOptions, Connection, Row};
-    block_on(async {
-        let mut conn = SqliteConnectOptions::new()
-            .filename(real)
-            .read_only(true)
-            .immutable(true)
-            .connect()
-            .await
-            .unwrap();
-        let rows = sqlx::query(
-            "SELECT domain, root, sequence, page FROM events ORDER BY domain, root, sequence",
-        )
-        .fetch_all(&mut conn)
-        .await
-        .unwrap();
-        let pages = rows
-            .iter()
-            .map(|r| (r.get(0), r.get(1), r.get(2), r.get(3)))
-            .collect();
-        conn.close().await.unwrap();
-        pages
-    })
 }
 
 /// `sql` run against the database at `real`, closed after.
@@ -1501,139 +1375,6 @@ fn stamp(home: &Home, path: &Path) -> Option<angzarr_ports::WireStamp> {
         &Settings::default(),
     ))
     .unwrap()
-}
-
-#[test]
-fn test_a_legacy_wire_store_opens_to_write_and_lists_its_tasks() {
-    let home = Home::new();
-    let (path, project) = archive(&home, OLD_BEFORE_0005, &[]);
-    let original = stored_pages(&home.real(&path));
-    assert_eq!(original.len(), 3, "the schema stream and two tasks");
-    let mut stores = home.stores();
-    block_on(async {
-        let store = stores.open(&project).await.expect("read, not refused");
-        assert_eq!(tasks(store).await, 2, "both tasks read back");
-    });
-    block_on(stores.close()).unwrap();
-    assert_eq!(
-        stamp(&home, &path),
-        Some(angzarr_ports::WireStamp {
-            oldest: angzarr_ports::WireVersion::V0,
-            newest: angzarr_ports::WireVersion::V0,
-        }),
-        "stamped as the legacy wire alone"
-    );
-    assert_eq!(
-        stored_pages(&home.real(&path)),
-        original,
-        "the page bytes are mapped on read, never rewritten"
-    );
-}
-
-#[test]
-fn test_a_legacy_wire_store_opens_to_read_and_lists_its_tasks() {
-    let home = Home::new();
-    let (path, project) = archive(&home, OLD_BEFORE_0005, &[]);
-    let original = stored_pages(&home.real(&path));
-    let mut stores = home.stores();
-    block_on(async {
-        let store = stores
-            .open_existing(&project)
-            .await
-            .expect("read, not refused")
-            .expect("found");
-        assert_eq!(tasks(store).await, 2);
-    });
-    block_on(stores.close()).unwrap();
-    assert_eq!(stored_pages(&home.real(&path)), original);
-}
-
-#[test]
-fn test_a_legacy_wire_store_is_backed_up_whole_before_its_schema_migrates() {
-    let home = Home::new();
-    let (path, project) = archive(&home, OLD_BEFORE_0005, &[]);
-    let original = stored_pages(&home.real(&path));
-    let mut stores = home.stores();
-    block_on(stores.open_existing(&project)).unwrap().unwrap();
-    block_on(stores.close()).unwrap();
-    let backup = the_backup(&home, &path, 4);
-    assert_eq!(ledger(&home, &backup), [1, 2, 3, 4], "as it stood");
-    assert_eq!(
-        stored_pages(&home.real(&backup)),
-        original,
-        "the backup holds the legacy pages as they were"
-    );
-}
-
-#[test]
-fn test_a_legacy_wire_store_already_migrated_by_an_earlier_open_reads_too() {
-    let home = Home::new();
-    let (path, project) = archive(&home, OLD_BEFORE_0005, &[]);
-    block_on(async { open(&home.real(&path)).await?.close().await }).unwrap();
-    let mut stores = home.stores();
-    block_on(async {
-        let store = stores.open(&project).await.expect("read");
-        assert_eq!(tasks(store).await, 2);
-    });
-    block_on(stores.close()).unwrap();
-    assert_eq!(
-        backups(&home, &path).len(),
-        1,
-        "the one backup, of the first open"
-    );
-}
-
-#[test]
-fn test_a_legacy_wire_store_with_outbox_entries_is_refused_and_left_as_it_was() {
-    let home = Home::new();
-    let (path, project) = archive(&home, OLD_BEFORE_0005, &[]);
-    sql(
-        &home.real(&path),
-        "INSERT INTO outbox (id, origin, message) VALUES (x'01', 'tasks', x'0a00')",
-    );
-    let dir = path.parent().unwrap();
-    let before = tree(&home, dir);
-    let mut stores = home.stores();
-    let want = Some(StoreError::WireLegacyTransient {
-        outbox: 1,
-        dead_letters: 0,
-    });
-    assert_eq!(block_on(stores.open(&project)).map(drop).err(), want);
-    assert_eq!(
-        block_on(stores.open_existing(&project)).map(drop).err(),
-        want
-    );
-    assert_eq!(
-        block_on(stores.change_token(&project)).map(drop).err(),
-        want
-    );
-    assert!(stores.held.is_none(), "nothing held");
-    assert_eq!(tree(&home, dir), before, "not a byte, entry or mtime");
-    assert_eq!(backups(&home, &path), Vec::<PathBuf>::new(), "no backup");
-    let check = home.stores().check(&path);
-    let Err(report) = check else {
-        panic!("refused: {check:?}");
-    };
-    assert_eq!(report.code(), "angzarr-ports-store-wire-legacy-transient");
-    assert_eq!(tree(&home, dir), before, "the check wrote nothing");
-}
-
-#[test]
-fn test_a_store_whose_rows_fit_no_wire_is_refused_and_left_as_it_was() {
-    let home = Home::new();
-    let (path, project) = archive(&home, OLD_BEFORE_0005, &[]);
-    sql(&home.real(&path), "UPDATE events SET page = x'ffffffff'");
-    let dir = path.parent().unwrap();
-    let before = tree(&home, dir);
-    let mut stores = home.stores();
-    let refusal = block_on(stores.open(&project)).map(drop).err();
-    assert!(
-        matches!(refusal, Some(StoreError::WireUnrecognised { .. })),
-        "{refusal:?}"
-    );
-    assert!(stores.held.is_none());
-    assert_eq!(tree(&home, dir), before, "not a byte, entry or mtime");
-    assert_eq!(backups(&home, &path), Vec::<PathBuf>::new(), "no backup");
 }
 
 #[test]
@@ -1679,55 +1420,8 @@ fn test_a_new_store_is_of_the_current_wire() {
     assert_eq!(backups(&home, &path), Vec::<PathBuf>::new());
 }
 
-#[test]
-fn test_the_check_of_a_legacy_wire_store_reads_it_and_finds_it_intact() {
-    let home = Home::new();
-    let (path, _) = archive(&home, OLD_BEFORE_0005, &[]);
-    let checked = home.stores().check(&path).expect("checked, not refused");
-    assert!(matches!(checked, Checked::Intact), "{checked:?}");
-}
-
-#[test]
-fn test_an_export_of_a_legacy_wire_store_not_yet_migrated_is_refused_untouched() {
-    // Its ledger is older than the build's: the export migrates nothing.
-    use ports::StoreExport;
-    let home = Home::new();
-    let (path, _) = archive(&home, OLD_BEFORE_0005, &[]);
-    let before = home.read(&path);
-    let mut out = Vec::new();
-    let refused = home
-        .stores()
-        .export(&path, &[tasks_proto::FILE_DESCRIPTOR_SET], &mut out)
-        .expect_err("the ledger is not the build's");
-    assert_eq!(
-        refused.code(),
-        angzarr_store_transfer::ExportError::LedgerNotTheBuilds {
-            applied: String::new(),
-            build: String::new(),
-        }
-        .code()
-    );
-    assert!(out.is_empty());
-    assert_eq!(home.read(&path), before, "the file as it was: not migrated");
-    assert_eq!(backups(&home, &path), Vec::<PathBuf>::new(), "no backup");
-}
-
-#[test]
-fn test_an_export_of_a_migrated_legacy_wire_store_writes_every_page_in_the_current_shape() {
-    use ports::StoreExport;
-    let home = Home::new();
-    let (path, _) = archive(&home, OLD_BEFORE_0005, &[]);
-    block_on(async { open(&home.real(&path)).await?.close().await }).unwrap();
-    let mut out = Vec::new();
-    let exported = home
-        .stores()
-        .export(&path, &[tasks_proto::FILE_DESCRIPTOR_SET], &mut out)
-        .expect("it exports")
-        .expect("a database");
-    assert_eq!(exported.records, 3);
-    let text = String::from_utf8(out).unwrap();
-    assert!(text.contains("TaskAdded"), "payloads expanded by name");
-}
+#[path = "crossing.test.rs"]
+mod crossing;
 
 #[test]
 fn test_a_ledger_of_the_first_migration_alone_is_a_store_from_before_angzarr_embedded() {

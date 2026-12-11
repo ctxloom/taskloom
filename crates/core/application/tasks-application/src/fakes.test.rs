@@ -16,7 +16,8 @@ use angzarr_embedded::{
 };
 use coded_diagnostic::Report;
 use ports::{
-    HeldToken, Names, Project, ProjectIdentity, TaskStores, Timestamp, Uuid, WatchedStores,
+    Compared, FoldedStream, HeldToken, Imported, Names, Project, ProjectIdentity, Standing,
+    StoreCrossing, TaskStores, Timestamp, Uuid, WatchedStores,
 };
 
 /// Run a future whose every await is ready at once: the test support's.
@@ -225,6 +226,85 @@ pub struct FakeStores {
     pub others: std::collections::BTreeMap<String, Flaky>,
     pub handle: u64,
     pub before_token: Option<Meanwhile>,
+    pub crossing: FakeCrossing,
+}
+
+/// The crossing's port as the use case sees it: the standing it answers
+/// (`None`: current), the verdict a compare answers, and failures on cue.
+/// Each call is recorded by name, with what it was given.
+#[derive(Default)]
+pub struct FakeCrossing {
+    pub standing: Option<Result<Standing, Report>>,
+    pub verdict: Compared,
+    pub compare_fails: Option<Report>,
+    pub calls: Vec<String>,
+    /// The streams the last compare was given.
+    pub folded: Vec<FoldedStream>,
+}
+
+impl StoreCrossing for FakeStores {
+    async fn standing(&mut self, store: &std::path::Path) -> Result<Standing, Report> {
+        self.crossing
+            .calls
+            .push(format!("standing {}", store.display()));
+        self.crossing
+            .standing
+            .clone()
+            .unwrap_or(Ok(Standing::Current))
+    }
+
+    async fn import(
+        &mut self,
+        export: &std::path::Path,
+        into: &std::path::Path,
+        descriptors: &[&[u8]],
+    ) -> Result<Imported, Report> {
+        self.crossing.calls.push(format!(
+            "import {} {} {}",
+            export.display(),
+            into.display(),
+            descriptors.len()
+        ));
+        Ok(Imported {
+            from: 1,
+            records: 7,
+        })
+    }
+
+    async fn compare(
+        &mut self,
+        digest: &std::path::Path,
+        from: u32,
+        folded: &[FoldedStream],
+        _: &[&[u8]],
+    ) -> Result<Compared, Report> {
+        self.crossing
+            .calls
+            .push(format!("compare {} {from}", digest.display()));
+        self.crossing.folded = folded.to_vec();
+        match self.crossing.compare_fails.clone() {
+            Some(report) => Err(report),
+            None => Ok(self.crossing.verdict.clone()),
+        }
+    }
+
+    async fn swap(
+        &mut self,
+        store: &std::path::Path,
+        crossed: &std::path::Path,
+    ) -> Result<PathBuf, Report> {
+        self.crossing
+            .calls
+            .push(format!("swap {} {}", store.display(), crossed.display()));
+        Ok(store.with_file_name("state.db.pre-crossing"))
+    }
+
+    async fn discard(&mut self, crossed: &std::path::Path) -> Result<(), Report> {
+        self.crossing
+            .calls
+            .push(format!("discard {}", crossed.display()));
+        Ok(())
+    }
 }
 
 impl FakeStores {

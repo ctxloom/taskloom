@@ -3,7 +3,8 @@
 //! checking the project's database for damage (`heal`), binding a directory to an existing project (`repoint`), taking the other projects' registrations of the root out of the registry (`unbind`), and
 //! the databases no live registered path points at (`orphans`, removed
 //! only by name), and a project's database written out whole, never
-//! changed (`store export`).
+//! changed (`store export`), and the projects whose stores `store import`
+//! carries across (every one the registry names).
 //!
 //! The marker is authoritative: where `.project-id` and the registry
 //! disagree, the registry heals toward the marker. A change is planned
@@ -117,6 +118,33 @@ impl<A: ProjectRename, C> Projects<A, C> {
             RenameError::Refused(report) => ProjectError::Refused(report),
             RenameError::Failed(report) => ProjectError::Port(report),
         })
+    }
+}
+
+impl<A: ProjectAdmin, C> Projects<A, C> {
+    /// `store import`'s projects: the one `pinned` names, or else every
+    /// project the registry names (whichever directory the command runs
+    /// in), each once in the registry's order, with its store and its
+    /// first registered path. A project whose path is gone is named too:
+    /// its store is still there to cross.
+    pub fn stores_to_cross(
+        &mut self,
+        pinned: Option<&str>,
+    ) -> Result<Vec<ports::Project>, ProjectError> {
+        let survey = self.admin.survey(pinned).map_err(ProjectError::Port)?;
+        let ids: Vec<&str> = match (pinned, &survey.resolved) {
+            (Some(_), Some((id, _))) => vec![id.as_str()],
+            (Some(_), None) => return Err(ProjectError::NoProject),
+            (None, _) => survey.registered(),
+        };
+        Ok(ids
+            .into_iter()
+            .map(|id| ports::Project {
+                id: id.to_string(),
+                root: survey.entries_of(id).next().map(|e| e.canonical.clone()),
+                store: survey.store(id),
+            })
+            .collect())
     }
 }
 

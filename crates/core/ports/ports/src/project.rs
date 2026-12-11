@@ -1,8 +1,10 @@
 //! What a directory's project identity rests on, and the changes that
 //! repair or rebind it, and whether a project's database is sound: the
 //! ports behind the `project` commands. And a project's database written
-//! out whole, behind `store export`.
+//! out whole, behind `store export`, and carried from an older build's
+//! format, behind `store import`.
 
+use std::future::Future;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -84,6 +86,18 @@ impl Survey {
     /// The registry's entries for the canonical path `path`.
     pub fn entries_at<'s>(&'s self, path: &'s str) -> impl Iterator<Item = &'s Registered> + 's {
         self.registry.iter().filter(move |e| e.canonical == path)
+    }
+
+    /// Every project the registry names, each once, in the order of its
+    /// first entry.
+    pub fn registered(&self) -> Vec<&str> {
+        let mut ids: Vec<&str> = Vec::new();
+        for entry in &self.registry {
+            if !ids.contains(&entry.id.as_str()) {
+                ids.push(&entry.id);
+            }
+        }
+        ids
     }
 
     /// The registry's entries for `id`.
@@ -209,6 +223,106 @@ pub trait StoreExport {
         descriptors: &[&[u8]],
         out: &mut dyn Write,
     ) -> Result<Option<Exported>, Report>;
+}
+
+/// Where a project's database stands against this build's store format.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Standing {
+    /// No database is there.
+    Absent,
+    /// This build's format: opened as it is (migrated, if a later build of
+    /// this format added migrations).
+    Current,
+    /// An older build wrote it, so this build cannot open it: it crosses by
+    /// the older build's export (`export`) and fold digest (`digest`),
+    /// both beside it.
+    Older { export: PathBuf, digest: PathBuf },
+}
+
+/// What an import landed: the version the export was written at, and how
+/// many records it held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Imported {
+    pub from: u32,
+    pub records: u64,
+}
+
+/// One stream of a store this build folded: its cover, its head, and its
+/// state in its snapshot form (none for an aggregate that takes no
+/// snapshot).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FoldedStream {
+    pub cover: angzarr_ports::angzarr_proto::v1::Cover,
+    pub head: u64,
+    pub state: Option<prost_types::Any>,
+}
+
+/// How the older build's digest of a store compares with this build's
+/// fold of its import, stream by stream (angzarr-store-transfer's
+/// `DigestVerdict`).
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Compared {
+    /// Same head, and a state folded alike.
+    pub equal: Vec<angzarr_ports::angzarr_proto::v1::Cover>,
+    /// Same head, but no state to compare: never counted as equal.
+    pub not_compared: Vec<angzarr_ports::angzarr_proto::v1::Cover>,
+    /// A different head or state, or a stream on one side only.
+    pub differ: Vec<angzarr_ports::angzarr_proto::v1::Cover>,
+}
+
+impl Compared {
+    /// Whether every stream compared equal: none differs, none went
+    /// uncompared.
+    pub fn all_equal(&self) -> bool {
+        self.differ.is_empty() && self.not_compared.is_empty()
+    }
+}
+
+/// A project's database carried from an older build's format to this
+/// build's (the crossing): the older build's export imported into a fresh
+/// store beside it, which this build folds and compares with the older
+/// build's digest, and which replaces the database only when the two
+/// agree. The database itself is never written: it is moved aside whole.
+pub trait StoreCrossing {
+    /// Where the database at `store` stands, read without opening it.
+    /// Refused (the store's coded refusal, naming the export and digest to
+    /// write): an older build's database without both beside it.
+    fn standing(&mut self, store: &Path) -> impl Future<Output = Result<Standing, Report>> + Send;
+
+    /// A fresh store at `into` (any left there by an earlier crossing
+    /// removed first), checked and filled from the older build's `export`,
+    /// its payloads decoded through `descriptors` (encoded
+    /// `FileDescriptorSet`s: the app's own; angzarr's are always taken),
+    /// and closed. Nothing lands unless every record passes.
+    fn import(
+        &mut self,
+        export: &Path,
+        into: &Path,
+        descriptors: &[&[u8]],
+    ) -> impl Future<Output = Result<Imported, Report>> + Send;
+
+    /// The older build's `digest`, read at the version its export was
+    /// written at (`from`), compared with `folded`, through `descriptors`.
+    fn compare(
+        &mut self,
+        digest: &Path,
+        from: u32,
+        folded: &[FoldedStream],
+        descriptors: &[&[u8]],
+    ) -> impl Future<Output = Result<Compared, Report>> + Send;
+
+    /// The database at `store` (with its log and shared memory) moved aside
+    /// whole to its backup, and `crossed` moved into its place; the backup's
+    /// path. Refused: a backup already there, which is never overwritten.
+    fn swap(
+        &mut self,
+        store: &Path,
+        crossed: &Path,
+    ) -> impl Future<Output = Result<PathBuf, Report>> + Send;
+
+    /// The fresh store at `crossed` removed, with what SQLite keeps beside
+    /// it; nothing there is nothing to remove.
+    fn discard(&mut self, crossed: &Path) -> impl Future<Output = Result<(), Report>> + Send;
 }
 
 #[cfg(test)]

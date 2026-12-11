@@ -473,6 +473,24 @@ where
     }
 }
 
+impl<I, S, N, C, D, G> crate::CrossingService for Service<I, S, N, C, D, G>
+where
+    I: Send,
+    S: TaskStores + ports::StoreCrossing + Send,
+    N: Send,
+    C: Send,
+    D: Send,
+    G: Send,
+{
+    async fn cross(
+        &mut self,
+        project: ports::Project,
+        descriptors: &[&[u8]],
+    ) -> Result<crate::Crossing, AppError> {
+        crate::crossing::cross(&mut self.stores, &self.registry, &project, descriptors).await
+    }
+}
+
 impl<I, S, N, C, D, G> WatchService for Service<I, S, N, C, D, G>
 where
     I: ProjectIdentity + Send,

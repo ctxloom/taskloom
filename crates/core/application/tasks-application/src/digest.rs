@@ -9,7 +9,7 @@ use std::future::Future;
 
 use angzarr_embedded::{Kernel, Registry};
 use coded_diagnostic::Report;
-use ports::{ProjectIdentity, TaskStores};
+use ports::{Project, ProjectIdentity, TaskStores};
 use tasks::schema::SchemaAggregate;
 use tasks::TaskAggregate;
 
@@ -45,7 +45,17 @@ pub(crate) async fn fold<I: ProjectIdentity, S: TaskStores>(
         .for_read(pinned)
         .map_err(AppError::Identity)?
         .ok_or(AppError::NoProject)?;
-    let Some(store) = stores.open_existing(&project).await.map_err(failed)? else {
+    fold_store(stores, registry, &project).await
+}
+
+/// Every task stream of `project`'s store, then its schema stream, folded
+/// under `registry`; empty where it has no store.
+pub(crate) async fn fold_store<S: TaskStores>(
+    stores: &mut S,
+    registry: &Registry,
+    project: &Project,
+) -> Result<Vec<Folded>, AppError> {
+    let Some(store) = stores.open_existing(project).await.map_err(failed)? else {
         return Ok(Vec::new());
     };
     let kernel = Kernel::new(registry);

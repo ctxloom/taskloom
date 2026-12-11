@@ -5,7 +5,7 @@
 //! 32; a decline (the request or the state forbids it, a usage error among
 //! them) 48; a check that examined the store and found it unworkable 49.
 
-use super::{project_with_store, Env, Jq, Ran, NEWER_THAN_THE_BUILD};
+use super::{project_with_store, Env, Jq, Ran, OLD_82F01B8};
 
 const SESSION: &str = "exit-codes-harp";
 
@@ -77,11 +77,11 @@ fn test_a_request_the_state_forbids_exits_48_under_either_flag_setting() {
 #[test]
 fn test_a_store_that_cannot_be_used_is_a_failure_exiting_32() {
     let env = Env::new(SESSION);
-    project_with_store(&env, NEWER_THAN_THE_BUILD);
+    project_with_store(&env, OLD_82F01B8);
     exits(
         &env.run(&["tasks", "list"]),
         32,
-        "a store newer than the build",
+        "a store an older build wrote",
     );
     exits(
         &env.run(&["tasks", "list", "--detailed-exitcode"]),

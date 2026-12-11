@@ -17,6 +17,9 @@ sqlx.workspace = true
 # The export's JSONL (store-export-import.plan.md): Export's rows checked
 # and written in proto3's JSON mapping.
 angzarr-store-transfer.workspace = true
+# The crossing: the older build's export and digest, an envelope a line,
+# unwrapped to the transfer's lines.
+serde_json.workspace = true
 file-lock.workspace = true
 file-system.workspace = true
 os.workspace = true
@@ -26,11 +29,12 @@ ports.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
+# The crossing's tests: a digest's roots, as proto3 JSON writes them.
+base64.workspace = true
 fluent-syntax.workspace = true
 # The export's tests: payloads the tasks protos' descriptors name, and the
 # JSON lines read back.
 prost.workspace = true
-serde_json.workspace = true
 tasks-proto.workspace = true
 # The embedded store's test pages: their payloads and instants.
 prost-types.workspace = true

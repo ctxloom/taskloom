@@ -206,12 +206,22 @@ angzarr workspace's `angzarr-embedded` crate), opened at
 `SqliteStores`. ctxloom writes no SQL of its own. A store from before
 angzarr-embedded (annals-store-sql's) is refused, naming its backup
 (`state.db.pre-embedded`), never migrated in place (the owner's ruling
-D2). Any other store older than the build is migrated when it is opened,
-by a read as by a write (the owner's ruling, 2026-10-31): angzarr-store-sqlite
-does it on every open, through angzarr-ports' `Migrations`, after backing
-the store up beside itself through its `Backup`
-(`state.db.pre-<applied level>-<UTC time>`); one newer than the build, or
-one a migration failed or changed in, is refused untouched.
+D2). A store any older build wrote is in a format this build cannot open
+(angzarr spec 2715504 changed a stored page's `sequence`, and angzarr
+rewrote migrations 0008 and 0010): its ledger lacks this format's first
+migration (0011, `import`). Every open, the check and the export refuse it
+before opening anything, left byte for byte: `task-store-sqlite-needs-export`
+(`path`, and the `export` and `digest` that build writes beside it,
+`state.db.export.jsonl` and `state.db.digest.jsonl`), or, once both are
+there, `task-store-sqlite-needs-import`, each inside
+`angzarr-ports-store-unavailable`. It crosses by `manage store import`
+(below). A store of this format whose ledger is behind the build's is
+migrated when it is opened, by a read as by a write (the owner's ruling,
+2026-10-31): angzarr-store-sqlite does it on every open, through
+angzarr-ports' `Migrations`, after backing the store up beside itself
+through its `Backup` (`state.db.pre-<applied level>-<UTC time>`); one newer
+than the build, or one a migration failed or changed in, is refused
+untouched.
 
 A store is its owner's alone (the owner's ruling, 2026-11-12): every open
 of it, to write or to read, sets its directory 0700 and the file, its
@@ -234,28 +244,9 @@ own. A read's connection is read-only, and SQLite leaves an empty log and
 index beside the file after it. A test looks at the files the moment the
 close returns, never polling for the log's removal.
 
-A store an older generation of the build wrote is read, not refused. Its
-event pages are of angzarr's legacy wire (`io.angzarr.v0`: `payload` at
-field 3, `meta` at 8, `sequence` at 9; the current `EventPage` has `event`,
-`meta`, `sequence` at 1, 2, 3), and angzarr-store-sqlite owns the crossing:
-its migration 0009 adds each row's `wire` column and the store's stamp
-(oldest, newest), classifying every row by the shape of its bytes, and a
-read decodes a row as its own version and maps it to the current types. The
-page bytes are mapped on read and never rewritten; only the schema
-migration writes, and it backs the store up first like any migration
-(`state.db.pre-<applied level>-<UTC time>`). task-store-sqlite adds no
-decoder of its own. A store not yet stamped (its ledger lacks 0009) is
-surveyed before any open, by angzarr's `SqliteStore::detect_wire_at`, on a
-COPY of the file in a private directory under the temp directory (a
-read-only connection to a store in WAL mode makes its `-wal` and `-shm`
-beside it, and the store is to stay byte for byte as it was), and refused,
-untouched, with angzarr's refusal: `WireLegacyTransient`
-(`angzarr-ports-store-wire-legacy-transient`) when it holds outbox entries
-or dead letters of the old wire, `WireUnrecognised` when a row fits no wire.
-A store stamped with a newer wire than the build's is refused by the open
-(`WireNewerThanBuild`). A new store is stamped the current wire. The
-survey and the refusals are the crate's `refuse_if_unusable`; a store from
-before angzarr-embedded is still `task-store-sqlite-predates-embedded`.
+The judgement is the crate's `stand`, on a read-only connection to the
+ledger alone (`immutable` where no log holds commits, so nothing is made
+beside the file).
 The one SQL this crate runs is the ledger read.
 
 The data directory (the registry, the stores, the JSONL logs) is
@@ -334,8 +325,9 @@ stderr but a failure under text; under json a failure is the error envelope.
 the schema stream, in the store's order: cover, head and, for a domain that
 takes a snapshot, state), as angzarr-embedded's `Kernel::fold_digest` folds
 it: an envelope line (`taskloom.cli.v1.FoldDigest`) under json, a human line
-under text; two builds' digests of one store's crossing must agree in their
-values. `manage schema export` is tagma's syntax as text, and under json one
+under text, after a header line (angzarr's `{"header": {"format":
+"angzarr-fold-digest", "schema_version": N}}`); two builds' digests of one
+store's crossing must agree in their values. `manage schema export` is tagma's syntax as text, and under json one
 `taskloom.cli.v1.SchemaExport` envelope whose value is that text. Plans are
 files, so they have no stream and no line.
 The export is `store-cli` over `project-application`'s `Projects::export`
@@ -343,11 +335,36 @@ and the `StoreExport` port, which task-store-sqlite implements: core's
 `Export` port is the store's own (every row, as a list), and `StoreExport`
 is the path-level command around it (the refusals of every open, then the
 ledger, then the read-only open), so the two are not duplicates. Before it
-opens anything the export refuses what every open refuses (a store the wire survey refuses, one from before angzarr-embedded), and then a ledger
+opens anything the export refuses what every open refuses (an older build's store, one from before angzarr-embedded), and then a ledger
 that is not exactly this build's migration set
 (`angzarr-store-transfer-ledger-not-the-builds`); it migrates, backs up and
 writes nothing. Run it on a copy (`VACUUM INTO`): a store with outbox
 entries still to deliver is refused.
+
+`manage store import` is the crossing (the owner's P1 ruling, 2026-12-11):
+for every project the registry names (each once, in its order; `--project`
+crosses that one alone), a store an older build wrote is carried to this
+build's format from that build's `manage store export` and `manage store
+fold-digest`, written beside the store as `state.db.export.jsonl` and
+`state.db.digest.jsonl` (its json envelopes, unwrapped on reading). The
+export is checked whole, landed in a fresh store (`state.db.crossing`),
+folded as `fold-digest` folds, and compared with the older digest through
+angzarr-store-transfer's `compare_digests`; only when every stream agrees
+(`all_equal`: a stream with no state to compare never counts) is the old
+store moved aside whole (`state.db.pre-crossing`, with its `-wal` and
+`-shm`; never overwritten: `task-store-sqlite-backup-exists`) and the fresh
+one moved into its place. Anything short of that removes the fresh store and
+leaves the old one as it was (`tasks-application-digests-differ`, 48). A
+store of this format, or none, is left as it is. A line a project
+(`taskloom.cli.v1.StoreCrossing`: `project`, `store`, `outcome` crossed,
+current, absent or not-crossed, and for a crossing its `backup`, `records`
+and `streams`), a failure on its own line; every project is tried, and the
+exit is the worst. The port is `StoreCrossing` (task-store-sqlite), the use
+case tasks-application's `CrossingService`, the projects
+project-application's `Projects::stores_to_cross`. taskloom's aggregates
+take no snapshot, so neither digest holds a state and no stream compares
+equal yet: a real crossing refuses until the owner decides how the
+digests are to agree.
 
 There is no unit of work: each handling step is one atomic write. The
 kernel owns retries (angzarr's owner ruling, 2026-10-31): a command that

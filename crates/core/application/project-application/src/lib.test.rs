@@ -871,3 +871,96 @@ fn test_a_refused_rename_is_a_decline_and_a_failed_one_a_failure() {
     assert!(matches!(&failed, ProjectError::Port(_)));
     assert_eq!(failed.exit(), Exit::FAILED);
 }
+
+// ---------------------------------------------------------------- crossing
+
+/// The registry's projects, each with its store, as the crossing walks
+/// them.
+fn crossing_ids(stores: &[ports::Project]) -> Vec<(String, PathBuf)> {
+    stores
+        .iter()
+        .map(|p| (p.id.clone(), p.store.clone()))
+        .collect()
+}
+
+#[test]
+fn test_the_crossing_walks_every_registered_project_once_in_the_registrys_order() {
+    let mut projects = projects(Survey {
+        registry: vec![
+            entry("b-proj", "/x", true),
+            entry("a-proj", "/w", true),
+            entry("b-proj", "/y", false),
+        ],
+        ..survey()
+    });
+    let stores = projects.stores_to_cross(None).expect("named");
+    assert_eq!(
+        crossing_ids(&stores),
+        [
+            (
+                s("b-proj"),
+                PathBuf::from("/h/.ctxloom/projects/b-proj/state.db")
+            ),
+            (
+                s("a-proj"),
+                PathBuf::from("/h/.ctxloom/projects/a-proj/state.db")
+            ),
+        ],
+        "a moved tree's project too: its store is still there to cross"
+    );
+    assert_eq!(
+        stores[0].root.as_deref(),
+        Some("/x"),
+        "its first entry's path"
+    );
+    assert_eq!(projects.admin().surveyed, [None]);
+}
+
+#[test]
+fn test_a_pinned_crossing_walks_the_pinned_project_alone() {
+    let mut projects = projects(Survey {
+        registry: vec![entry("a-proj", "/w", true)],
+        resolved: Some((s("lone-proj"), IdSource::Flag)),
+        ..survey()
+    });
+    let stores = projects.stores_to_cross(Some("lone-proj")).expect("named");
+    assert_eq!(
+        crossing_ids(&stores),
+        [(
+            s("lone-proj"),
+            PathBuf::from("/h/.ctxloom/projects/lone-proj/state.db")
+        )]
+    );
+    assert_eq!(stores[0].root, None, "registered nowhere");
+    assert_eq!(projects.admin().surveyed, [Some(s("lone-proj"))]);
+}
+
+#[test]
+fn test_a_crossing_with_no_registry_walks_nothing() {
+    let mut projects = projects(survey());
+    assert_eq!(projects.stores_to_cross(None), Ok(Vec::new()));
+}
+
+#[test]
+fn test_a_crossing_whose_registry_cannot_be_read_fails_with_why() {
+    let mut projects = Projects::new(
+        Fake {
+            survey: survey(),
+            surveyed: Vec::new(),
+            applied: Vec::new(),
+            refuse: Some(Report::new("project-registry-unreadable")),
+            renamed: Vec::new(),
+            rename_answer: Ok(Renamed::Nothing),
+        },
+        FakeCheck {
+            found: Ok(Checked::Absent),
+            checked: Vec::new(),
+        },
+    );
+    assert_eq!(
+        projects.stores_to_cross(None),
+        Err(ProjectError::Port(Report::new(
+            "project-registry-unreadable"
+        )))
+    );
+}

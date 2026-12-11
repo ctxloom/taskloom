@@ -53,3 +53,4 @@ prune-no-status = a prune needs at least one status to select by: an empty statu
 prune-age-required = a prune needs an age: an offset like 30d, or a date like 2026-01-01
 prune-age-not-positive = the age { $age } is not a positive age
 prune-age-unreadable = the age { $age } is neither an offset (30d, 12w, 720h) nor a date (2026-01-01)
+digests-differ = the store { $store } did not cross: { $differ } of its streams fold otherwise in this taskloom, and { $not_compared } could not be compared (no state to compare); it is left as it was

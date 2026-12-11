@@ -10,7 +10,9 @@ use coded_diagnostic::{Diagnostic, Report};
 use presentation::{Catalog, Format};
 use project_application::{Change, Exported, ProjectAdmin, Projects, StoreExport, Survey};
 use prost::Message;
-use tasks_application::{AppError, DigestService, Folded};
+use std::collections::BTreeMap;
+
+use tasks_application::{AppError, Crossing, CrossingService, DigestService, Folded};
 
 use super::{run, Command, Settings, UseCases};
 
@@ -35,9 +37,11 @@ fn parse(args: &[&str]) -> Command {
     command
 }
 
-/// A survey resolving the project `jolly-mute-magma`.
+/// A survey resolving the project `jolly-mute-magma` (or the pinned one),
+/// its registry `registry`.
 struct Fake {
     pinned: Vec<Option<String>>,
+    registry: Vec<project_application::Registered>,
 }
 
 impl ProjectAdmin for Fake {
@@ -47,12 +51,12 @@ impl ProjectAdmin for Fake {
             work_root: "/w".to_string(),
             root: "/w".to_string(),
             resolved: Some((
-                "jolly-mute-magma".to_string(),
+                pinned.unwrap_or("jolly-mute-magma").to_string(),
                 project_application::IdSource::Marker,
             )),
             marker: Some("jolly-mute-magma".to_string()),
             legacy_marker: None,
-            registry: Vec::new(),
+            registry: self.registry.clone(),
             databases: Vec::new(),
             projects: PathBuf::from("/h/.ctxloom/projects"),
         })
@@ -85,10 +89,31 @@ impl StoreExport for FakeExport {
     }
 }
 
-/// A digest answering `folded`, the pins it was given recorded.
+/// A digest answering `folded`, the pins it was given recorded; and the
+/// crossing, answering `crossed` for each project by id (current for any
+/// other), each project and the descriptor sets it was given recorded.
 struct Digest<E> {
     folded: Result<Vec<Folded>, E>,
     pins: Vec<Option<String>>,
+    crossed: BTreeMap<String, Result<Crossing, AppError>>,
+    crossings: Vec<(String, PathBuf, usize)>,
+}
+
+impl CrossingService for Digest<AppError> {
+    fn cross(
+        &mut self,
+        project: tasks_application::Project,
+        descriptors: &[&[u8]],
+    ) -> impl Future<Output = Result<Crossing, AppError>> + Send {
+        self.crossings
+            .push((project.id.clone(), project.store, descriptors.len()));
+        let answer = self
+            .crossed
+            .get(&project.id)
+            .cloned()
+            .unwrap_or(Ok(Crossing::Current));
+        std::future::ready(answer)
+    }
 }
 
 impl DigestService for Digest<AppError> {
@@ -140,13 +165,18 @@ struct Ran {
 struct World {
     projects: Projects<Fake, FakeExport>,
     tasks: Digest<AppError>,
+    /// How many descriptor sets the binary gives (0 or 1).
+    descriptors: usize,
 }
 
 impl World {
     fn new() -> World {
         World {
             projects: Projects::new(
-                Fake { pinned: Vec::new() },
+                Fake {
+                    pinned: Vec::new(),
+                    registry: Vec::new(),
+                },
                 FakeExport {
                     answer: Ok(Some(Exported {
                         records: 0,
@@ -158,7 +188,10 @@ impl World {
             tasks: Digest {
                 folded: Ok(vec![folded(1, "one")]),
                 pins: Vec::new(),
+                crossed: BTreeMap::new(),
+                crossings: Vec::new(),
             },
+            descriptors: 0,
         }
     }
 
@@ -170,7 +203,7 @@ impl World {
         let sets: [&[u8]; 1] = [b""];
         let settings = Settings {
             project,
-            descriptors: &sets[..0],
+            descriptors: &sets[..self.descriptors],
             format,
             prog: "taskloom",
         };
@@ -202,6 +235,7 @@ impl World {
 fn test_the_group_parses_export_and_fold_digest() {
     assert_eq!(parse(&["store", "export"]), Command::Export);
     assert_eq!(parse(&["store", "fold-digest"]), Command::FoldDigest);
+    assert_eq!(parse(&["store", "import"]), Command::Import);
 }
 
 /// The envelopes on `out`, one a line.
@@ -254,7 +288,10 @@ fn test_export_in_text_is_a_human_line_a_record() {
 fn test_an_export_refused_says_why_on_stderr_and_exits_48() {
     let mut world = World::new();
     world.projects = Projects::new(
-        Fake { pinned: Vec::new() },
+        Fake {
+            pinned: Vec::new(),
+            registry: Vec::new(),
+        },
         FakeExport {
             answer: Ok(None),
             given: Vec::new(),
@@ -358,4 +395,189 @@ fn test_fold_digest_orders_the_streams_as_the_store_does_whichever_aggregate_fol
         })
         .collect();
     assert_eq!(ids, ["schema", "task-1", "task-2"], "by domain, then root");
+}
+
+// ---------------------------------------------------------------- import
+
+/// A registry entry for `id` at `path`.
+fn registered(id: &str, path: &str) -> project_application::Registered {
+    project_application::Registered {
+        id: id.to_string(),
+        path: path.to_string(),
+        canonical: path.to_string(),
+        exists: true,
+    }
+}
+
+/// A world whose registry names three projects (one twice), and whose
+/// crossing answers each as `answers` says (current where it says
+/// nothing).
+fn registry_of_three(answers: &[(&str, Result<Crossing, AppError>)]) -> World {
+    let mut world = World::new();
+    world.projects = Projects::new(
+        Fake {
+            pinned: Vec::new(),
+            registry: vec![
+                registered("old-proj", "/a"),
+                registered("new-proj", "/b"),
+                registered("old-proj", "/c"),
+                registered("gone-proj", "/d"),
+            ],
+        },
+        FakeExport {
+            answer: Ok(None),
+            given: Vec::new(),
+        },
+    );
+    world.tasks.crossed = answers
+        .iter()
+        .map(|(id, answer)| (id.to_string(), answer.clone()))
+        .collect();
+    world.descriptors = 1;
+    world
+}
+
+fn crossed_old() -> (&'static str, Result<Crossing, AppError>) {
+    (
+        "old-proj",
+        Ok(Crossing::Crossed {
+            backup: PathBuf::from("/h/.ctxloom/projects/old-proj/state.db.pre-crossing"),
+            records: 15,
+            streams: 5,
+        }),
+    )
+}
+
+#[test]
+fn test_import_crosses_every_registered_project_once_and_says_a_line_each() {
+    let mut world = registry_of_three(&[crossed_old(), ("gone-proj", Ok(Crossing::Absent))]);
+    let ran = world.run(&["store", "import"], None);
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.err, "");
+    let lines = envelopes(&ran.out);
+    let values: Vec<serde_json::Value> = lines
+        .iter()
+        .map(|line| {
+            assert_eq!(line["type"], "taskloom.cli.v1.StoreCrossing");
+            assert_eq!(line["error"], serde_json::Value::Null);
+            line["value"].clone()
+        })
+        .collect();
+    assert_eq!(
+        values,
+        [
+            serde_json::json!({
+                "project": "old-proj",
+                "store": "/h/.ctxloom/projects/old-proj/state.db",
+                "outcome": "crossed",
+                "backup": "/h/.ctxloom/projects/old-proj/state.db.pre-crossing",
+                "records": 15,
+                "streams": 5,
+            }),
+            serde_json::json!({
+                "project": "new-proj",
+                "store": "/h/.ctxloom/projects/new-proj/state.db",
+                "outcome": "current",
+            }),
+            serde_json::json!({
+                "project": "gone-proj",
+                "store": "/h/.ctxloom/projects/gone-proj/state.db",
+                "outcome": "absent",
+            }),
+        ]
+    );
+    let crossed: Vec<(&str, usize)> = world
+        .tasks
+        .crossings
+        .iter()
+        .map(|(id, _, sets)| (id.as_str(), *sets))
+        .collect();
+    assert_eq!(
+        crossed,
+        [("old-proj", 1), ("new-proj", 1), ("gone-proj", 1)],
+        "each once, the descriptors given"
+    );
+    assert_eq!(world.projects.admin().pinned, [None]);
+}
+
+#[test]
+fn test_import_of_a_pinned_project_crosses_that_one_alone() {
+    let mut world = registry_of_three(&[crossed_old()]);
+    let ran = world.run(&["store", "import"], Some("lone-proj"));
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(envelopes(&ran.out).len(), 1);
+    assert_eq!(world.tasks.crossings.len(), 1);
+    assert_eq!(world.tasks.crossings[0].0, "lone-proj");
+}
+
+fn differs(store: &str) -> AppError {
+    AppError::DigestsDiffer {
+        store: store.to_string(),
+        differ: 0,
+        not_compared: 5,
+    }
+}
+
+#[test]
+fn test_a_project_that_does_not_cross_says_why_on_its_line_and_the_rest_still_cross() {
+    let refused = (
+        "old-proj",
+        Err(differs("/h/.ctxloom/projects/old-proj/state.db")),
+    );
+    let mut world = registry_of_three(&[refused]);
+    let ran = world.run(&["store", "import"], None);
+    assert_eq!(ran.code, 48, "the refusal's exit");
+    let lines = envelopes(&ran.out);
+    assert_eq!(lines.len(), 3, "a line each: {}", ran.out);
+    assert_eq!(lines[0]["value"]["outcome"], "not-crossed");
+    assert_eq!(
+        lines[0]["error"]["code"],
+        "tasks-application-digests-differ"
+    );
+    assert_eq!(lines[1]["value"]["outcome"], "current");
+    assert_eq!(lines[1]["error"], serde_json::Value::Null);
+    assert_eq!(world.tasks.crossings.len(), 3, "the rest still crossed");
+}
+
+#[test]
+fn test_a_failure_outranks_a_refusal_in_the_exit() {
+    let failed = (
+        "new-proj",
+        Err(AppError::Crossing(Report::new(
+            "task-store-sqlite-crossing",
+        ))),
+    );
+    let refused = ("old-proj", Err(differs("/s")));
+    let mut world = registry_of_three(&[refused, failed]);
+    let ran = world.run(&["store", "import"], None);
+    assert_eq!(ran.code, 32);
+}
+
+#[test]
+fn test_import_in_text_is_a_human_line_a_project_and_each_failure_on_stderr() {
+    let refused = (
+        "new-proj",
+        Err(differs("/h/.ctxloom/projects/new-proj/state.db")),
+    );
+    let mut world = registry_of_three(&[crossed_old(), refused]);
+    let ran = world.run_in(Format::Text, &["store", "import"], None);
+    assert_eq!(ran.code, 48);
+    assert_eq!(
+        ran.out,
+        "old-proj: crossed, 15 records over 5 streams; the old store is at \
+         /h/.ctxloom/projects/old-proj/state.db.pre-crossing\n\
+         new-proj: not crossed\n\
+         gone-proj: current\n"
+    );
+    assert!(ran.err.starts_with("taskloom: "), "{}", ran.err);
+    assert_eq!(ran.err.lines().count(), 1, "{}", ran.err);
+}
+
+#[test]
+fn test_import_with_no_registered_project_says_nothing_and_succeeds() {
+    let mut world = World::new();
+    let ran = world.run(&["store", "import"], None);
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.out, "");
+    assert!(world.tasks.crossings.is_empty());
 }

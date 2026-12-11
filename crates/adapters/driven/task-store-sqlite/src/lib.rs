@@ -26,17 +26,16 @@
 //!   (`angzarr-ports-store-newer-than-build`, `-migration-failed`,
 //!   `-migration-changed`). ctxloom writes no SQL, and takes no backup of
 //!   its own.
-//! - A store an older generation wrote (event pages of angzarr's legacy
-//!   wire, `io.angzarr.v0`) is read, not refused: the open's migration
-//!   (angzarr-store-sqlite's, backed up first like any) stamps each row
-//!   with the wire that wrote it, and a read decodes it as its own version
-//!   and maps it to the current types; page bytes are never rewritten.
-//!   Before anything is opened, a store not yet stamped is surveyed on a
-//!   read-only connection (`connect::detect_wire_at`) and refused,
-//!   untouched, if the open would refuse it: transient messages of the old
-//!   wire it holds (`WireLegacyTransient`) or rows that fit no wire
-//!   (`WireUnrecognised`). A store stamped with a newer wire than this
-//!   build's is refused by the open (`WireNewerThanBuild`).
+//! - A store an older build wrote is in a format this build cannot open
+//!   (angzarr spec 2715504 changed a stored page's `sequence`, and angzarr
+//!   rewrote migrations 0008 and 0010): its ledger lacks this format's
+//!   first migration (0011). Its ledger is read before any open (`stand`)
+//!   and it is refused, untouched, naming where the older build writes its
+//!   export and fold digest beside it ([`StoreOpenError::NeedsExport`]),
+//!   or, once both are there, the import ([`StoreOpenError::NeedsImport`]).
+//!   It crosses through [`StoreCrossing`](ports::StoreCrossing) (the
+//!   `crossing` module): the export landed in a fresh store beside it,
+//!   then swapped in, the old store moved aside whole.
 //! - A store written before angzarr-embedded (annals-store-sql's, its
 //!   ledger only its first migration) is refused by both, keyed
 //!   [`StoreOpenError::PredatesEmbedded`] with its `path` and the
@@ -78,7 +77,7 @@
 //!   as `ext_err_txt` there too. No database is no damage.
 //! - [`StoreExport`] writes a database whole as angzarr-store-transfer's
 //!   JSONL (store-export-import.plan.md). A store the opens refuse (an
-//!   older generation's, one from before angzarr-embedded) is refused the
+//!   older build's, one from before angzarr-embedded) is refused the
 //!   same way; then its ledger is read without opening it and refused
 //!   unless it is exactly the build's migration set, so nothing is
 //!   migrated or backed up; then opened read-only.
@@ -86,6 +85,7 @@
 //! - Errors are angzarr-ports' [`StoreError`]; this crate's own refusals
 //!   travel in it as a cause, its code and args.
 
+mod crossing;
 mod error;
 mod lock;
 
@@ -99,10 +99,11 @@ use angzarr_embedded::angzarr_store_sqlite::{Integrity, SqlError, SqliteStore};
 use angzarr_ports::{StoreError, Watch};
 use angzarr_store_transfer::{check_ledger, descriptor_pool};
 use coded_diagnostic::Report;
-use file_system::{Fs, Perms};
+use file_system::Fs;
 use os::Mode;
 use ports::{
-    Checked, Exported, HeldToken, Project, StoreCheck, StoreExport, TaskStores, WatchedStores,
+    Checked, Exported, HeldToken, Project, Standing, StoreCheck, StoreExport, TaskStores,
+    WatchedStores,
 };
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{ConnectOptions, Connection};
@@ -183,7 +184,7 @@ impl SqliteStores {
         let real = real(&*self.fs, path).map_err(unavailable)?;
         refuse_if_unusable(&*self.fs, &real, path)
             .await
-            .map_err(Refused::into_store_error)?;
+            .map_err(unavailable)?;
         // After the refusals: an archive is left byte for byte, no lock
         // file made beside it.
         let lock = if shared {
@@ -229,7 +230,7 @@ impl SqliteStores {
         let real = real(&*self.fs, path).map_err(unavailable)?;
         refuse_if_unusable(&*self.fs, &real, path)
             .await
-            .map_err(Refused::into_store_error)?;
+            .map_err(unavailable)?;
         match open_existing(&real).await? {
             Some(store) => {
                 let store = private(&*self.fs, path, store).await?;
@@ -318,7 +319,7 @@ impl StoreCheck for SqliteStores {
                     // A store this build must refuse is refused before any open.
                     refuse_if_unusable(fs, store, logical)
                         .await
-                        .map_err(Refused::into_report)?;
+                        .map_err(|e| ported(&e.cause()))?;
                     check(store).await.map_err(|e| report(&e))
                 })
             });
@@ -358,13 +359,13 @@ impl StoreExport for SqliteStores {
                         )
                     })?;
                 runtime.block_on(async {
-                    // An older generation's store is an archive (its ledger
-                    // is no mark of it), and one from before
-                    // angzarr-embedded has a ledger of its own: judged
-                    // before the ledger, and before any open.
+                    // An older build's store is the older build's to
+                    // export, and one from before angzarr-embedded is an
+                    // archive: each refused with its own remedy, before
+                    // the ledger check, and before any open.
                     refuse_if_unusable(fs, store, logical)
                         .await
-                        .map_err(Refused::into_report)?;
+                        .map_err(|e| ported(&e.cause()))?;
                     export(store, descriptors, &mut file).await
                 })
             });
@@ -450,132 +451,74 @@ async fn check(path: &Path) -> Result<Checked, StoreError> {
     })
 }
 
-/// Why a store is refused before it is opened: this crate's own refusal, or
-/// the store's, about its wire.
-enum Refused {
-    Open(StoreOpenError),
-    Wire(StoreError),
-}
+/// The first migration of the store format this build reads
+/// (angzarr-store-sqlite's 0011, `import`): a ledger without it is a store
+/// an older build wrote, in a format this build cannot open (spec 2715504
+/// changed a stored page's `sequence`, and angzarr rewrote migrations 0008
+/// and 0010), however old.
+const FORMAT_FROM: i64 = 11;
 
-impl Refused {
-    fn into_store_error(self) -> StoreError {
-        match self {
-            Refused::Open(error) => unavailable(error),
-            Refused::Wire(error) => error,
-        }
-    }
-
-    fn into_report(self) -> Report {
-        match self {
-            Refused::Open(error) => ported(&error.cause()),
-            Refused::Wire(error) => report(&error),
-        }
-    }
-}
-
-/// The migration that stamps each row with its wire (angzarr-store-sqlite's
-/// 0009): a ledger holding it is a stamped store.
-const WIRE_STAMPED_FROM: i64 = 9;
-
-/// The store at `real` (`path` as the caller names it), judged before any
-/// open, which would migrate it, back it up or make files beside it, and
-/// refused, untouched, if this build cannot use it:
+/// Where the store at `real` (`path` as the caller names it) stands,
+/// judged before any open, which would migrate it, back it up or make
+/// files beside it:
 ///
+/// - absent: no file there;
 /// - annals-store-sql's, a store from before angzarr-embedded (ruling D2),
-///   naming its backup: its ledger holds only the first migration, which
-///   annals-store-sql's first is blob-identical to;
-/// - one the open would refuse for its wire (see [`refuse_wire`]).
+///   refused naming its backup: its ledger holds only the first migration,
+///   which annals-store-sql's first is blob-identical to;
+/// - an older build's ([`FORMAT_FROM`] not in its ledger): older, its
+///   export and digest beside it, else refused naming where the older
+///   build writes them;
+/// - else current: the open migrates or refuses it as angzarr-store-sqlite
+///   does.
 ///
-/// The store is read on a connection that changes nothing, without the
+/// The ledger is read on a connection that changes nothing, without the
 /// library's open: `immutable` where no log holds commits, so SQLite makes
 /// no `-wal` or `-shm` beside a store in WAL mode and takes no lock. What
 /// cannot be read at all (no database, damage) is the store's own to
 /// refuse when it is opened.
-async fn refuse_if_unusable(fs: &dyn Fs, real: &Path, path: &Path) -> Result<(), Refused> {
+async fn stand(fs: &dyn Fs, real: &Path, path: &Path) -> Result<Standing, StoreOpenError> {
     if !fs.exists(path).unwrap_or(true) {
-        return Ok(());
+        return Ok(Standing::Absent);
     }
     let logged = fs
         .metadata(&sibling(path, "-wal"))
         .is_ok_and(|log| log.len > 0);
     let Some(versions) = probe(real, !logged).await else {
-        return Ok(());
+        return Ok(Standing::Current);
     };
     if versions == [1] {
-        return Err(Refused::Open(StoreOpenError::PredatesEmbedded {
+        return Err(StoreOpenError::PredatesEmbedded {
             path: path.display().to_string(),
             backup: sibling(path, ".pre-embedded").display().to_string(),
-        }));
+        });
     }
-    if versions.is_empty() || versions.contains(&WIRE_STAMPED_FROM) {
-        return Ok(());
+    if versions.is_empty() || versions.contains(&FORMAT_FROM) {
+        return Ok(Standing::Current);
     }
-    refuse_wire(real).await.map_err(Refused::Wire)
+    let export = sibling(path, crossing::EXPORT);
+    let digest = sibling(path, crossing::DIGEST);
+    let beside = |file: &Path| fs.exists(file).unwrap_or(false);
+    if beside(&export) && beside(&digest) {
+        return Ok(Standing::Older { export, digest });
+    }
+    Err(StoreOpenError::NeedsExport {
+        path: path.display().to_string(),
+        export: export.display().to_string(),
+        digest: digest.display().to_string(),
+    })
 }
 
-/// A store not yet stamped with its wire (one a build before the stamp
-/// wrote, which the open is about to migrate) is surveyed by the shape of
-/// its rows (`connect::detect_wire_at`, which writes nothing) and
-/// refused with the refusal the open would give, before anything is
-/// migrated or backed up. The survey reads a COPY of the store in a
-/// directory of its own, since a read-only connection to a store in WAL
-/// mode makes its `-wal` and `-shm` beside it, and the store is to stay
-/// byte for byte as it was. A store that cannot be surveyed is the
-/// store's own to refuse when it is opened. A stamped store is the open's
-/// to judge (it refuses a newer wire).
-async fn refuse_wire(real: &Path) -> Result<(), StoreError> {
-    let Ok(copy) = Copy::of(real) else {
-        return Ok(());
-    };
-    match connect::detect_wire_at(copy.database(), &Settings::default()).await {
-        Ok(detected) => detected.refusal.map_or(Ok(()), Err),
-        Err(_) => Ok(()),
-    }
-}
-
-/// A store's file (and its log, if it holds commits) copied into a
-/// directory made for it (its owner's alone), removed with it.
-struct Copy {
-    host: file_system::Os,
-    dir: PathBuf,
-    database: PathBuf,
-}
-
-impl Copy {
-    fn of(real: &Path) -> io::Result<Copy> {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let temp = std::env::temp_dir();
-        let host = file_system::Os::new(os::host(), &temp)?;
-        let dir = temp.join(format!("taskloom-wire-survey-{}-{n}", std::process::id()));
-        host.create_dir_all(&dir, PRIVATE_DIR)?;
-        let database = dir.join("state.db");
-        let copy = Copy {
-            host,
-            dir,
-            database,
-        };
-        let private = Perms::Exact(Mode::PRIVATE_FILE);
-        copy.host
-            .write_atomic(&copy.database, &copy.host.read(real)?, private)?;
-        match copy.host.read(&sibling(real, "-wal")) {
-            Ok(log) => copy
-                .host
-                .write_atomic(&sibling(&copy.database, "-wal"), &log, private)?,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e),
-        }
-        Ok(copy)
-    }
-
-    fn database(&self) -> &Path {
-        &self.database
-    }
-}
-
-impl Drop for Copy {
-    fn drop(&mut self) {
-        let _ = self.host.remove_dir_all(&self.dir);
+/// The store at `real` (`path` as the caller names it) refused, untouched,
+/// if this build cannot open it ([`stand`]): one from before
+/// angzarr-embedded, or an older build's, its import named once its
+/// export and digest are beside it.
+async fn refuse_if_unusable(fs: &dyn Fs, real: &Path, path: &Path) -> Result<(), StoreOpenError> {
+    match stand(fs, real, path).await? {
+        Standing::Absent | Standing::Current => Ok(()),
+        Standing::Older { .. } => Err(StoreOpenError::NeedsImport {
+            path: path.display().to_string(),
+        }),
     }
 }
 
