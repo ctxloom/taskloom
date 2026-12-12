@@ -7,8 +7,10 @@
 //! Registry entries are compared canonical too. Its project id is, in order: the
 //! one pinned (`--project`), `CTXLOOM_PROJECT_ID`, the marker
 //! `<root>/.ctxloom/project` ([`MARKER`]: the file a project commits, one id
-//! and a newline, which only `ctxloom project remint` changes), and the
-//! registry entry for the root's path. No other file names a project.
+//! and a newline, which only `ctxloom project remint` changes), the retired
+//! markers `<root>/.project-id` and `<root>/.ctxloom/project-id` (read when
+//! there is no marker and adopted into it by a write; refused if they name
+//! different projects), and the registry entry for the root's path.
 //! A linked worktree with no marker of its own is
 //! its primary checkout's project, found through git's common directory:
 //! resolved, bound and marked there, so no marker is written in the
@@ -78,6 +80,10 @@ pub struct ProjectRegistry<N> {
 /// The marker's path under a work root: the project's committed identity.
 pub const MARKER: &str = ".ctxloom/project";
 
+/// The retired markers' paths under a work root, in the order they are
+/// read.
+const LEGACY_MARKERS: [&str; 2] = [".project-id", ".ctxloom/project-id"];
+
 impl<N> ProjectRegistry<N> {
     pub fn new(fs: Arc<dyn Fs>, env: Environment, names: N) -> Self {
         ProjectRegistry {
@@ -91,6 +97,46 @@ impl<N> ProjectRegistry<N> {
     /// The marker of `root`.
     pub(crate) fn marker(&self, root: &Path) -> PathBuf {
         root.join(MARKER)
+    }
+
+    /// The retired markers of `root` that name a project, with the id each
+    /// names.
+    pub(crate) fn legacy_markers(
+        &self,
+        root: &Path,
+    ) -> Result<Vec<(PathBuf, String)>, RegistryError> {
+        let mut found = Vec::new();
+        for legacy in LEGACY_MARKERS {
+            let path = root.join(legacy);
+            if let Some(id) = read_marker(&*self.fs, &path)? {
+                found.push((path, id));
+            }
+        }
+        Ok(found)
+    }
+
+    /// The retired marker of `root`, if its marker names a project and a
+    /// retired one names another: the warning a resolution gives.
+    pub(crate) fn legacy_dissent(
+        &self,
+        root: &Path,
+    ) -> Result<Option<RegistryError>, RegistryError> {
+        let own = self.marker(root);
+        let Some(id) = read_marker(&*self.fs, &own)? else {
+            return Ok(None);
+        };
+        Ok(self
+            .legacy_markers(root)?
+            .into_iter()
+            .find(|(_, legacy)| *legacy != id)
+            .map(
+                |(legacy_path, legacy_id)| RegistryError::LegacyMarkerDiffers {
+                    path: own.display().to_string(),
+                    id,
+                    legacy_path: legacy_path.display().to_string(),
+                    legacy_id,
+                },
+            ))
     }
 
     /// The same, waiting up to `wait` for the registry's lock rather than
@@ -181,7 +227,9 @@ impl<N> ProjectRegistry<N> {
     /// checkout's project and writes no marker of its own.
     pub fn identity_root(&self) -> Result<PathBuf, RegistryError> {
         let root = self.work_root()?;
-        if self.exists(&self.marker(&root)) {
+        if self.exists(&self.marker(&root))
+            || LEGACY_MARKERS.iter().any(|m| self.exists(&root.join(m)))
+        {
             return Ok(root);
         }
         Ok(worktree::primary_checkout(&*self.fs, &root)?.unwrap_or(root))
@@ -221,10 +269,38 @@ impl<N> ProjectRegistry<N> {
     }
 
     /// The id the work root is already bound to, and what binds it: its
-    /// marker, else the registry's entry for it.
-    pub(crate) fn bound(&self, root: &Path) -> Result<Option<(String, IdSource)>, RegistryError> {
-        if let Some(id) = read_marker(&*self.fs, &self.marker(root))? {
+    /// marker, else a retired marker, else the registry's entry for it.
+    /// A retired marker is lifted into the marker when `adopt`, and refused
+    /// when two name different projects and `check`.
+    ///
+    /// Upcaster: lifts the legacy marker; to be removed before release, per
+    /// the stored-data rule.
+    pub(crate) fn bound(
+        &self,
+        root: &Path,
+        adopt: bool,
+        check: bool,
+    ) -> Result<Option<(String, IdSource)>, RegistryError> {
+        let own = self.marker(root);
+        if let Some(id) = read_marker(&*self.fs, &own)? {
             return Ok(Some((id, IdSource::Marker)));
+        }
+        let legacy = self.legacy_markers(root)?;
+        if let Some((first_path, first)) = legacy.first() {
+            if check {
+                if let Some((other_path, other)) = legacy.iter().find(|(_, id)| id != first) {
+                    return Err(RegistryError::MarkerConflict {
+                        path: first_path.display().to_string(),
+                        id: first.clone(),
+                        other_path: other_path.display().to_string(),
+                        other_id: other.clone(),
+                    });
+                }
+            }
+            if adopt {
+                write_marker(&*self.fs, &own, first)?;
+            }
+            return Ok(Some((first.clone(), IdSource::LegacyMarker)));
         }
         let index = index::load(&*self.fs, &index::path(self.data_dir()?))?;
         Ok(index
@@ -240,7 +316,7 @@ impl<N: Names> ProjectRegistry<N> {
     fn bind(&mut self, root: &Path) -> Result<String, RegistryError> {
         let path = index::path(self.data_dir()?);
         let _locked = index::lock_within(&*self.fs, &path, self.lock_wait)?;
-        if let Some((id, _)) = self.bound(root)? {
+        if let Some((id, _)) = self.bound(root, true, true)? {
             return Ok(id);
         }
         let mut index = index::load(&*self.fs, &path)?;
@@ -284,7 +360,7 @@ impl<N: Names> ProjectRegistry<N> {
             return self.project(id, root).map(Some);
         }
         let root = self.identity_root()?;
-        let id = match self.bound(&root)? {
+        let id = match self.bound(&root, write, true)? {
             Some((id, _)) => Some(self.canonical_id(id)?),
             None if write => Some(self.bind(&root)?),
             None => None,
@@ -294,8 +370,27 @@ impl<N: Names> ProjectRegistry<N> {
     }
 }
 
+impl<N> ProjectRegistry<N> {
+    /// Say on stderr, as a code and its args, that a retired marker names
+    /// another project than the marker, which is used. A pinned project
+    /// walks no work root, and a root that cannot be read is resolution's
+    /// to report.
+    fn warn_of_dissent(&self, pinned: Option<&str>) {
+        if matches!(self.pinned(pinned), Ok(Some(_))) {
+            return;
+        }
+        let dissent = self
+            .identity_root()
+            .and_then(|root| self.legacy_dissent(&root));
+        if let Ok(Some(warning)) = dissent {
+            eprintln!("{warning}");
+        }
+    }
+}
+
 impl<N: Names> ProjectIdentity for ProjectRegistry<N> {
     fn for_write(&mut self, pinned: Option<&str>) -> Result<Project, Report> {
+        self.warn_of_dissent(pinned);
         match self.resolve(pinned, true) {
             Ok(Some(project)) => Ok(project),
             Ok(None) => unreachable!("a write binds a project"),
@@ -304,6 +399,7 @@ impl<N: Names> ProjectIdentity for ProjectRegistry<N> {
     }
 
     fn for_read(&mut self, pinned: Option<&str>) -> Result<Option<Project>, Report> {
+        self.warn_of_dissent(pinned);
         self.resolve(pinned, false).map_err(|e| Report::of(&e))
     }
 

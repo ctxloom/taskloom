@@ -34,6 +34,8 @@ fn test_each_error_renders_its_english_fallback() {
             "/home/u/.ctxloom/projects/jolly-mute-magma is not a project's database directory: not removed",
             "/work/linked is a linked worktree whose git directory /work/main/.git/worktrees/linked is gone: run `git worktree repair` from its primary checkout, or remove the worktree",
             "the project registry's lock cannot be taken: the lock /h/.ctxloom/projects/index.yaml.lock is not a regular file, so it cannot be locked",
+            "/work/tree/.project-id names the project one-id but /work/tree/.ctxloom/project-id names other-id, and there is no .ctxloom/project to settle it: remove the one that is wrong, and nothing is chosen between them",
+            "/work/tree/.project-id names the project other-id but /work/tree/.ctxloom/project names one-id: the latter is used, and the retired file can be removed",
             "no project old-id is registered or has a directory: nothing to rename",
             "the project id new-id is taken (a directory, a registered id or another project's alias): choose another",
             "the project old-id is in use: /home/u/.ctxloom/projects/old-id/state.db.lock is held by 4242 taskloom tasks add; stop it and run the rename again",

@@ -18,6 +18,8 @@ pub enum IdSource {
     Environment,
     /// `<root>/.ctxloom/project`.
     Marker,
+    /// A retired marker, `<root>/.project-id` or `<root>/.ctxloom/project-id`.
+    LegacyMarker,
     /// The registry's entry for the root's path.
     Registry,
 }
@@ -29,6 +31,7 @@ impl IdSource {
             IdSource::Flag => "flag",
             IdSource::Environment => "environment",
             IdSource::Marker => "marker",
+            IdSource::LegacyMarker => "legacy-marker",
             IdSource::Registry => "registry",
         }
     }
@@ -61,6 +64,9 @@ pub struct Survey {
     pub resolved: Option<(String, IdSource)>,
     /// The id in `<root>/.ctxloom/project`, if it holds one.
     pub marker: Option<String>,
+    /// The id in the first retired marker (`.project-id`, then
+    /// `.ctxloom/project-id`) that holds one.
+    pub legacy_marker: Option<String>,
     /// Every registry entry, in the registry's order.
     pub registry: Vec<Registered>,
     /// The ids with a directory under [`Survey::projects`], sorted.

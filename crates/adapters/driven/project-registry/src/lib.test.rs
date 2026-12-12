@@ -11,7 +11,7 @@ use file_system::{Fs, Os, Perms, Rooted};
 use os::Mode;
 use ports::{Names, ProjectIdentity};
 
-use super::{index, Environment, ProjectRegistry, MINT_ATTEMPTS};
+use super::{index, Environment, ProjectRegistry, MARKER, MINT_ATTEMPTS};
 
 /// Project ids in the order given, then `then` forever.
 pub(crate) struct Scripted {
@@ -563,20 +563,118 @@ fn test_an_unreadable_marker_fails() {
     assert_eq!(error.code(), code!("io"));
 }
 
+const ROOT_LEGACY: &str = ".project-id";
+const PRIVATE_LEGACY: &str = ".ctxloom/project-id";
+
 #[test]
-fn test_the_retired_markers_name_nothing_and_a_write_mints_beside_them() {
+fn test_a_legacy_marker_alone_is_read_and_a_write_adopts_it_into_the_marker() {
+    for legacy in [ROOT_LEGACY, PRIVATE_LEGACY] {
+        let world = World::new();
+        world.write(&world.tree().join(legacy), "old-id\n");
+        let mut registry = world.registry(&["minted-id"]);
+        assert_eq!(registry.for_read(None).unwrap().unwrap().id, "old-id");
+        assert_eq!(world.marker(), None, "{legacy}: a read writes nothing");
+        assert_eq!(registry.for_write(None).unwrap().id, "old-id");
+        assert_eq!(
+            world.marker().as_deref(),
+            Some("old-id\n"),
+            "{legacy}: adopted in ctxloom's format"
+        );
+        assert_eq!(
+            world.file(legacy).as_deref(),
+            Some("old-id\n"),
+            "{legacy}: the legacy file is left as it was"
+        );
+        assert!(
+            world.index().projects.is_empty(),
+            "adopting registers nothing"
+        );
+    }
+}
+
+#[test]
+fn test_an_adopted_marker_is_read_next_time_and_adopted_no_more() {
     let world = World::new();
-    world.write(&world.tree().join(".project-id"), "root-id\n");
-    world.write(&world.tree().join(".ctxloom/project-id"), "private-id\n");
+    world.write(&world.tree().join(ROOT_LEGACY), "old-id\n");
+    world.registry(&[]).for_write(None).unwrap();
+    world.write(&world.tree().join(ROOT_LEGACY), "changed-id\n");
+    let project = world.registry(&[]).for_write(None).unwrap();
+    assert_eq!(project.id, "old-id", "the marker, not the legacy file");
+    assert_eq!(world.marker().as_deref(), Some("old-id\n"));
+}
+
+#[test]
+fn test_legacy_markers_that_agree_are_adopted() {
+    let world = World::new();
+    world.write(&world.tree().join(ROOT_LEGACY), "same-id\n");
+    world.write(&world.tree().join(PRIVATE_LEGACY), "same-id\n");
+    assert_eq!(world.registry(&[]).for_write(None).unwrap().id, "same-id");
+    assert_eq!(world.marker().as_deref(), Some("same-id\n"));
+}
+
+#[test]
+fn test_legacy_markers_that_disagree_are_refused_naming_both_and_adopt_nothing() {
+    let world = World::new();
+    world.write(&world.tree().join(ROOT_LEGACY), "one-id\n");
+    world.write(&world.tree().join(PRIVATE_LEGACY), "other-id\n");
+    for write in [false, true] {
+        let mut registry = world.registry(&["minted-id"]);
+        let error = if write {
+            registry.for_write(None).unwrap_err()
+        } else {
+            registry.for_read(None).unwrap_err()
+        };
+        assert_eq!(error.code(), code!("marker-conflict"));
+        let all = error
+            .args()
+            .iter()
+            .map(|(k, v)| format!("{k}={v:?}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        for part in ["one-id", "other-id", ROOT_LEGACY, PRIVATE_LEGACY] {
+            assert!(all.contains(part), "{part} in {all}");
+        }
+    }
+    assert_eq!(world.marker(), None, "nothing adopted or minted");
+}
+
+#[test]
+fn test_the_marker_wins_over_legacy_markers_that_name_another_project() {
+    let world = World::new();
+    world.write(&world.tree().join(MARKER), "new-id\n");
+    world.write(&world.tree().join(ROOT_LEGACY), "old-id\n");
+    world.write(&world.tree().join(PRIVATE_LEGACY), "other-id\n");
+    let mut registry = world.registry(&[]);
+    assert_eq!(registry.for_read(None).unwrap().unwrap().id, "new-id");
+    assert_eq!(registry.for_write(None).unwrap().id, "new-id");
+    assert_eq!(world.marker().as_deref(), Some("new-id\n"));
+}
+
+#[test]
+fn test_a_legacy_marker_naming_another_project_than_the_marker_is_warned_of() {
+    let world = World::new();
+    let registry = world.registry(&[]);
+    let root = world.tree();
+    assert_eq!(registry.legacy_dissent(&root).unwrap(), None, "none at all");
+    world.write(&root.join(MARKER), "new-id\n");
+    world.write(&root.join(ROOT_LEGACY), "new-id\n");
+    assert_eq!(registry.legacy_dissent(&root).unwrap(), None, "agreeing");
+    world.write(&root.join(ROOT_LEGACY), "old-id\n");
+    let warning = registry.legacy_dissent(&root).unwrap().unwrap();
+    assert_eq!(warning.code(), code!("legacy-marker-differs"));
+    let all = format!("{:?}", warning.args());
+    for part in ["new-id", "old-id", ROOT_LEGACY, MARKER] {
+        assert!(all.contains(part), "{part} in {all}");
+    }
+}
+
+#[test]
+fn test_a_write_mints_only_when_no_marker_of_any_kind_exists() {
+    let world = World::new();
     let mut registry = world.registry(&["fresh-new-id"]);
     assert_eq!(registry.for_read(None).unwrap(), None);
     assert_eq!(registry.for_write(None).unwrap().id, "fresh-new-id");
     assert_eq!(world.marker().as_deref(), Some("fresh-new-id\n"));
-    assert_eq!(world.file(".project-id").as_deref(), Some("root-id\n"));
-    assert_eq!(
-        world.file(".ctxloom/project-id").as_deref(),
-        Some("private-id\n")
-    );
 }
 
 // ------------------------------------------------------------ registry
@@ -971,6 +1069,23 @@ fn test_a_linked_worktree_with_its_own_marker_keeps_its_own_project() {
         .unwrap();
     assert_eq!(project.id, "its-own-id");
     assert_eq!(project.root, Some(text(&linked)));
+}
+
+#[test]
+fn test_a_linked_worktree_with_a_legacy_marker_keeps_its_own_project() {
+    let world = World::real();
+    let repo = git::Repo::new();
+    let linked = repo.worktree("linked");
+    world.write(&repo.root().join(".ctxloom/project"), "jolly-mute-magma\n");
+    world.write(&linked.join(".project-id"), "legacy-minted-id\n");
+    let project = ProjectRegistry::new(world.fs_in(&linked), world.env(), names(&[]))
+        .for_write(None)
+        .unwrap();
+    assert_eq!(project.id, "legacy-minted-id");
+    assert_eq!(
+        world.read(&linked.join(".ctxloom/project")),
+        "legacy-minted-id\n"
+    );
 }
 
 // ------------------------------------------------------------ every project

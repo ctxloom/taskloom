@@ -28,6 +28,10 @@ pub enum ProblemJson<'a> {
         root: &'a str,
         project_id: &'a str,
     },
+    LegacyMarkerOnly {
+        root: &'a str,
+        project_id: &'a str,
+    },
     Unregistered {
         root: &'a str,
         project_id: &'a str,
@@ -56,6 +60,10 @@ impl<'a> ProblemJson<'a> {
                 project_ids: ids,
             },
             Problem::MissingMarker { root, id } => ProblemJson::MissingMarker {
+                root,
+                project_id: id,
+            },
+            Problem::LegacyMarkerOnly { root, id } => ProblemJson::LegacyMarkerOnly {
                 root,
                 project_id: id,
             },
@@ -93,6 +101,9 @@ pub fn problem_line(problem: &Problem, catalog: &Catalog) -> String {
         ),
         Problem::MissingMarker { root, id } => format!(
             "{root} is registered as {id} but has no .ctxloom/project; run `project heal`"
+        ),
+        Problem::LegacyMarkerOnly { root, id } => format!(
+            "{root} names {id} only in a retired marker; run `project heal` to adopt it"
         ),
         Problem::Unregistered { root, id } => format!(
             "{root}/.ctxloom/project names {id}, which the registry does not hold for it; run `project heal`"
@@ -138,11 +149,13 @@ impl<'a> EntryJson<'a> {
 #[derive(Serialize, Debug)]
 pub struct ShowJson<'a> {
     project_id: Option<&'a str>,
-    /// Where the id came from: flag, environment, marker or registry.
+    /// Where the id came from: flag, environment, marker, legacy-marker or
+    /// registry.
     source: Option<&'static str>,
     work_root: &'a str,
     root: &'a str,
     marker: Option<&'a str>,
+    legacy_marker: Option<&'a str>,
     entries: Vec<EntryJson<'a>>,
     database: Option<String>,
     /// The other live trees holding the project's id: one project, one
@@ -160,6 +173,7 @@ impl<'a> ShowJson<'a> {
             work_root: &survey.work_root,
             root: &survey.root,
             marker: survey.marker.as_deref(),
+            legacy_marker: survey.legacy_marker.as_deref(),
             entries: shown_.entries.iter().map(EntryJson::of).collect(),
             database: shown_.store.as_deref().map(shown),
             shared_with: &shown_.shared_with,
@@ -192,6 +206,9 @@ pub fn show_text(out: &mut dyn Write, shown_: &Shown, catalog: &Catalog) -> io::
         "Marker:   {}",
         survey.marker.as_deref().unwrap_or("none")
     )?;
+    if let Some(id) = &survey.legacy_marker {
+        writeln!(out, "Retired marker: {id}")?;
+    }
     if shown_.entries.is_empty() {
         writeln!(out, "Registry: no entry for the root")?;
     }

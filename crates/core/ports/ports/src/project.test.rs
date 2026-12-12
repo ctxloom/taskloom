@@ -19,6 +19,7 @@ fn survey() -> Survey {
         root: "/w".to_string(),
         resolved: None,
         marker: None,
+        legacy_marker: None,
         registry: vec![entry("a", "/w"), entry("b", "/x"), entry("a", "/y")],
         databases: Vec::new(),
         projects: PathBuf::from("/h/.ctxloom/projects"),
@@ -48,10 +49,14 @@ fn test_each_source_has_a_stable_name() {
         IdSource::Flag,
         IdSource::Environment,
         IdSource::Marker,
+        IdSource::LegacyMarker,
         IdSource::Registry,
     ]
     .iter()
     .map(|s| s.as_str())
     .collect();
-    assert_eq!(names, ["flag", "environment", "marker", "registry"]);
+    assert_eq!(
+        names,
+        ["flag", "environment", "marker", "legacy-marker", "registry"]
+    );
 }
