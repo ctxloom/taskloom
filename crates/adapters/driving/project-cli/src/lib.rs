@@ -37,7 +37,7 @@ use render::{Orphans, Planned, Renaming, Show, YesIgnored};
 pub enum ProjectCommand {
     /// Show which project this directory is
     #[command(
-        after_help = "Examples:\n  taskloom manage project show\n\nThe project is the work root's: the enclosing git work tree,\nelse the directory's own. Its id is committed in .project-id; the registry at\n~/.ctxloom/projects maps it to the trees sharing it, and holds its database."
+        after_help = "Examples:\n  taskloom manage project show\n\nThe project is the work root's: the enclosing git work tree,\nelse the directory's own. Its id is committed in .ctxloom/project; the registry at\n~/.ctxloom/projects maps it to the trees sharing it, and holds its database."
     )]
     Show,
 }
@@ -45,7 +45,7 @@ pub enum ProjectCommand {
 /// `manage doctor`.
 #[derive(Subcommand, Debug, PartialEq, Eq)]
 pub enum DoctorCommand {
-    /// Repair the skew between .project-id and the registry (a preview unless --yes)
+    /// Repair the marker and registry skew (a preview unless --yes)
     #[command(
         after_help = "Examples:\n  taskloom manage doctor heal\n  taskloom manage doctor heal --yes"
     )]
@@ -64,7 +64,7 @@ pub enum DoctorCommand {
         project_id: String,
         /// Bind it even though another existing tree holds the project:
         /// the two trees are meant to share it, as clones with one
-        /// .project-id do.
+        /// .ctxloom/project do.
         #[arg(long)]
         share: bool,
         /// Make the changes.
@@ -76,7 +76,7 @@ pub enum DoctorCommand {
     },
     /// Unbind this directory from all but one project (a preview unless --yes)
     #[command(
-        after_help = "Examples:\n  taskloom manage doctor unbind swift-amber-falcon\n  taskloom manage doctor unbind swift-amber-falcon --yes\n\nEvery registry entry for this directory's root that names a project other than\nPROJECT_ID is taken out; PROJECT_ID's own entries, other trees' entries and the\n.project-id marker are left as they are. PROJECT_ID need not be registered. Nothing\nis written when no other project is registered for the root."
+        after_help = "Examples:\n  taskloom manage doctor unbind swift-amber-falcon\n  taskloom manage doctor unbind swift-amber-falcon --yes\n\nEvery registry entry for this directory's root that names a project other than\nPROJECT_ID is taken out; PROJECT_ID's own entries, other trees' entries and the\n.ctxloom/project marker are left as they are. PROJECT_ID need not be registered. Nothing\nis written when no other project is registered for the root."
     )]
     Unbind {
         /// The project whose registrations stay.
@@ -90,7 +90,7 @@ pub enum DoctorCommand {
     },
     /// Rename a project's id; the old id stays an alias (a preview unless --yes)
     #[command(
-        after_help = "Examples:\n  taskloom manage doctor rename high-tight-gulf crushing-unhappy-switch\n  taskloom manage doctor rename high-tight-gulf crushing-unhappy-switch --yes\n\nThe project's whole directory under the projects directory (its store, and what\nsits beside it) moves to NEW_ID, the registry's entries take NEW_ID, and OLD_ID\nstays an alias that resolves to NEW_ID. Refused (exit 48) while the project is in\nuse: its store held open, or a session's lock under locks/ held. Running it again\nafter an interruption finishes it; the .project-id marker is not rewritten."
+        after_help = "Examples:\n  taskloom manage doctor rename high-tight-gulf crushing-unhappy-switch\n  taskloom manage doctor rename high-tight-gulf crushing-unhappy-switch --yes\n\nThe project's whole directory under the projects directory (its store, and what\nsits beside it) moves to NEW_ID, the registry's entries take NEW_ID, and OLD_ID\nstays an alias that resolves to NEW_ID. Refused (exit 48) while the project is in\nuse: its store held open, or a session's lock under locks/ held. Running it again\nafter an interruption finishes it; the .ctxloom/project marker is not rewritten."
     )]
     Rename {
         /// The project's present id.

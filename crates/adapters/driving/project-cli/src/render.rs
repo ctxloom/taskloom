@@ -28,10 +28,6 @@ pub enum ProblemJson<'a> {
         root: &'a str,
         project_id: &'a str,
     },
-    LegacyMarkerOnly {
-        root: &'a str,
-        project_id: &'a str,
-    },
     Unregistered {
         root: &'a str,
         project_id: &'a str,
@@ -60,10 +56,6 @@ impl<'a> ProblemJson<'a> {
                 project_ids: ids,
             },
             Problem::MissingMarker { root, id } => ProblemJson::MissingMarker {
-                root,
-                project_id: id,
-            },
-            Problem::LegacyMarkerOnly { root, id } => ProblemJson::LegacyMarkerOnly {
                 root,
                 project_id: id,
             },
@@ -100,13 +92,10 @@ pub fn problem_line(problem: &Problem, catalog: &Catalog) -> String {
             ids.join(", ")
         ),
         Problem::MissingMarker { root, id } => format!(
-            "{root} is registered as {id} but has no .project-id; run `project heal`"
-        ),
-        Problem::LegacyMarkerOnly { root, id } => format!(
-            "{root} names {id} only in Go's .ctxloom/project-id; run `project heal` to adopt it"
+            "{root} is registered as {id} but has no .ctxloom/project; run `project heal`"
         ),
         Problem::Unregistered { root, id } => format!(
-            "{root}/.project-id names {id}, which the registry does not hold for it; run `project heal`"
+            "{root}/.ctxloom/project names {id}, which the registry does not hold for it; run `project heal`"
         ),
         Problem::Gone { id, path } => {
             format!("{id} is registered for {path}, which no longer exists")
@@ -149,17 +138,15 @@ impl<'a> EntryJson<'a> {
 #[derive(Serialize, Debug)]
 pub struct ShowJson<'a> {
     project_id: Option<&'a str>,
-    /// Where the id came from: flag, environment, marker, legacy-marker or
-    /// registry.
+    /// Where the id came from: flag, environment, marker or registry.
     source: Option<&'static str>,
     work_root: &'a str,
     root: &'a str,
     marker: Option<&'a str>,
-    legacy_marker: Option<&'a str>,
     entries: Vec<EntryJson<'a>>,
     database: Option<String>,
     /// The other live trees holding the project's id: one project, one
-    /// database (a second clone with the same committed `.project-id`).
+    /// database (a second clone with the same committed `.ctxloom/project`).
     shared_with: &'a [String],
     problems: Vec<ProblemJson<'a>>,
 }
@@ -173,7 +160,6 @@ impl<'a> ShowJson<'a> {
             work_root: &survey.work_root,
             root: &survey.root,
             marker: survey.marker.as_deref(),
-            legacy_marker: survey.legacy_marker.as_deref(),
             entries: shown_.entries.iter().map(EntryJson::of).collect(),
             database: shown_.store.as_deref().map(shown),
             shared_with: &shown_.shared_with,
@@ -206,9 +192,6 @@ pub fn show_text(out: &mut dyn Write, shown_: &Shown, catalog: &Catalog) -> io::
         "Marker:   {}",
         survey.marker.as_deref().unwrap_or("none")
     )?;
-    if let Some(id) = &survey.legacy_marker {
-        writeln!(out, "Go's marker: {id}")?;
-    }
     if shown_.entries.is_empty() {
         writeln!(out, "Registry: no entry for the root")?;
     }
@@ -288,7 +271,7 @@ impl<'a> ChangeJson<'a> {
 /// A change in a line.
 pub fn change_line(change: &Change) -> String {
     match change {
-        Change::WriteMarker { root, id } => format!("write {id} into {root}/.project-id"),
+        Change::WriteMarker { root, id } => format!("write {id} into {root}/.ctxloom/project"),
         Change::Register { id, path } => format!("register {id} for {path}"),
         Change::Unregister { id, path } => format!("unregister {id} for {path}"),
         Change::RemoveDatabase { id } => format!("delete the database directory of {id}"),

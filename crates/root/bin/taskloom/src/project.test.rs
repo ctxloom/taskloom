@@ -101,7 +101,8 @@ fn test_a_checkout_above_the_trees_is_not_their_project() {
     let world = World::new();
     let above = disk::canonicalize(world.trees.path()).unwrap();
     disk::create_dir_all(above.join(".git")).unwrap();
-    disk::write(above.join(".project-id"), "jolly-mute-magma\n").unwrap();
+    disk::create_dir_all(above.join(".ctxloom")).unwrap();
+    disk::write(above.join(".ctxloom/project"), "jolly-mute-magma\n").unwrap();
     let tree = world.tree("tree");
     let id = world.add(&tree, "in the tree");
     assert_ne!(id, "jolly-mute-magma");
@@ -112,7 +113,7 @@ fn test_a_checkout_above_the_trees_is_not_their_project() {
         Value::Array(vec![])
     );
     assert_eq!(
-        disk::read_to_string(above.join(".project-id")).unwrap(),
+        disk::read_to_string(above.join(".ctxloom/project")).unwrap(),
         "jolly-mute-magma\n",
         "the checkout's marker is untouched"
     );
@@ -121,12 +122,17 @@ fn test_a_checkout_above_the_trees_is_not_their_project() {
 #[test]
 fn test_a_second_clone_with_the_committed_marker_shares_the_project_by_design() {
     // Clones share by default (decided 2026-10-21): the committed
-    // .project-id is the project, wherever it is checked out.
+    // .ctxloom/project is the project, wherever it is checked out.
     let world = World::new();
     let first = world.tree("first");
     let second = world.tree("second");
+    disk::create_dir_all(second.join(".ctxloom")).unwrap();
     let id = world.add(&first, "the first clone's task");
-    disk::copy(first.join(".project-id"), second.join(".project-id")).unwrap();
+    disk::copy(
+        first.join(".ctxloom/project"),
+        second.join(".ctxloom/project"),
+    )
+    .unwrap();
 
     // Before any heal, the second clone already reads and writes the store.
     assert_eq!(world.texts(&second), ["the first clone's task"]);
@@ -207,7 +213,7 @@ fn test_a_tree_that_forked_is_repointed_and_its_own_database_orphaned_then_remov
     assert_eq!(made["previous"], forked.as_str());
     assert_eq!(world.texts(&copy), ["the original's task"], "found again");
     assert_eq!(
-        disk::read_to_string(copy.join(".project-id")).unwrap(),
+        disk::read_to_string(copy.join(".ctxloom/project")).unwrap(),
         format!("{kept}\n")
     );
 
@@ -245,7 +251,7 @@ fn test_a_lost_marker_is_shown_and_healed_from_the_registry() {
     let world = World::new();
     let tree = world.tree("tree");
     let id = world.add(&tree, "a task");
-    disk::remove_file(tree.join(".project-id")).unwrap();
+    disk::remove_file(tree.join(".ctxloom/project")).unwrap();
 
     let shown = world.json(&tree, &["manage", "project", "show"]);
     assert_eq!(shown["source"], "registry");
@@ -258,7 +264,10 @@ fn test_a_lost_marker_is_shown_and_healed_from_the_registry() {
 
     let would = world.json(&tree, &["manage", "doctor", "heal"]);
     assert_eq!(would["changes"][0]["kind"], "write-marker");
-    assert!(!disk::exists(tree.join(".project-id")), "only reported");
+    assert!(
+        !disk::exists(tree.join(".ctxloom/project")),
+        "only reported"
+    );
     let text = world.run(
         &tree,
         &["manage", "doctor", "heal", "--yes", "--format", "text"],
@@ -266,7 +275,7 @@ fn test_a_lost_marker_is_shown_and_healed_from_the_registry() {
     assert!(text.ok, "{}", text.said());
     assert!(text.stdout.starts_with("Changed:\n"), "{}", text.stdout);
     assert_eq!(
-        disk::read_to_string(tree.join(".project-id")).unwrap(),
+        disk::read_to_string(tree.join(".ctxloom/project")).unwrap(),
         format!("{id}\n")
     );
     let healed = world.json(&tree, &["manage", "project", "show"]);
@@ -315,7 +324,7 @@ fn test_a_linked_worktree_shares_its_primary_checkouts_tasks() {
 
     let id = world.add(&linked.join("."), "added in the worktree");
     assert!(
-        !disk::exists(linked.join(".project-id")),
+        !disk::exists(linked.join(".ctxloom/project")),
         "nothing to merge back"
     );
     assert_eq!(world.texts(&primary), ["added in the worktree"]);
@@ -464,7 +473,7 @@ fn test_a_heal_preview_exits_17_when_it_would_repair_and_16_when_nothing_is_dama
     let code = |args: &[&str]| world.run(&tree, args).code;
     let heal = ["manage", "doctor", "heal"];
     assert_eq!(code(&[&heal[..], &["--detailed-exitcode"]].concat()), 16);
-    disk::remove_file(tree.join(".project-id")).unwrap();
+    disk::remove_file(tree.join(".ctxloom/project")).unwrap();
     assert_eq!(code(&heal), 0, "a preview without the flag");
     assert_eq!(code(&[&heal[..], &["--detailed-exitcode"]].concat()), 17);
     assert_eq!(

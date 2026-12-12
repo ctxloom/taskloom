@@ -51,7 +51,7 @@ fn test_a_survey_reports_an_alias_as_the_project_it_names() {
     registry.register("new-id", &tree);
     registry.aliases.insert(s("old-id"), s("new-id"));
     world.save(&registry);
-    world.write(&world.tree().join(".project-id"), "old-id\n");
+    world.write(&world.tree().join(".ctxloom/project"), "old-id\n");
     let survey = world.survey();
     assert_eq!(survey.marker, Some(s("new-id")));
     assert_eq!(survey.resolved, Some((s("new-id"), IdSource::Marker)));
@@ -63,9 +63,7 @@ fn test_a_survey_reports_an_alias_as_the_project_it_names() {
 fn test_a_survey_reads_the_markers_the_registry_and_the_databases() {
     let world = World::new();
     let tree = text(&world.tree());
-    world.write(&world.tree().join(".project-id"), "mark-id\n");
-    world.mkdir(&world.tree().join(".ctxloom"));
-    world.write(&world.tree().join(".ctxloom/project-id"), "go-id\n");
+    world.write(&world.tree().join(".ctxloom/project"), "mark-id\n");
     world.register("mark-id", &format!("{tree}/./"));
     let gone = text(&os::fixture("/no/such/tree"));
     world.register("gone-id", &gone);
@@ -82,7 +80,6 @@ fn test_a_survey_reads_the_markers_the_registry_and_the_databases() {
             root: tree.clone(),
             resolved: Some((s("mark-id"), IdSource::Marker)),
             marker: Some(s("mark-id")),
-            legacy_marker: Some(s("go-id")),
             registry: vec![
                 Registered {
                     id: s("mark-id"),
@@ -118,13 +115,11 @@ fn test_a_survey_names_where_the_id_came_from() {
         world.survey().resolved,
         Some((s("reg-id"), IdSource::Registry))
     );
-    world.mkdir(&world.tree().join(".ctxloom"));
-    world.write(&world.tree().join(".ctxloom/project-id"), "go-id\n");
+    world.write(&world.tree().join(".ctxloom/project"), "marked-id\n");
     assert_eq!(
         world.survey().resolved,
-        Some((s("go-id"), IdSource::LegacyMarker))
+        Some((s("marked-id"), IdSource::Marker))
     );
-    assert!(world.marker().is_none(), "a survey adopts nothing");
     let mut env = world.env();
     env.project_id = Some(s("env-id"));
     let mut registry = ProjectRegistry::new(world.fs(), env, names(&[]));
@@ -143,7 +138,7 @@ fn test_a_survey_in_a_linked_worktree_is_rooted_at_its_primary_checkout() {
     let world = World::real();
     let repo = git::Repo::new();
     let linked = repo.worktree("linked");
-    world.write(&repo.root().join(".project-id"), "primary-id\n");
+    world.write(&repo.root().join(".ctxloom/project"), "primary-id\n");
     let survey = ProjectRegistry::new(world.fs_in(&linked), world.env(), names(&[]))
         .survey(None)
         .unwrap();
@@ -286,7 +281,7 @@ fn test_a_stale_survey_changes_nothing() {
     let world = World::new();
     let mut registry = world.registry(&[]);
     let seen = registry.survey(None).unwrap();
-    world.write(&world.tree().join(".project-id"), "raced-in\n");
+    world.write(&world.tree().join(".ctxloom/project"), "raced-in\n");
     let refused = registry.apply(
         &seen,
         &[Change::Register {
@@ -382,22 +377,11 @@ fn test_a_change_is_made_under_the_registry_lock() {
 }
 
 #[test]
-fn test_a_survey_and_a_marker_change_use_the_configured_location() {
+fn test_a_marker_change_writes_ctxloom_project() {
     let world = World::new();
     let tree = text(&world.tree());
-    world.write(&world.tree().join(".project-id"), "legacy-id\n");
-    world.write(&world.tree().join(".myapp/project-id"), "app-id\n");
-    let mut registry = world.registry_at(&[], ".myapp/project-id");
-    let survey = registry
-        .survey(None)
-        .expect("a conflict is surveyed, not refused");
-    assert_eq!(survey.marker.as_deref(), Some("app-id"));
-    assert_eq!(
-        survey.legacy_marker.as_deref(),
-        Some("legacy-id"),
-        "the conflicting older marker is reported beside the marker"
-    );
-    assert_eq!(survey.resolved, Some((s("app-id"), IdSource::Marker)));
+    let mut registry = world.registry(&[]);
+    let survey = registry.survey(None).unwrap();
     registry
         .apply(
             &survey,
@@ -407,25 +391,15 @@ fn test_a_survey_and_a_marker_change_use_the_configured_location() {
             }],
         )
         .unwrap();
-    assert_eq!(
-        world.file(".myapp/project-id").as_deref(),
-        Some("fixed-id\n")
-    );
-    assert_eq!(world.marker().as_deref(), Some("legacy-id\n"));
+    assert_eq!(world.marker().as_deref(), Some("fixed-id\n"));
 }
 
 #[test]
-fn test_a_survey_with_a_configured_marker_absent_reports_the_default_one_as_legacy() {
+fn test_a_survey_ignores_the_retired_markers() {
     let world = World::new();
-    world.write(&world.tree().join(".project-id"), "legacy-id\n");
-    let survey = world
-        .registry_at(&[], ".myapp/project-id")
-        .survey(None)
-        .unwrap();
+    world.write(&world.tree().join(".project-id"), "root-id\n");
+    world.write(&world.tree().join(".ctxloom/project-id"), "private-id\n");
+    let survey = world.survey();
     assert_eq!(survey.marker, None);
-    assert_eq!(survey.legacy_marker.as_deref(), Some("legacy-id"));
-    assert_eq!(
-        survey.resolved,
-        Some((s("legacy-id"), IdSource::LegacyMarker))
-    );
+    assert_eq!(survey.resolved, None);
 }
