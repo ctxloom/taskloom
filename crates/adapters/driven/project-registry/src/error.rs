@@ -48,6 +48,23 @@ pub enum RegistryError {
     /// The registry's lock could not be taken: the lock's own failure, its
     /// key and args.
     LockFailed { cause: Report },
+    /// Two retired markers of one root name different projects, and the
+    /// root has no marker to settle it: which to trust is not for the
+    /// registry to pick. Both are left as they are.
+    MarkerConflict {
+        path: String,
+        id: String,
+        other_path: String,
+        other_id: String,
+    },
+    /// A retired marker names another project than the root's marker. Only
+    /// ever a warning: the marker wins.
+    LegacyMarkerDiffers {
+        path: String,
+        id: String,
+        legacy_path: String,
+        legacy_id: String,
+    },
     /// Neither the registry nor the projects directory holds the project
     /// a rename names.
     RenameUnknown { id: String },
@@ -102,6 +119,8 @@ impl Diagnostic for RegistryError {
             RegistryError::NotADatabase { .. } => code!("not-a-database"),
             RegistryError::StaleWorktree { .. } => code!("stale-worktree"),
             RegistryError::LockFailed { .. } => code!("lock-failed"),
+            RegistryError::MarkerConflict { .. } => code!("marker-conflict"),
+            RegistryError::LegacyMarkerDiffers { .. } => code!("legacy-marker-differs"),
             RegistryError::RenameUnknown { .. } => code!("rename-unknown"),
             RegistryError::RenameTargetTaken { .. } => code!("rename-target-taken"),
             RegistryError::RenameHeld { .. } => code!("rename-held"),
@@ -145,6 +164,28 @@ impl Diagnostic for RegistryError {
                 ("attempts", (*attempts).into()),
             ],
             RegistryError::LockFailed { cause } => vec![("cause", Arg::nested(cause))],
+            RegistryError::MarkerConflict {
+                path,
+                id,
+                other_path,
+                other_id,
+            } => vec![
+                ("path", path.as_str().into()),
+                ("id", id.as_str().into()),
+                ("other_path", other_path.as_str().into()),
+                ("other_id", other_id.as_str().into()),
+            ],
+            RegistryError::LegacyMarkerDiffers {
+                path,
+                id,
+                legacy_path,
+                legacy_id,
+            } => vec![
+                ("path", path.as_str().into()),
+                ("id", id.as_str().into()),
+                ("legacy_path", legacy_path.as_str().into()),
+                ("legacy_id", legacy_id.as_str().into()),
+            ],
             RegistryError::RenameUnknown { id } | RegistryError::RenameTargetTaken { id } => {
                 vec![("id", id.as_str().into())]
             }
@@ -227,6 +268,18 @@ pub fn diagnostic_samples() -> Vec<Box<dyn Diagnostic>> {
             cause: Report::of(&file_lock::LockError::NotRegular {
                 path: "/h/.ctxloom/projects/index.yaml.lock".to_string(),
             }),
+        }),
+        Box::new(RegistryError::MarkerConflict {
+            path: "/work/tree/.project-id".to_string(),
+            id: "one-id".to_string(),
+            other_path: "/work/tree/.ctxloom/project-id".to_string(),
+            other_id: "other-id".to_string(),
+        }),
+        Box::new(RegistryError::LegacyMarkerDiffers {
+            path: "/work/tree/.ctxloom/project".to_string(),
+            id: "one-id".to_string(),
+            legacy_path: "/work/tree/.project-id".to_string(),
+            legacy_id: "other-id".to_string(),
         }),
         Box::new(RegistryError::RenameUnknown {
             id: "old-id".to_string(),

@@ -1088,26 +1088,26 @@ fn test_a_checkout_above_a_tests_directory_is_not_its_project() {
     );
 }
 
-// The retired markers name no project: the project is `.ctxloom/project`'s
-// alone, and a write mints a new one beside them.
+// A project marked only by a retired file keeps its id: a write lifts it
+// into `.ctxloom/project`, and the retired file stays.
 #[test]
-fn test_the_retired_markers_are_not_the_project() {
+fn test_a_retired_marker_keeps_its_project_and_is_adopted() {
     let env = Env::new("retired-markers");
     let root = env.project.path();
-    disk::create_dir_all(root.join(".ctxloom")).unwrap();
     disk::write(root.join(".project-id"), "jolly-mute-magma\n").unwrap();
-    disk::write(root.join(".ctxloom/project-id"), "calm-otter-dune\n").unwrap();
     let added = env.run(&["tasks", "add", "retired", "--format", "json"]);
     assert!(added.ok, "{}", added.said());
     let shown = env.run(&["manage", "project", "show", "--format", "json"]);
     assert!(shown.ok, "{}", shown.said());
-    let shown = shown.json();
-    assert_eq!(shown["source"], "marker", "{shown}");
-    assert_ne!(shown["project_id"], "jolly-mute-magma", "{shown}");
-    assert_ne!(shown["project_id"], "calm-otter-dune", "{shown}");
+    assert_eq!(shown.json()["project_id"], "jolly-mute-magma");
+    assert_eq!(shown.json()["source"], "marker");
     assert_eq!(
         disk::read_to_string(root.join(".ctxloom/project")).unwrap(),
-        format!("{}\n", shown["project_id"].as_str().unwrap())
+        "jolly-mute-magma\n"
+    );
+    assert_eq!(
+        disk::read_to_string(root.join(".project-id")).unwrap(),
+        "jolly-mute-magma\n"
     );
 }
 

@@ -80,6 +80,7 @@ fn test_a_survey_reads_the_markers_the_registry_and_the_databases() {
             root: tree.clone(),
             resolved: Some((s("mark-id"), IdSource::Marker)),
             marker: Some(s("mark-id")),
+            legacy_marker: None,
             registry: vec![
                 Registered {
                     id: s("mark-id"),
@@ -395,11 +396,22 @@ fn test_a_marker_change_writes_ctxloom_project() {
 }
 
 #[test]
-fn test_a_survey_ignores_the_retired_markers() {
+fn test_a_survey_reports_a_legacy_marker_beside_the_marker_and_adopts_nothing() {
     let world = World::new();
     world.write(&world.tree().join(".project-id"), "root-id\n");
-    world.write(&world.tree().join(".ctxloom/project-id"), "private-id\n");
     let survey = world.survey();
     assert_eq!(survey.marker, None);
-    assert_eq!(survey.resolved, None);
+    assert_eq!(survey.legacy_marker.as_deref(), Some("root-id"));
+    assert_eq!(
+        survey.resolved,
+        Some((s("root-id"), IdSource::LegacyMarker))
+    );
+    assert_eq!(world.marker(), None, "a survey adopts nothing");
+    world.write(&world.tree().join(".ctxloom/project-id"), "private-id\n");
+    let conflicted = world.survey();
+    assert_eq!(
+        conflicted.legacy_marker.as_deref(),
+        Some("root-id"),
+        "a conflict is surveyed, not refused"
+    );
 }

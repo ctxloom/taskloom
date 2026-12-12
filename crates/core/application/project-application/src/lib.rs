@@ -40,6 +40,8 @@ pub enum Problem {
     TwoIds { root: String, ids: Vec<String> },
     /// The root is registered but has no marker.
     MissingMarker { root: String, id: String },
+    /// Only the older marker names the root's id.
+    LegacyMarkerOnly { root: String, id: String },
     /// The marker's id is not registered for the root (whether or not
     /// another tree holding it is: clones share by default).
     Unregistered { root: String, id: String },
@@ -66,7 +68,7 @@ pub struct Shown {
     pub store: Option<PathBuf>,
     /// The other live trees registered for the resolved project, as the
     /// registry holds their paths: a second clone with the same committed
-    /// `.project-id` is the same project and shares its database, by
+    /// `.ctxloom/project` is the same project and shares its database, by
     /// design. Information, not a problem.
     pub shared_with: Vec<String>,
     pub problems: Vec<Problem>,
@@ -199,7 +201,7 @@ impl<A: ProjectAdmin, C: StoreCheck> Projects<A, C> {
     /// whose paths are gone, a moved tree's; another live tree's entry for
     /// it stays, since clones share by default), unregister what else the
     /// root is registered as, write a missing marker from the registry's
-    /// one entry. Made only when `apply`.
+    /// one entry, and adopt the older marker. Made only when `apply`.
     ///
     /// The resolved project's database is checked first, read-only, and
     /// damage found is left unresolved: reported, never repaired. No
@@ -211,8 +213,13 @@ impl<A: ProjectAdmin, C: StoreCheck> Projects<A, C> {
         let root = survey.root.as_str();
         let at_root = ids_at(&survey, root);
         let mut plan = Plan::default();
-        match survey.marker.as_ref() {
-            Some(id) => plan.changes.extend(bind(&survey, root, id)),
+        match survey.marker.as_ref().or(survey.legacy_marker.as_ref()) {
+            Some(id) => {
+                if survey.marker.is_none() {
+                    plan.changes.push(write_marker(root, id));
+                }
+                plan.changes.extend(bind(&survey, root, id));
+            }
             None => match at_root.as_slice() {
                 [id] => plan.changes.push(write_marker(root, id)),
                 [] => {}
@@ -413,7 +420,7 @@ fn problems(survey: &Survey) -> Vec<Problem> {
     let root = survey.root.as_str();
     let mut ids = ids_at(survey, root);
     let mut problems = Vec::new();
-    let marked = survey.marker.as_ref();
+    let marked = survey.marker.as_ref().or(survey.legacy_marker.as_ref());
     if let Some(id) = marked.filter(|id| !ids.contains(id) && !ids.is_empty()) {
         ids.push(id.clone());
     }
@@ -428,11 +435,16 @@ fn problems(survey: &Survey) -> Vec<Problem> {
             id: id.clone(),
         });
     }
-    if let (None, [id]) = (&survey.marker, ids.as_slice()) {
-        problems.push(Problem::MissingMarker {
+    match (&survey.marker, &survey.legacy_marker, ids.as_slice()) {
+        (None, None, [id]) => problems.push(Problem::MissingMarker {
             root: root.to_string(),
             id: id.clone(),
-        });
+        }),
+        (None, Some(id), _) => problems.push(Problem::LegacyMarkerOnly {
+            root: root.to_string(),
+            id: id.clone(),
+        }),
+        _ => {}
     }
     for entry in survey.registry.iter().filter(|e| !e.exists) {
         problems.push(Problem::Gone {

@@ -73,6 +73,7 @@ fn survey() -> Survey {
         root: "/w".to_string(),
         resolved: None,
         marker: None,
+        legacy_marker: None,
         registry: Vec::new(),
         databases: Vec::new(),
         projects: PathBuf::from("/h/.ctxloom/projects"),
@@ -272,6 +273,21 @@ fn test_show_shares_with_no_tree_but_the_live_others_of_the_resolved_id() {
 }
 
 #[test]
+fn test_show_finds_gos_older_marker_alone() {
+    let mut survey = survey();
+    survey.legacy_marker = Some(s("g"));
+    survey.registry = vec![entry("g", "/w", true)];
+    let problems = projects(survey).show(None).unwrap().problems;
+    assert_eq!(
+        problems,
+        [Problem::LegacyMarkerOnly {
+            root: s("/w"),
+            id: s("g"),
+        }]
+    );
+}
+
+#[test]
 fn test_show_finds_orphaned_databases_but_not_its_own() {
     let mut survey = marked("own");
     survey.registry = vec![
@@ -351,6 +367,15 @@ fn test_heal_writes_a_missing_marker_from_the_roots_one_entry() {
     survey.registry = vec![entry("a", "/w", true), entry("a", "/w", true)];
     let plan = projects(survey).heal(false).unwrap();
     assert_eq!(plan.changes, [write_marker("/w", "a")]);
+}
+
+#[test]
+fn test_heal_adopts_gos_older_marker() {
+    let mut survey = survey();
+    survey.legacy_marker = Some(s("g"));
+    survey.registry = vec![entry("g", "/w", true)];
+    let plan = projects(survey).heal(false).unwrap();
+    assert_eq!(plan.changes, [write_marker("/w", "g")]);
 }
 
 #[test]

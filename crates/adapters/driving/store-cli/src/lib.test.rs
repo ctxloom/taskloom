@@ -55,6 +55,7 @@ impl ProjectAdmin for Fake {
                 project_application::IdSource::Marker,
             )),
             marker: Some("jolly-mute-magma".to_string()),
+            legacy_marker: None,
             registry: self.registry.clone(),
             databases: Vec::new(),
             projects: PathBuf::from("/h/.ctxloom/projects"),
