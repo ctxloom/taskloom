@@ -122,6 +122,7 @@ fn project() -> Project {
         id: "jolly-mute-magma".to_string(),
         root: Some("/work/tree".to_string()),
         store: PathBuf::new(),
+        legacy_dissent: None,
     }
 }
 
@@ -248,6 +249,7 @@ fn test_a_listing_across_projects_has_a_table_for_each() {
         id: "brisk-tall-oak".to_string(),
         root: None,
         store: PathBuf::new(),
+        legacy_dissent: None,
     };
     let mut listing = listing(
         Reach::Every {

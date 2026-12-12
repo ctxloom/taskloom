@@ -143,6 +143,7 @@ impl<A: ProjectAdmin, C> Projects<A, C> {
                 id: id.to_string(),
                 root: survey.entries_of(id).next().map(|e| e.canonical.clone()),
                 store: survey.store(id),
+                legacy_dissent: None,
             })
             .collect())
     }

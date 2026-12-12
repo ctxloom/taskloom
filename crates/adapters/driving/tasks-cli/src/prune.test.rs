@@ -33,6 +33,7 @@ fn pruning(applied: bool) -> Pruning {
             id: "jolly-mute-magma".to_string(),
             root: Some("/work/tree".to_string()),
             store: PathBuf::new(),
+            legacy_dissent: None,
         }),
         statuses: vec!["Done".to_string(), "Archived".to_string()],
         before: Timestamp {

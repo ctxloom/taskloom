@@ -155,6 +155,7 @@ fn source_project<I: ProjectIdentity>(identity: &mut I, source: &str) -> Result<
             id,
             root: None,
             store,
+            legacy_dissent: None,
         });
     }
     identity

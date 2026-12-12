@@ -65,6 +65,7 @@ fn project() -> Project {
         id: "jolly-mute-magma".to_string(),
         root: Some("/work/tree".to_string()),
         store: PathBuf::new(),
+        legacy_dissent: None,
     }
 }
 
@@ -4162,11 +4163,13 @@ fn merging(applied: bool, tasks: &[(&str, Outcome, usize)]) -> Merging {
             id: "brisk-tall-oak".to_string(),
             root: None,
             store: PathBuf::from("/home/.ctxloom/projects/brisk-tall-oak/state.db"),
+            legacy_dissent: None,
         },
         target: Some(Project {
             id: "jolly-mute-magma".to_string(),
             root: Some("/work/tree".to_string()),
             store: PathBuf::from("/home/.ctxloom/projects/jolly-mute-magma/state.db"),
+            legacy_dissent: None,
         }),
         applied,
         tasks: tasks

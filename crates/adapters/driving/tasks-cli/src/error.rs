@@ -185,6 +185,14 @@ pub fn diagnostic_samples() -> Vec<Box<dyn Diagnostic>> {
         Box::new(Notice::DeadLetter {
             line: "dead letter: domain=tasks".to_string(),
         }),
+        Box::new(Notice::LegacyMarkerDiffers(
+            tasks_application::LegacyDissent {
+                path: "/work/tree/.ctxloom/project".to_string(),
+                id: "jolly-mute-magma".to_string(),
+                legacy_path: "/work/tree/.project-id".to_string(),
+                legacy_id: "calm-otter-dune".to_string(),
+            },
+        )),
         Box::new(Notice::Project {
             root: "/work/tree".to_string(),
             id: "jolly-mute-magma".to_string(),

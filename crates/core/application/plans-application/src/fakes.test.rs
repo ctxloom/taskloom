@@ -24,6 +24,7 @@ pub fn project() -> Project {
         id: "jolly-mute-magma".to_string(),
         root: Some("/tree".to_string()),
         store: PathBuf::from("/home/.ctxloom/projects/jolly-mute-magma/state.db"),
+        legacy_dissent: None,
     }
 }
 

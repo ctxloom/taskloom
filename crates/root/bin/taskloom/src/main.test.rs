@@ -1111,6 +1111,56 @@ fn test_a_retired_marker_keeps_its_project_and_is_adopted() {
     );
 }
 
+// A retired marker naming another project than `.ctxloom/project` is a
+// warning, said once and worded by the catalog, in the notes: the marker's
+// project is used.
+#[test]
+fn test_a_retired_marker_that_differs_is_one_rendered_warning_and_the_marker_wins() {
+    let env = Env::new("differing-markers");
+    let root = env.project.path();
+    disk::create_dir_all(root.join(".ctxloom")).unwrap();
+    disk::write(root.join(".ctxloom/project"), "canon-marker\n").unwrap();
+    disk::write(root.join(".project-id"), "old-marker\n").unwrap();
+
+    let text = env.run(&["tasks", "add", "differing", "--format", "text"]);
+    assert!(text.ok, "{}", text.said());
+    let warnings: Vec<&str> = text
+        .stderr
+        .lines()
+        .filter(|line| line.contains("old-marker"))
+        .collect();
+    assert_eq!(warnings.len(), 1, "{}", text.stderr);
+    assert!(warnings[0].starts_with("taskloom: "), "{}", warnings[0]);
+    assert!(warnings[0].contains("canon-marker"), "{}", warnings[0]);
+    assert!(
+        !text.stderr.contains("legacy-marker-differs"),
+        "no raw code: {}",
+        text.stderr
+    );
+
+    let listed = env.run(&["tasks", "list", "--format", "json"]);
+    assert!(listed.ok, "{}", listed.said());
+    let notes = listed.envelopes()[0]["notes"].as_array().unwrap().clone();
+    let differing: Vec<&Value> = notes
+        .iter()
+        .filter(|note| note["code"] == "tasks-cli-legacy-marker-differs")
+        .collect();
+    assert_eq!(differing.len(), 1, "{notes:?}");
+    assert_eq!(differing[0]["severity_text"], "WARN");
+    assert!(
+        differing[0]["rendered"]
+            .as_str()
+            .unwrap()
+            .starts_with("taskloom: warning: "),
+        "{differing:?}"
+    );
+    assert!(listed.stderr.is_empty(), "{}", listed.stderr);
+    assert_eq!(
+        disk::read_to_string(root.join(".ctxloom/project")).unwrap(),
+        "canon-marker\n"
+    );
+}
+
 #[test]
 fn test_every_diagnostic_of_every_crate_renders_from_the_binarys_catalog() {
     let catalog = super::catalog().expect("every catalog loads, no message twice");

@@ -57,14 +57,6 @@ pub enum RegistryError {
         other_path: String,
         other_id: String,
     },
-    /// A retired marker names another project than the root's marker. Only
-    /// ever a warning: the marker wins.
-    LegacyMarkerDiffers {
-        path: String,
-        id: String,
-        legacy_path: String,
-        legacy_id: String,
-    },
     /// Neither the registry nor the projects directory holds the project
     /// a rename names.
     RenameUnknown { id: String },
@@ -120,7 +112,6 @@ impl Diagnostic for RegistryError {
             RegistryError::StaleWorktree { .. } => code!("stale-worktree"),
             RegistryError::LockFailed { .. } => code!("lock-failed"),
             RegistryError::MarkerConflict { .. } => code!("marker-conflict"),
-            RegistryError::LegacyMarkerDiffers { .. } => code!("legacy-marker-differs"),
             RegistryError::RenameUnknown { .. } => code!("rename-unknown"),
             RegistryError::RenameTargetTaken { .. } => code!("rename-target-taken"),
             RegistryError::RenameHeld { .. } => code!("rename-held"),
@@ -174,17 +165,6 @@ impl Diagnostic for RegistryError {
                 ("id", id.as_str().into()),
                 ("other_path", other_path.as_str().into()),
                 ("other_id", other_id.as_str().into()),
-            ],
-            RegistryError::LegacyMarkerDiffers {
-                path,
-                id,
-                legacy_path,
-                legacy_id,
-            } => vec![
-                ("path", path.as_str().into()),
-                ("id", id.as_str().into()),
-                ("legacy_path", legacy_path.as_str().into()),
-                ("legacy_id", legacy_id.as_str().into()),
             ],
             RegistryError::RenameUnknown { id } | RegistryError::RenameTargetTaken { id } => {
                 vec![("id", id.as_str().into())]
@@ -274,12 +254,6 @@ pub fn diagnostic_samples() -> Vec<Box<dyn Diagnostic>> {
             id: "one-id".to_string(),
             other_path: "/work/tree/.ctxloom/project-id".to_string(),
             other_id: "other-id".to_string(),
-        }),
-        Box::new(RegistryError::LegacyMarkerDiffers {
-            path: "/work/tree/.ctxloom/project".to_string(),
-            id: "one-id".to_string(),
-            legacy_path: "/work/tree/.project-id".to_string(),
-            legacy_id: "other-id".to_string(),
         }),
         Box::new(RegistryError::RenameUnknown {
             id: "old-id".to_string(),

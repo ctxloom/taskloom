@@ -14,7 +14,7 @@ use tasks_application::{MergeRequest, MergeService, Merging, Outcome};
 
 use crate::commands::{ApplyArgs, Ctx};
 use crate::shell::shell_word;
-use crate::{answered, dead_lettered, output_failed, CliError, Notice, PROG};
+use crate::{answered, dead_lettered, output_failed, CliError, PROG};
 
 /// `tasks import`'s arguments.
 #[derive(Args, Debug)]
@@ -50,9 +50,7 @@ pub(crate) async fn import(
     let merging = service.merge(request).await.map_err(CliError::App)?;
     dead_lettered(&merging.dead_letters, output, err).map_err(output_failed)?;
     if let (Some(target), true) = (&merging.target, merging.applied) {
-        output
-            .notice(&Notice::project(target, ctx.via), err)
-            .map_err(output_failed)?;
+        crate::named_project(target, ctx.via, output, err).map_err(output_failed)?;
     }
     if !merging.applied && merging.would_change() {
         let command = format!("{PROG} tasks import {} --yes", shell_word(&apply.source));

@@ -70,6 +70,7 @@ fn rust_tasks(home: &Path, project: &str) -> Option<BTreeMap<String, TaskState>>
                 .join(".ctxloom/projects")
                 .join(project)
                 .join("state.db"),
+            legacy_dissent: None,
         };
         let store = stores.open_existing(&project).await.unwrap()?;
         let registry = tasks_application::registry();

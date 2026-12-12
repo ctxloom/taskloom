@@ -68,7 +68,12 @@ impl<N> ProjectRegistry<N> {
             .map(|id| {
                 let root = registry.root_of(&*self.fs, &id);
                 let store = projects.join(&id).join("state.db");
-                Ok(Project { id, root, store })
+                Ok(Project {
+                    id,
+                    root,
+                    store,
+                    legacy_dissent: None,
+                })
             })
             .collect()
     }

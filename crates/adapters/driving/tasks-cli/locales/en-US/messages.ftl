@@ -26,5 +26,6 @@ lint-checked-nothing = the check found no target: the tag schema declares no enu
 schema-findings = tagma's check of the store's tag rules found { $count } (listed above)
 nothing-to-prune = no project here yet: nothing to prune
 dead-letter = { $line }
+legacy-marker-differs = { $legacy_path } names the project { $legacy_id } but { $path } names { $id }: the latter is used, and the retired file can be removed
 removed = removed: use { $instead }
 plan-import-removed = removed: plans are files; there is nothing to import
