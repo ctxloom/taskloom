@@ -651,21 +651,34 @@ fn test_the_marker_wins_over_legacy_markers_that_name_another_project() {
 }
 
 #[test]
-fn test_a_legacy_marker_naming_another_project_than_the_marker_is_warned_of() {
+fn test_a_resolution_carries_a_retired_marker_that_names_another_project() {
     let world = World::new();
-    let registry = world.registry(&[]);
     let root = world.tree();
-    assert_eq!(registry.legacy_dissent(&root).unwrap(), None, "none at all");
+    let mut registry = world.registry(&[]);
     world.write(&root.join(MARKER), "new-id\n");
+    assert_eq!(
+        registry.for_read(None).unwrap().unwrap().legacy_dissent,
+        None
+    );
     world.write(&root.join(ROOT_LEGACY), "new-id\n");
-    assert_eq!(registry.legacy_dissent(&root).unwrap(), None, "agreeing");
+    assert_eq!(
+        registry.for_read(None).unwrap().unwrap().legacy_dissent,
+        None,
+        "agreeing"
+    );
     world.write(&root.join(ROOT_LEGACY), "old-id\n");
-    let warning = registry.legacy_dissent(&root).unwrap().unwrap();
-    assert_eq!(warning.code(), code!("legacy-marker-differs"));
-    let all = format!("{:?}", warning.args());
-    for part in ["new-id", "old-id", ROOT_LEGACY, MARKER] {
-        assert!(all.contains(part), "{part} in {all}");
+    for project in [
+        registry.for_read(None).unwrap().unwrap(),
+        registry.for_write(None).unwrap(),
+    ] {
+        let dissent = project.legacy_dissent.unwrap();
+        assert_eq!(dissent.id, "new-id");
+        assert_eq!(dissent.legacy_id, "old-id");
+        assert_eq!(dissent.path, text(&root.join(MARKER)));
+        assert_eq!(dissent.legacy_path, text(&root.join(ROOT_LEGACY)));
     }
+    let pinned = registry.for_read(Some("pinned-id")).unwrap().unwrap();
+    assert_eq!(pinned.legacy_dissent, None, "a pin walks no work root");
 }
 
 #[test]

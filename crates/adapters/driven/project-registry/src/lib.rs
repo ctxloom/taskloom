@@ -41,7 +41,7 @@ use std::time::Duration;
 
 use coded_diagnostic::Report;
 use file_system::Fs;
-use ports::{IdSource, Names, Project, ProjectIdentity};
+use ports::{IdSource, LegacyDissent, Names, Project, ProjectIdentity};
 
 #[cfg(any(test, feature = "test-support"))]
 pub use error::diagnostic_samples;
@@ -115,12 +115,13 @@ impl<N> ProjectRegistry<N> {
         Ok(found)
     }
 
-    /// The retired marker of `root`, if its marker names a project and a
-    /// retired one names another: the warning a resolution gives.
+    /// The retired marker of `root` that names another project than its
+    /// marker, if the marker names one: what a resolution lets its caller
+    /// warn of.
     pub(crate) fn legacy_dissent(
         &self,
         root: &Path,
-    ) -> Result<Option<RegistryError>, RegistryError> {
+    ) -> Result<Option<LegacyDissent>, RegistryError> {
         let own = self.marker(root);
         let Some(id) = read_marker(&*self.fs, &own)? else {
             return Ok(None);
@@ -129,14 +130,12 @@ impl<N> ProjectRegistry<N> {
             .legacy_markers(root)?
             .into_iter()
             .find(|(_, legacy)| *legacy != id)
-            .map(
-                |(legacy_path, legacy_id)| RegistryError::LegacyMarkerDiffers {
-                    path: own.display().to_string(),
-                    id,
-                    legacy_path: legacy_path.display().to_string(),
-                    legacy_id,
-                },
-            ))
+            .map(|(legacy_path, legacy_id)| LegacyDissent {
+                path: own.display().to_string(),
+                id,
+                legacy_path: legacy_path.display().to_string(),
+                legacy_id,
+            }))
     }
 
     /// The same, waiting up to `wait` for the registry's lock rather than
@@ -239,7 +238,12 @@ impl<N> ProjectRegistry<N> {
     /// project the registry holds no path for).
     fn project(&self, id: String, root: Option<String>) -> Result<Project, RegistryError> {
         let store = self.data_dir()?.join("projects").join(&id).join("state.db");
-        Ok(Project { id, root, store })
+        Ok(Project {
+            id,
+            root,
+            store,
+            legacy_dissent: None,
+        })
     }
 
     /// The id given explicitly: the pin, else CTXLOOM_PROJECT_ID. A pin is
@@ -365,32 +369,20 @@ impl<N: Names> ProjectRegistry<N> {
             None if write => Some(self.bind(&root)?),
             None => None,
         };
+        let dissent = self.legacy_dissent(&root)?;
         let root = root.display().to_string();
-        id.map(|id| self.project(id, Some(root))).transpose()
-    }
-}
-
-impl<N> ProjectRegistry<N> {
-    /// Say on stderr, as a code and its args, that a retired marker names
-    /// another project than the marker, which is used. A pinned project
-    /// walks no work root, and a root that cannot be read is resolution's
-    /// to report.
-    fn warn_of_dissent(&self, pinned: Option<&str>) {
-        if matches!(self.pinned(pinned), Ok(Some(_))) {
-            return;
-        }
-        let dissent = self
-            .identity_root()
-            .and_then(|root| self.legacy_dissent(&root));
-        if let Ok(Some(warning)) = dissent {
-            eprintln!("{warning}");
-        }
+        id.map(|id| {
+            self.project(id, Some(root)).map(|project| Project {
+                legacy_dissent: dissent,
+                ..project
+            })
+        })
+        .transpose()
     }
 }
 
 impl<N: Names> ProjectIdentity for ProjectRegistry<N> {
     fn for_write(&mut self, pinned: Option<&str>) -> Result<Project, Report> {
-        self.warn_of_dissent(pinned);
         match self.resolve(pinned, true) {
             Ok(Some(project)) => Ok(project),
             Ok(None) => unreachable!("a write binds a project"),
@@ -399,7 +391,6 @@ impl<N: Names> ProjectIdentity for ProjectRegistry<N> {
     }
 
     fn for_read(&mut self, pinned: Option<&str>) -> Result<Option<Project>, Report> {
-        self.warn_of_dissent(pinned);
         self.resolve(pinned, false).map_err(|e| Report::of(&e))
     }
 

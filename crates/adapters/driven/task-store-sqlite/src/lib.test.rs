@@ -43,6 +43,7 @@ fn project(id: &str, store: PathBuf) -> Project {
         id: id.to_string(),
         root: Some("/work/tree".to_string()),
         store,
+        legacy_dissent: None,
     }
 }
 

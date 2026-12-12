@@ -19,6 +19,7 @@ fn project(id: &str) -> Project {
         id: id.to_string(),
         root: None,
         store: PathBuf::new(),
+        legacy_dissent: None,
     }
 }
 

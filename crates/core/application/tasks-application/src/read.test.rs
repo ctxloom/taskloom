@@ -35,6 +35,7 @@ pub(crate) fn named(id: &str) -> Project {
         id: id.to_string(),
         root: Some(format!("/work/{id}")),
         store: PathBuf::from(format!("/home/.ctxloom/projects/{id}/state.db")),
+        legacy_dissent: None,
     }
 }
 

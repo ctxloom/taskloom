@@ -49,6 +49,21 @@ pub struct Project {
     pub root: Option<String>,
     /// The project's database.
     pub store: PathBuf,
+    /// A retired marker of the work root that names another project than
+    /// the root's marker, which is used: for the caller to warn of.
+    pub legacy_dissent: Option<LegacyDissent>,
+}
+
+/// A retired marker that names another project than the root's
+/// `.ctxloom/project`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LegacyDissent {
+    /// The marker's path, and the project it names.
+    pub path: String,
+    pub id: String,
+    /// The retired marker's path, and the project it names.
+    pub legacy_path: String,
+    pub legacy_id: String,
 }
 
 /// Which project a call is about.

@@ -4,7 +4,7 @@
 use std::fmt;
 
 use coded_diagnostic::{code, Arg, Diagnostic, Severity};
-use tasks_application::Project;
+use tasks_application::{LegacyDissent, Project};
 
 /// How a call resolved its project.
 #[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
@@ -66,6 +66,9 @@ pub enum Notice {
     NothingToPrune,
     /// A line the kernel wrote to its dead letters, as it is said.
     DeadLetter { line: String },
+    /// A retired marker names another project than the work root's
+    /// `.ctxloom/project`, which is used.
+    LegacyMarkerDiffers(LegacyDissent),
 }
 
 impl Notice {
@@ -99,6 +102,7 @@ impl Diagnostic for Notice {
             Notice::Omitted { .. } => code!("omitted"),
             Notice::NothingToPrune => code!("nothing-to-prune"),
             Notice::DeadLetter { .. } => code!("dead-letter"),
+            Notice::LegacyMarkerDiffers(_) => code!("legacy-marker-differs"),
         }
     }
 
@@ -131,6 +135,12 @@ impl Diagnostic for Notice {
             ],
             Notice::Omitted { omitted } => vec![("omitted", (*omitted).into())],
             Notice::DeadLetter { line } => vec![("line", line.as_str().into())],
+            Notice::LegacyMarkerDiffers(dissent) => vec![
+                ("path", dissent.path.as_str().into()),
+                ("id", dissent.id.as_str().into()),
+                ("legacy_path", dissent.legacy_path.as_str().into()),
+                ("legacy_id", dissent.legacy_id.as_str().into()),
+            ],
             Notice::NoProject | Notice::NothingToPrune => Vec::new(),
         }
     }

@@ -535,6 +535,7 @@ mod ticked {
             id: "jolly-mute-magma".to_string(),
             root: Some(dir.path().display().to_string()),
             store: dir.path().join("state.db"),
+            legacy_dissent: None,
         };
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
