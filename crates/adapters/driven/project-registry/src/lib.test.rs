@@ -143,11 +143,6 @@ impl World {
         ProjectRegistry::new(self.fs(), self.env(), names(ids))
     }
 
-    /// A registry whose marker is at `marker`, under the work root.
-    pub(crate) fn registry_at(&self, ids: &[&str], marker: &str) -> ProjectRegistry<Scripted> {
-        self.registry(ids).with_marker(marker).unwrap()
-    }
-
     /// The text at `rel` under the work tree, if any.
     pub(crate) fn file(&self, rel: &str) -> Option<String> {
         self.fs.read_to_string(&self.tree().join(rel)).ok()
@@ -168,7 +163,7 @@ impl World {
 
     pub(crate) fn marker(&self) -> Option<String> {
         self.fs
-            .read_to_string(&self.tree().join(".project-id"))
+            .read_to_string(&self.tree().join(".ctxloom/project"))
             .ok()
     }
 
@@ -319,7 +314,7 @@ fn test_a_working_directory_that_cannot_be_read_is_an_error() {
 #[test]
 fn test_a_pinned_id_wins_over_the_environment_and_the_marker() {
     let world = World::new();
-    world.write(&world.tree().join(".project-id"), "from-marker\n");
+    world.write(&world.tree().join(".ctxloom/project"), "from-marker\n");
     let mut env = world.env();
     env.project_id = Some("from-env".to_string());
     let mut registry = ProjectRegistry::new(world.fs(), env, names(&[]));
@@ -389,7 +384,7 @@ fn world_unpinned(world: &World) -> ProjectRegistry<Scripted> {
 #[test]
 fn test_ctxloom_project_id_wins_over_the_marker() {
     let world = World::new();
-    world.write(&world.tree().join(".project-id"), "from-marker\n");
+    world.write(&world.tree().join(".ctxloom/project"), "from-marker\n");
     let mut env = world.env();
     env.project_id = Some("from-env".to_string());
     let mut registry = ProjectRegistry::new(world.fs(), env, names(&[]));
@@ -506,7 +501,7 @@ fn test_an_alias_in_the_environment_resolves_to_the_project_it_names() {
 fn test_a_marker_holding_an_alias_resolves_to_the_project_for_a_read_and_a_write() {
     let world = World::new();
     world.renamed();
-    world.write(&world.tree().join(".project-id"), "old-id\n");
+    world.write(&world.tree().join(".ctxloom/project"), "old-id\n");
     let read = world.registry(&[]).for_read(None).unwrap().unwrap();
     assert_eq!(read.id, "new-id");
     assert_eq!(read.store, world.store("new-id"));
@@ -536,7 +531,10 @@ fn test_an_id_that_is_no_alias_resolves_as_it_is() {
 #[test]
 fn test_the_marker_names_the_project() {
     let world = World::new();
-    world.write(&world.tree().join(".project-id"), "  jolly-mute-magma \n");
+    world.write(
+        &world.tree().join(".ctxloom/project"),
+        "  jolly-mute-magma \n",
+    );
     let project = world.registry(&[]).for_read(None).unwrap().unwrap();
     assert_eq!(project.id, "jolly-mute-magma");
     assert_eq!(project.store, world.store("jolly-mute-magma"));
@@ -545,14 +543,14 @@ fn test_the_marker_names_the_project() {
 #[test]
 fn test_a_blank_marker_names_nothing() {
     let world = World::new();
-    world.write(&world.tree().join(".project-id"), "\n");
+    world.write(&world.tree().join(".ctxloom/project"), "\n");
     assert_eq!(world.registry(&[]).for_read(None).unwrap(), None);
 }
 
 #[test]
 fn test_an_invalid_marker_is_refused() {
     let world = World::new();
-    world.write(&world.tree().join(".project-id"), "../../etc\n");
+    world.write(&world.tree().join(".ctxloom/project"), "../../etc\n");
     let error = world.registry(&[]).for_read(None).unwrap_err();
     assert_eq!(error.code(), code!("invalid-id"));
 }
@@ -560,227 +558,24 @@ fn test_an_invalid_marker_is_refused() {
 #[test]
 fn test_an_unreadable_marker_fails() {
     let world = World::new();
-    world.mkdir(&world.tree().join(".project-id"));
+    world.mkdir(&world.tree().join(".ctxloom/project"));
     let error = world.registry(&[]).for_read(None).unwrap_err();
     assert_eq!(error.code(), code!("io"));
 }
 
 #[test]
-fn test_gos_older_marker_is_read_and_adopted_only_by_a_write() {
+fn test_the_retired_markers_name_nothing_and_a_write_mints_beside_them() {
     let world = World::new();
-    world.mkdir(&world.tree().join(".ctxloom"));
-    world.write(&world.tree().join(".ctxloom/project-id"), "old-go-id\n");
-    let mut registry = world.registry(&[]);
-    assert_eq!(registry.for_read(None).unwrap().unwrap().id, "old-go-id");
-    assert_eq!(world.marker(), None, "a read writes nothing");
-    assert_eq!(registry.for_write(None).unwrap().id, "old-go-id");
-    assert_eq!(world.marker().as_deref(), Some("old-go-id\n"));
-    assert!(
-        world.index().projects.is_empty(),
-        "adopting registers nothing yet"
-    );
-}
-
-// ------------------------------------------------------------ marker location
-
-const APP: &str = ".myapp/project-id";
-
-#[test]
-fn test_a_write_marks_the_configured_location_and_not_the_default() {
-    let world = World::new();
-    let project = world
-        .registry_at(&["fresh-new-id"], APP)
-        .for_write(None)
-        .unwrap();
-    assert_eq!(project.id, "fresh-new-id");
-    assert_eq!(world.file(APP).as_deref(), Some("fresh-new-id\n"));
-    assert_eq!(world.marker(), None, "nothing at the default location");
-}
-
-#[test]
-fn test_the_configured_marker_names_the_project() {
-    let world = World::new();
-    world.write(&world.tree().join(APP), " app-id \n");
-    let project = world.registry_at(&[], APP).for_read(None).unwrap().unwrap();
-    assert_eq!(project.id, "app-id");
-}
-
-#[test]
-fn test_the_default_location_is_the_default_marker_and_naming_it_changes_nothing() {
-    let world = World::new();
-    let mut registry = world.registry_at(&["fresh-new-id"], ".project-id");
-    registry.for_write(None).unwrap();
+    world.write(&world.tree().join(".project-id"), "root-id\n");
+    world.write(&world.tree().join(".ctxloom/project-id"), "private-id\n");
+    let mut registry = world.registry(&["fresh-new-id"]);
+    assert_eq!(registry.for_read(None).unwrap(), None);
+    assert_eq!(registry.for_write(None).unwrap().id, "fresh-new-id");
     assert_eq!(world.marker().as_deref(), Some("fresh-new-id\n"));
-    assert_eq!(world.file(APP), None);
-}
-
-#[test]
-fn test_the_default_marker_beats_the_older_one_unchecked_as_before() {
-    // The default location never refused two disagreeing markers; it still
-    // does not.
-    let world = World::new();
-    world.write(&world.tree().join(".project-id"), "new-id\n");
-    world.write(&world.tree().join(".ctxloom/project-id"), "old-id\n");
-    let project = world.registry(&[]).for_write(None).unwrap();
-    assert_eq!(project.id, "new-id");
-}
-
-#[test]
-fn test_a_configured_marker_absent_reads_the_default_one_and_only_a_write_adopts_it() {
-    let world = World::new();
-    world.write(&world.tree().join(".project-id"), "legacy-id\n");
-    let mut registry = world.registry_at(&[], APP);
-    assert_eq!(registry.for_read(None).unwrap().unwrap().id, "legacy-id");
-    assert_eq!(world.file(APP), None, "a read writes nothing");
-    assert_eq!(registry.for_write(None).unwrap().id, "legacy-id");
-    assert_eq!(world.file(APP).as_deref(), Some("legacy-id\n"), "adopted");
-    assert_eq!(
-        world.marker().as_deref(),
-        Some("legacy-id\n"),
-        "the default marker is left where it was"
-    );
-}
-
-#[test]
-fn test_a_configured_marker_absent_reads_the_older_private_one_too() {
-    let world = World::new();
-    world.write(&world.tree().join(".ctxloom/project-id"), "older-id\n");
-    let mut registry = world.registry_at(&[], APP);
-    assert_eq!(registry.for_write(None).unwrap().id, "older-id");
-    assert_eq!(world.file(APP).as_deref(), Some("older-id\n"));
-}
-
-#[test]
-fn test_the_older_private_location_can_itself_be_the_configured_one() {
-    let world = World::new();
-    world.write(&world.tree().join(".project-id"), "legacy-id\n");
-    let mut registry = world.registry_at(&[], ".ctxloom/project-id");
-    assert_eq!(registry.for_write(None).unwrap().id, "legacy-id");
+    assert_eq!(world.file(".project-id").as_deref(), Some("root-id\n"));
     assert_eq!(
         world.file(".ctxloom/project-id").as_deref(),
-        Some("legacy-id\n")
-    );
-    let fresh = World::new();
-    fresh
-        .registry_at(&["fresh-new-id"], ".ctxloom/project-id")
-        .for_write(None)
-        .unwrap();
-    assert_eq!(
-        fresh.file(".ctxloom/project-id").as_deref(),
-        Some("fresh-new-id\n")
-    );
-    assert_eq!(fresh.marker(), None);
-}
-
-#[test]
-fn test_markers_that_agree_are_no_conflict() {
-    let world = World::new();
-    world.write(&world.tree().join(APP), "same-id\n");
-    world.write(&world.tree().join(".project-id"), "same-id\n");
-    let project = world.registry_at(&[], APP).for_read(None).unwrap().unwrap();
-    assert_eq!(project.id, "same-id");
-}
-
-#[test]
-fn test_a_configured_marker_and_the_default_one_that_disagree_are_refused() {
-    let world = World::new();
-    world.write(&world.tree().join(APP), "app-id\n");
-    world.write(&world.tree().join(".project-id"), "legacy-id\n");
-    for write in [false, true] {
-        let mut registry = world.registry_at(&[], APP);
-        let error = if write {
-            registry.for_write(None).unwrap_err()
-        } else {
-            registry.for_read(None).unwrap_err()
-        };
-        assert_eq!(error.code(), code!("marker-conflict"));
-    }
-    assert_eq!(world.file(APP).as_deref(), Some("app-id\n"), "none picked");
-    assert_eq!(world.marker().as_deref(), Some("legacy-id\n"));
-}
-
-#[test]
-fn test_two_older_markers_that_disagree_are_refused_when_the_configured_one_is_absent() {
-    let world = World::new();
-    world.write(&world.tree().join(".project-id"), "one-id\n");
-    world.write(&world.tree().join(".ctxloom/project-id"), "other-id\n");
-    let error = world.registry_at(&[], APP).for_write(None).unwrap_err();
-    assert_eq!(error.code(), code!("marker-conflict"));
-    assert_eq!(world.file(APP), None, "nothing adopted");
-}
-
-#[test]
-fn test_a_conflict_names_both_markers_and_both_ids() {
-    let world = World::new();
-    world.write(&world.tree().join(APP), "app-id\n");
-    world.write(&world.tree().join(".project-id"), "legacy-id\n");
-    let error = world.registry_at(&[], APP).for_read(None).unwrap_err();
-    let args: Vec<String> = error
-        .args()
-        .iter()
-        .map(|(k, v)| format!("{k}={v:?}"))
-        .collect();
-    let all = args.join(" ");
-    for part in ["app-id", "legacy-id", APP, ".project-id"] {
-        assert!(all.contains(part), "{part} in {all}");
-    }
-}
-
-#[test]
-fn test_a_pinned_id_is_not_checked_against_markers() {
-    let world = World::new();
-    world.write(&world.tree().join(APP), "app-id\n");
-    world.write(&world.tree().join(".project-id"), "legacy-id\n");
-    let project = world
-        .registry_at(&[], APP)
-        .for_read(Some("pinned-id"))
-        .unwrap()
-        .unwrap();
-    assert_eq!(project.id, "pinned-id");
-}
-
-#[test]
-fn test_a_marker_location_must_stay_under_the_root() {
-    let world = World::new();
-    for bad in ["", ".", "/abs/id", "../id", "a/../../id", "a/./b/.."] {
-        let error = world.registry(&[]).with_marker(bad).err().unwrap();
-        assert_eq!(error.code(), code!("invalid-marker-path"), "{bad:?}");
-    }
-    assert!(world.registry(&[]).with_marker("a/./b").is_ok());
-}
-
-#[test]
-fn test_a_linked_worktree_with_a_configured_marker_of_its_own_keeps_its_own_project() {
-    let world = World::real();
-    let repo = git::Repo::new();
-    let linked = repo.worktree("linked");
-    world.write(&repo.root().join(APP), "primary-id\n");
-    world.write(&linked.join(APP), "its-own-id\n");
-    let project = ProjectRegistry::new(world.fs_in(&linked), world.env(), names(&[]))
-        .with_marker(APP)
-        .unwrap()
-        .for_read(None)
-        .unwrap()
-        .unwrap();
-    assert_eq!(project.id, "its-own-id");
-}
-
-#[test]
-fn test_a_linked_worktree_with_no_configured_marker_is_its_primary_checkouts_project() {
-    let world = World::real();
-    let repo = git::Repo::new();
-    let linked = repo.worktree("linked");
-    world.write(&repo.root().join(APP), "primary-id\n");
-    let project = ProjectRegistry::new(world.fs_in(&linked), world.env(), names(&[]))
-        .with_marker(APP)
-        .unwrap()
-        .for_write(None)
-        .unwrap();
-    assert_eq!(project.id, "primary-id");
-    assert_eq!(world.read(&repo.root().join(APP)), "primary-id\n");
-    assert!(
-        !world.exists(&linked.join(APP)),
-        "no marker in the worktree"
+        Some("private-id\n")
     );
 }
 
@@ -938,7 +733,7 @@ fn test_binding_under_the_lock_takes_the_id_another_process_bound_first() {
     // is held another process has bound the root. `bind` re-checks.
     let world = World::new();
     let mut registry = world.registry(&["never-minted"]);
-    world.write(&world.tree().join(".project-id"), "won-the-race\n");
+    world.write(&world.tree().join(".ctxloom/project"), "won-the-race\n");
     assert_eq!(registry.bind(&world.tree()).unwrap(), "won-the-race");
     assert_eq!(registry.names.minted, 0);
 }
@@ -1098,7 +893,7 @@ fn test_a_linked_worktree_reads_its_primary_checkouts_project() {
     let world = World::real();
     let repo = git::Repo::new();
     let linked = repo.worktree("linked");
-    world.write(&repo.root().join(".project-id"), "jolly-mute-magma\n");
+    world.write(&repo.root().join(".ctxloom/project"), "jolly-mute-magma\n");
     let mut registry =
         ProjectRegistry::new(world.fs_in(&linked.join(".")), world.env(), names(&[]));
     let project = registry.for_read(None).unwrap().unwrap();
@@ -1144,11 +939,11 @@ fn test_a_write_in_a_new_worktree_binds_the_primary_checkout_and_marks_only_it()
         .unwrap();
     assert_eq!(project.id, "fresh-new-id");
     assert!(
-        !world.exists(&linked.join(".project-id")),
+        !world.exists(&linked.join(".ctxloom/project")),
         "no marker in the worktree, to be committed and merged back"
     );
     assert_eq!(
-        world.read(&repo.root().join(".project-id")),
+        world.read(&repo.root().join(".ctxloom/project")),
         "fresh-new-id\n"
     );
     assert_eq!(
@@ -1168,33 +963,14 @@ fn test_a_linked_worktree_with_its_own_marker_keeps_its_own_project() {
     let world = World::real();
     let repo = git::Repo::new();
     let linked = repo.worktree("linked");
-    world.write(&repo.root().join(".project-id"), "jolly-mute-magma\n");
-    world.write(&linked.join(".project-id"), "its-own-id\n");
+    world.write(&repo.root().join(".ctxloom/project"), "jolly-mute-magma\n");
+    world.write(&linked.join(".ctxloom/project"), "its-own-id\n");
     let project = ProjectRegistry::new(world.fs_in(&linked), world.env(), names(&[]))
         .for_read(None)
         .unwrap()
         .unwrap();
     assert_eq!(project.id, "its-own-id");
     assert_eq!(project.root, Some(text(&linked)));
-}
-
-#[test]
-fn test_a_linked_worktree_with_gos_older_marker_keeps_its_own_project() {
-    let world = World::real();
-    let repo = git::Repo::new();
-    let linked = repo.worktree("linked");
-    world.write(&repo.root().join(".project-id"), "jolly-mute-magma\n");
-    world.mkdir(&linked.join(".ctxloom"));
-    world.write(&linked.join(".ctxloom/project-id"), "go-minted-id\n");
-    let project = ProjectRegistry::new(world.fs_in(&linked), world.env(), names(&[]))
-        .for_write(None)
-        .unwrap();
-    assert_eq!(project.id, "go-minted-id");
-    assert_eq!(
-        world.read(&linked.join(".project-id")),
-        "go-minted-id\n",
-        "adopted where it was"
-    );
 }
 
 // ------------------------------------------------------------ every project

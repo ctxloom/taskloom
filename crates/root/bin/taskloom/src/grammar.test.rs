@@ -1130,7 +1130,7 @@ fn test_permits_remove_previews_by_default_dry_run_removes_nothing_and_yes_remov
 fn test_doctor_heal_previews_by_default_dry_run_writes_nothing_and_yes_heals() {
     let env = Env::new(SESSION);
     add_task(&env, "Seed");
-    let marker = env.project.path().join(".project-id");
+    let marker = env.project.path().join(".ctxloom/project");
     disk::remove_file(&marker).unwrap();
     for flags in [&[][..], &["--dry-run"]] {
         let args = [&["manage", "doctor", "heal"][..], flags].concat();
@@ -1185,7 +1185,7 @@ impl Forked {
     }
 
     fn marker(&self) -> String {
-        disk::read_to_string(self.copy.path().join(".project-id")).unwrap()
+        disk::read_to_string(self.copy.path().join(".ctxloom/project")).unwrap()
     }
 
     fn database(&self, id: &str) -> std::path::PathBuf {
@@ -1642,12 +1642,12 @@ fn test_dry_run_together_with_yes_is_absolute_applies_nothing_and_says_so() {
         ],
         "repo:cli",
     );
-    let marker = env.project.path().join(".project-id");
+    let marker = env.project.path().join(".ctxloom/project");
     disk::remove_file(&marker).unwrap();
     says_yes_was_ignored(
         &env,
         &["manage", "doctor", "heal", "--dry-run", "--yes"],
-        ".project-id",
+        ".ctxloom/project",
     );
     assert!(!disk::exists(&marker), "nothing was written");
     assert_eq!(permitted_keys(&env, "repo"), ["cli"], "nothing was applied");

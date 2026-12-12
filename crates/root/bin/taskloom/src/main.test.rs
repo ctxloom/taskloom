@@ -734,7 +734,7 @@ fn test_a_task_added_is_listed_in_text_with_its_project() {
         created.starts_with("20"),
         "recorded at the clock's time: {created}"
     );
-    let marker = disk::read_to_string(env.project.path().join(".project-id")).unwrap();
+    let marker = disk::read_to_string(env.project.path().join(".ctxloom/project")).unwrap();
     assert_eq!(
         marker.trim().split('-').count(),
         3,
@@ -832,7 +832,7 @@ fn test_a_value_given_empty_is_refused_never_read_as_left_out() {
 
 /// The project id the work root is bound to.
 fn seeded_project(env: &Env) -> String {
-    disk::read_to_string(env.project.path().join(".project-id"))
+    disk::read_to_string(env.project.path().join(".ctxloom/project"))
         .unwrap()
         .trim()
         .to_string()
@@ -881,7 +881,7 @@ fn test_a_list_of_a_project_never_written_creates_nothing() {
         !disk::exists(env.home.path().join(".ctxloom")),
         "no registry, no project directory, no database"
     );
-    assert!(!disk::exists(env.project.path().join(".project-id")));
+    assert!(!disk::exists(env.project.path().join(".ctxloom/project")));
 }
 
 #[test]
@@ -895,7 +895,7 @@ fn test_a_tag_where_there_is_no_project_fails_and_binds_none() {
         tagged.said()
     );
     assert!(!disk::exists(env.home.path().join(".ctxloom")));
-    assert!(!disk::exists(env.project.path().join(".project-id")));
+    assert!(!disk::exists(env.project.path().join(".ctxloom/project")));
 }
 
 /// Run `taskloom args` with HOME `home`, in a working directory that is
@@ -1034,8 +1034,10 @@ fn test_a_read_spans_every_project_outside_any_work_root_and_one_by_its_id() {
         "{}",
         in_repo.said()
     );
-    assert!(!disk::exists(outside_every_work_root().join(".project-id")));
-    assert!(!disk::exists(empty_repo.path().join(".project-id")));
+    assert!(!disk::exists(
+        outside_every_work_root().join(".ctxloom/project")
+    ));
+    assert!(!disk::exists(empty_repo.path().join(".ctxloom/project")));
 }
 
 // Where the temporary directory is decides nothing. With TMPDIR inside a
@@ -1048,7 +1050,12 @@ fn test_a_checkout_above_a_tests_directory_is_not_its_project() {
     let env = Env::new("enclosed-harp");
     let checkout = Temp::new();
     disk::create_dir_all(checkout.path().join(".git")).unwrap();
-    disk::write(checkout.path().join(".project-id"), "jolly-mute-magma\n").unwrap();
+    disk::create_dir_all(checkout.path().join(".ctxloom")).unwrap();
+    disk::write(
+        checkout.path().join(".ctxloom/project"),
+        "jolly-mute-magma\n",
+    )
+    .unwrap();
     let dir = checkout.path().join("target").join("tmp");
     disk::create_dir_all(&dir).unwrap();
 
@@ -1070,9 +1077,32 @@ fn test_a_checkout_above_a_tests_directory_is_not_its_project() {
     assert_ne!(shown["project_id"], "jolly-mute-magma", "{shown}");
     assert_eq!(shown["work_root"], dir.display().to_string(), "{shown}");
     assert_eq!(
-        disk::read_to_string(checkout.path().join(".project-id")).unwrap(),
+        disk::read_to_string(checkout.path().join(".ctxloom/project")).unwrap(),
         "jolly-mute-magma\n",
         "the checkout's marker is untouched"
+    );
+}
+
+// The retired markers name no project: the project is `.ctxloom/project`'s
+// alone, and a write mints a new one beside them.
+#[test]
+fn test_the_retired_markers_are_not_the_project() {
+    let env = Env::new("retired-markers");
+    let root = env.project.path();
+    disk::create_dir_all(root.join(".ctxloom")).unwrap();
+    disk::write(root.join(".project-id"), "jolly-mute-magma\n").unwrap();
+    disk::write(root.join(".ctxloom/project-id"), "calm-otter-dune\n").unwrap();
+    let added = env.run(&["tasks", "add", "retired", "--format", "json"]);
+    assert!(added.ok, "{}", added.said());
+    let shown = env.run(&["manage", "project", "show", "--format", "json"]);
+    assert!(shown.ok, "{}", shown.said());
+    let shown = shown.json();
+    assert_eq!(shown["source"], "marker", "{shown}");
+    assert_ne!(shown["project_id"], "jolly-mute-magma", "{shown}");
+    assert_ne!(shown["project_id"], "calm-otter-dune", "{shown}");
+    assert_eq!(
+        disk::read_to_string(root.join(".ctxloom/project")).unwrap(),
+        format!("{}\n", shown["project_id"].as_str().unwrap())
     );
 }
 

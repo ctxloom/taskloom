@@ -16,10 +16,8 @@ pub enum IdSource {
     Flag,
     /// CTXLOOM_PROJECT_ID.
     Environment,
-    /// `<root>/.project-id`.
+    /// `<root>/.ctxloom/project`.
     Marker,
-    /// The older `<root>/.ctxloom/project-id`.
-    LegacyMarker,
     /// The registry's entry for the root's path.
     Registry,
 }
@@ -31,7 +29,6 @@ impl IdSource {
             IdSource::Flag => "flag",
             IdSource::Environment => "environment",
             IdSource::Marker => "marker",
-            IdSource::LegacyMarker => "legacy-marker",
             IdSource::Registry => "registry",
         }
     }
@@ -62,10 +59,8 @@ pub struct Survey {
     /// The id resolution gives, and where it came from; `None` when it
     /// finds none (a write would mint one).
     pub resolved: Option<(String, IdSource)>,
-    /// The id in `<root>/.project-id`, if it holds one.
+    /// The id in `<root>/.ctxloom/project`, if it holds one.
     pub marker: Option<String>,
-    /// The id in the older `<root>/.ctxloom/project-id`, if it holds one.
-    pub legacy_marker: Option<String>,
     /// Every registry entry, in the registry's order.
     pub registry: Vec<Registered>,
     /// The ids with a directory under [`Survey::projects`], sorted.
@@ -96,7 +91,7 @@ impl Survey {
 /// binding a directory elsewhere changes only its marker and the registry.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
-    /// Write `id` into `<root>/.project-id`.
+    /// Write `id` into `<root>/.ctxloom/project`.
     WriteMarker { root: String, id: String },
     /// Register `id` for the canonical path `path`.
     Register { id: String, path: String },
