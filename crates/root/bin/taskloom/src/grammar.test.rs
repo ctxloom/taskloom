@@ -363,25 +363,25 @@ fn removed(args: &[&str], instead: &str) {
     );
 }
 
-/// The default build has no prune verb at all: not a refusal of one, an
-/// unknown subcommand, in neither the old spelling nor the new, and none
-/// listed by `tasks --help`.
+/// The default build has no prune verb at all: not a refusal of one (a
+/// removed spelling's code), a usage error naming `prune` as the argument
+/// the command line is wrong at, in neither the old spelling nor the new,
+/// and none listed by `tasks --help`.
 #[cfg(not(feature = "purge"))]
 #[test]
 fn test_the_default_build_has_no_prune_verb() {
     let env = Env::new(SESSION);
-    for args in [&["tasks", "prune", "--yes"][..], &["prune", "--yes"]] {
+    for args in [
+        &["--format", "json", "tasks", "prune", "--yes"][..],
+        &["--format", "json", "prune", "--yes"],
+    ] {
         let ran = run_bounded(&env, args, Duration::from_secs(30));
-        assert_eq!(ran.code, 48, "{args:?}: {}{}", ran.stdout, ran.said());
-        assert!(
-            ran.said().contains("unrecognized subcommand 'prune'"),
-            "{args:?}: {}",
-            ran.said()
-        );
-        assert!(
-            !ran.said().contains("removed: use"),
-            "{args:?}: no verb to point at: {}",
-            ran.said()
+        assert_eq!(ran.code, 48, "{args:?}: {}{}", ran.stdout, ran.stderr);
+        let error = ran.error();
+        assert_eq!(error["code"], super::codes::usage(), "{args:?}: {error}");
+        assert_eq!(
+            error["ext"]["args"]["argument"], "prune",
+            "{args:?}: {error}"
         );
     }
     assert!(!page(&["tasks"]).long.stdout.contains("prune"));
