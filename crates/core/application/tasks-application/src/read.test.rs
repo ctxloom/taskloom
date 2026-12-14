@@ -1037,7 +1037,7 @@ fn a_stream_the_task_list_cannot_fold_fails_every_read() {
         body: Some(angzarr_embedded::v1::event_page::Body::Event(
             angzarr_embedded::Any {
                 type_url: "/ctxloom.tasks.v9.Unknown".to_string(),
-                value: Vec::new(),
+                value: Default::default(),
             },
         )),
         meta: None,

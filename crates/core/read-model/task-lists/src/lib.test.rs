@@ -504,7 +504,7 @@ fn test_an_unreadable_event_is_the_lists_bug_naming_its_type() {
             sequence: Some(Sequence::at(0)),
             body: Some(angzarr_embedded::v1::event_page::Body::Event(Any {
                 type_url: unknown.to_string(),
-                value: Vec::new(),
+                value: Default::default(),
             })),
             meta: None,
         }],

@@ -85,9 +85,12 @@ fn at(seconds: i64) -> Timestamp {
 /// The task `harp` as its stream holds it.
 fn state(service: &mut Fake, harp: &str) -> Option<TaskState> {
     let slice = ready(read_from(&service.stores.store, &task_cover(harp), 0)).unwrap()?;
-    let stream =
-        Stream::<TaskAggregate>::replay(task_cover(harp), &slice.pages, &crate::registry())
-            .unwrap();
+    let stream = ready(Stream::<TaskAggregate>::replay(
+        task_cover(harp),
+        &slice.pages,
+        &crate::registry(),
+    ))
+    .unwrap();
     Some(stream.state().state().clone())
 }
 

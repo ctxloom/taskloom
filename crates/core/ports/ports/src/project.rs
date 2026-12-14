@@ -255,7 +255,7 @@ pub struct Imported {
 pub struct FoldedStream {
     pub cover: angzarr_ports::angzarr_proto::v1::Cover,
     pub head: u64,
-    pub state: Option<prost_types::Any>,
+    pub state: Option<angzarr_ports::angzarr_proto::Any>,
 }
 
 /// How the older build's digest of a store compares with this build's

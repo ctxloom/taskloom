@@ -405,10 +405,10 @@ found, `just dev::land` prints (and with `--go` performs) the push order, and
 `just dev::pins-check` (pre-commit) and `just dev::pins-reachable` (pre-push)
 refuse a path-based commit and a pin that is not on its remote.
 
-The angzarr pins are one commit of one repository, 11b8e8e of
+The angzarr pins are one commit of one repository, 1d1b74a of
 github.com/angzarr-io/angzarr (main: ports, yaml, store-transfer, embedded and its
 router, angzarr-build). The generic substrate is rust-support's, every crate
-at one full commit, 7d3413a: `coded-diagnostic`, `presentation`, `os`,
+at one full commit, 3d2555a: `coded-diagnostic`, `presentation`, `os`,
 `file-system`, `file-lock`, `cli-support`, `exit-code` and `duration-text`.
 They move together; the lock holds one of each.
 

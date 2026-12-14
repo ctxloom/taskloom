@@ -14,6 +14,7 @@ use angzarr_ports::angzarr_proto::v1::event_meta::Causation;
 use angzarr_ports::angzarr_proto::v1::{
     event_page, CommandCause, EventMeta, EventPage, Sequence, Uuid,
 };
+use angzarr_ports::angzarr_proto::Any;
 #[cfg(feature = "purge")]
 use angzarr_ports::tombstone;
 use angzarr_ports::{Cause, EventStore, StoreError, StreamRef, Watch, Write};
@@ -23,7 +24,7 @@ use coded_diagnostic::{code, Arg, Diagnostic};
 use file_system::{Fs, Os, Perms, Rooted};
 use os::Mode;
 use ports::{Checked, Project, StoreCheck, TaskStores, WatchedStores};
-use prost_types::{Any, Timestamp};
+use prost_types::Timestamp;
 
 use super::SqliteStores;
 
@@ -128,7 +129,7 @@ fn event(sequence: u64, command: u8) -> EventPage {
     EventPage {
         body: Some(event_page::Body::Event(Any {
             type_url: "/test.v1.Event".to_string(),
-            value: sequence.to_be_bytes().to_vec(),
+            value: sequence.to_be_bytes().to_vec().into(),
         })),
         meta: Some(EventMeta {
             causation: Some(Causation::Command(CommandCause {
@@ -564,7 +565,8 @@ fn task_added(harp: &str) -> Any {
             text: "a task".to_string(),
             status: "Pending".to_string(),
             ..Default::default()
-        }),
+        })
+        .into(),
     }
 }
 

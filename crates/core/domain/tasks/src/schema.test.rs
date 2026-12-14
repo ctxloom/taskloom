@@ -265,11 +265,15 @@ mod on_the_kernel {
             let cover = cover();
             let stream = StreamRef::try_from(&cover).unwrap();
             let pages = ready(self.store.read(stream, 0, None)).unwrap().pages;
-            Stream::<SchemaAggregate>::replay(cover.clone(), &pages, &self.registry)
-                .unwrap()
-                .state()
-                .state()
-                .clone()
+            ready(Stream::<SchemaAggregate>::replay(
+                cover.clone(),
+                &pages,
+                &self.registry,
+            ))
+            .unwrap()
+            .state()
+            .state()
+            .clone()
         }
     }
 

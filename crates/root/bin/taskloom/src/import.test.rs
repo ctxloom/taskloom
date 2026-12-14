@@ -78,7 +78,9 @@ fn rust_tasks(home: &Path, project: &str) -> Option<BTreeMap<String, TaskState>>
         for cover in store.covers("tasks").await.unwrap() {
             let at = StreamRef::try_from(&cover).unwrap();
             let slice = store.read(at, 0, None).await.unwrap();
-            let stream = Stream::<TaskAggregate>::replay(cover, &slice.pages, &registry).unwrap();
+            let stream = Stream::<TaskAggregate>::replay(cover, &slice.pages, &registry)
+                .await
+                .unwrap();
             let state = stream.state().state().clone();
             tasks.insert(state.harp_id.clone(), state);
         }

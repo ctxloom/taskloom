@@ -145,13 +145,14 @@ fn folded(n: u8, id: &str) -> Folded {
         )
         .to_cover(),
         head: u64::from(n),
-        state: Some(prost_types::Any {
+        state: Some(angzarr_store_transfer::angzarr_ports::angzarr_proto::Any {
             type_url: "/io.angzarr.v1.FactOrigin".to_string(),
             value: angzarr_store_transfer::angzarr_ports::angzarr_proto::v1::FactOrigin {
                 external_id: id.to_string(),
                 description: String::new(),
             }
-            .encode_to_vec(),
+            .encode_to_vec()
+            .into(),
         }),
     }
 }

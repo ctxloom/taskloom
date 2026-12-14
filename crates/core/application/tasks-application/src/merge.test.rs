@@ -176,7 +176,12 @@ fn task(store: &MemoryStore, harp: &str) -> Option<(TaskState, usize)> {
     if slice.pages.is_empty() {
         return None;
     }
-    let folded = Stream::<TaskAggregate>::replay(cover, &slice.pages, &crate::registry()).unwrap();
+    let folded = ready(Stream::<TaskAggregate>::replay(
+        cover,
+        &slice.pages,
+        &crate::registry(),
+    ))
+    .unwrap();
     Some((folded.state().state().clone(), slice.pages.len()))
 }
 

@@ -471,7 +471,7 @@ mod ticked {
                     let page = EventPage {
                         body: Some(angzarr_embedded::v1::event_page::Body::Event(Any {
                             type_url: "/elsewhere.v1.Event".to_string(),
-                            value: Vec::new(),
+                            value: Default::default(),
                         })),
                         meta: Some(EventMeta {
                             causation: Some(Causation::Command(

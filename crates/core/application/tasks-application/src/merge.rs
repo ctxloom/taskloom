@@ -176,18 +176,19 @@ struct SourceTask {
 
 /// The task each prefix of `pages` leaves, folded as the kernel folds a
 /// stream.
-fn folded(
+async fn folded(
     cover: &angzarr_embedded::v1::Cover,
     pages: &[EventPage],
     registry: &Registry,
 ) -> Result<Vec<TaskState>, AppError> {
-    (1..=pages.len())
-        .map(|upto| {
-            Stream::<TaskAggregate>::replay(cover.clone(), &pages[..upto], registry)
-                .map(|stream| stream.state().state().clone())
-                .map_err(|e| AppError::Failed(Report::of(&e)))
-        })
-        .collect()
+    let mut states = Vec::with_capacity(pages.len());
+    for upto in 1..=pages.len() {
+        let stream = Stream::<TaskAggregate>::replay(cover.clone(), &pages[..upto], registry)
+            .await
+            .map_err(|e| AppError::Failed(Report::of(&e)))?;
+        states.push(stream.state().state().clone());
+    }
+    Ok(states)
 }
 
 /// `pages` since the last tombstone: a purged stream's events are gone.
@@ -209,7 +210,7 @@ async fn source_tasks<S: EventStore>(
         if pages.is_empty() {
             continue;
         }
-        let states = folded(&cover, &pages, registry)?;
+        let states = folded(&cover, &pages, registry).await?;
         let harp_id = states[0].harp_id.clone();
         tasks.push(SourceTask {
             harp_id,
@@ -442,7 +443,7 @@ where
                 let pages = live(slice.pages);
                 match pages.is_empty() {
                     true => Vec::new(),
-                    false => folded(&cover, &pages, registry)?,
+                    false => folded(&cover, &pages, registry).await?,
                 }
             }
             None => Vec::new(),
