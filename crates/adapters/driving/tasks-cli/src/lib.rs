@@ -640,6 +640,21 @@ fn report(
     }
 }
 
+/// Name the project a call was in and how it was resolved, and warn when a
+/// retired marker of its work root names another project than the marker.
+pub(crate) fn named_project(
+    project: &tasks_application::Project,
+    via: Via,
+    output: &Output<'_>,
+    err: &mut dyn Write,
+) -> io::Result<()> {
+    output.notice(&Notice::project(project, via), err)?;
+    match &project.legacy_dissent {
+        Some(dissent) => output.notice(&Notice::LegacyMarkerDiffers(dissent.clone()), err),
+        None => Ok(()),
+    }
+}
+
 /// Say each dead letter the kernel wrote, as its line
 /// ([`dead_letter_line`]: keys and values, never English): almost
 /// certainly a bug, so never left unsaid.
@@ -667,8 +682,7 @@ pub(crate) fn wrote<V: View>(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<(), CliError> {
-    output
-        .notice(&Notice::project(&written.project, via), err)
+    named_project(&written.project, via, output, err)
         .and_then(|()| dead_lettered(&written.dead_letters, output, err))
         .and_then(|()| {
             written

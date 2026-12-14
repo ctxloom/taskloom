@@ -969,7 +969,7 @@ pub(crate) fn reached(
     err: &mut dyn Write,
 ) -> io::Result<()> {
     match reach {
-        Reach::Project(project) => output.notice(&Notice::project(project, via), err),
+        Reach::Project(project) => crate::named_project(project, via, output, err),
         Reach::NoProject => output.notice(&Notice::NoProject, err),
         Reach::Every {
             fallback: Some(directory),

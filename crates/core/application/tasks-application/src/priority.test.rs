@@ -24,6 +24,7 @@ fn project(id: &str) -> Project {
         id: id.to_string(),
         root: Some(format!("/work/{id}")),
         store: format!("/home/.ctxloom/projects/{id}/state.db").into(),
+        legacy_dissent: None,
     }
 }
 

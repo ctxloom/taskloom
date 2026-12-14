@@ -90,6 +90,7 @@ fn project(id: &str) -> Project {
         id: id.to_string(),
         root: None,
         store: PathBuf::from(format!("/home/.ctxloom/projects/{id}/state.db")),
+        legacy_dissent: None,
     }
 }
 

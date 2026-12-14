@@ -24,14 +24,18 @@ impl<N> ProjectRegistry<N> {
         let root = self.identity_root()?;
         let resolved = match self.pinned(pinned)? {
             Some(pin) => Some(pin),
-            None => self.bound_checked(&root, false, false)?,
+            None => self.bound(&root, false, false)?,
         };
         let projects = self.projects_dir()?;
         let index = index::load(&*self.fs, &projects.join("index.yaml"))?;
         let named = |id: String| index.canonical_id(&id).to_string();
         let resolved = resolved.map(|(id, source)| (named(id), source));
         let marker = read_marker(&*self.fs, &self.marker(&root))?.map(named);
-        let legacy_marker = self.first_older_marker(&root)?.map(named);
+        let legacy_marker = self
+            .legacy_markers(&root)?
+            .into_iter()
+            .next()
+            .map(|(_, id)| named(id));
         let registry = index
             .projects
             .into_iter()
@@ -54,16 +58,6 @@ impl<N> ProjectRegistry<N> {
         })
     }
 
-    /// The id of the first older marker of `root` that names one.
-    fn first_older_marker(&self, root: &Path) -> Result<Option<String>, RegistryError> {
-        for older in self.older_markers(root) {
-            if let Some(id) = read_marker(&*self.fs, &older)? {
-                return Ok(Some(id));
-            }
-        }
-        Ok(None)
-    }
-
     /// Every project with a database directory, by id, each rooted where
     /// the registry first holds it.
     pub(crate) fn every(&self) -> Result<Vec<Project>, RegistryError> {
@@ -74,7 +68,12 @@ impl<N> ProjectRegistry<N> {
             .map(|id| {
                 let root = registry.root_of(&*self.fs, &id);
                 let store = projects.join(&id).join("state.db");
-                Ok(Project { id, root, store })
+                Ok(Project {
+                    id,
+                    root,
+                    store,
+                    legacy_dissent: None,
+                })
             })
             .collect()
     }

@@ -6,7 +6,7 @@
 //! changed (`store export`), and the projects whose stores `store import`
 //! carries across (every one the registry names).
 //!
-//! The marker is authoritative: where `.project-id` and the registry
+//! The marker is authoritative: where `.ctxloom/project` and the registry
 //! disagree, the registry heals toward the marker. A change is planned
 //! here from a [`Survey`], shown, and made through [`ProjectAdmin::apply`]
 //! only when asked, which refuses if the survey is stale. A database is
@@ -68,7 +68,7 @@ pub struct Shown {
     pub store: Option<PathBuf>,
     /// The other live trees registered for the resolved project, as the
     /// registry holds their paths: a second clone with the same committed
-    /// `.project-id` is the same project and shares its database, by
+    /// `.ctxloom/project` is the same project and shares its database, by
     /// design. Information, not a problem.
     pub shared_with: Vec<String>,
     pub problems: Vec<Problem>,
@@ -143,6 +143,7 @@ impl<A: ProjectAdmin, C> Projects<A, C> {
                 id: id.to_string(),
                 root: survey.entries_of(id).next().map(|e| e.canonical.clone()),
                 store: survey.store(id),
+                legacy_dissent: None,
             })
             .collect())
     }

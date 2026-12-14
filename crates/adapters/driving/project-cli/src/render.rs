@@ -100,13 +100,13 @@ pub fn problem_line(problem: &Problem, catalog: &Catalog) -> String {
             ids.join(", ")
         ),
         Problem::MissingMarker { root, id } => format!(
-            "{root} is registered as {id} but has no .project-id; run `project heal`"
+            "{root} is registered as {id} but has no .ctxloom/project; run `project heal`"
         ),
         Problem::LegacyMarkerOnly { root, id } => format!(
-            "{root} names {id} only in Go's .ctxloom/project-id; run `project heal` to adopt it"
+            "{root} names {id} only in a retired marker; run `project heal` to adopt it"
         ),
         Problem::Unregistered { root, id } => format!(
-            "{root}/.project-id names {id}, which the registry does not hold for it; run `project heal`"
+            "{root}/.ctxloom/project names {id}, which the registry does not hold for it; run `project heal`"
         ),
         Problem::Gone { id, path } => {
             format!("{id} is registered for {path}, which no longer exists")
@@ -159,7 +159,7 @@ pub struct ShowJson<'a> {
     entries: Vec<EntryJson<'a>>,
     database: Option<String>,
     /// The other live trees holding the project's id: one project, one
-    /// database (a second clone with the same committed `.project-id`).
+    /// database (a second clone with the same committed `.ctxloom/project`).
     shared_with: &'a [String],
     problems: Vec<ProblemJson<'a>>,
 }
@@ -207,7 +207,7 @@ pub fn show_text(out: &mut dyn Write, shown_: &Shown, catalog: &Catalog) -> io::
         survey.marker.as_deref().unwrap_or("none")
     )?;
     if let Some(id) = &survey.legacy_marker {
-        writeln!(out, "Go's marker: {id}")?;
+        writeln!(out, "Retired marker: {id}")?;
     }
     if shown_.entries.is_empty() {
         writeln!(out, "Registry: no entry for the root")?;
@@ -288,7 +288,7 @@ impl<'a> ChangeJson<'a> {
 /// A change in a line.
 pub fn change_line(change: &Change) -> String {
     match change {
-        Change::WriteMarker { root, id } => format!("write {id} into {root}/.project-id"),
+        Change::WriteMarker { root, id } => format!("write {id} into {root}/.ctxloom/project"),
         Change::Register { id, path } => format!("register {id} for {path}"),
         Change::Unregister { id, path } => format!("unregister {id} for {path}"),
         Change::RemoveDatabase { id } => format!("delete the database directory of {id}"),

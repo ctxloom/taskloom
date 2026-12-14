@@ -103,7 +103,7 @@ fn test_after_a_rename_the_old_id_resolves_to_the_new_one() {
         assert_eq!(project.id, "new-id");
         assert_eq!(project.store, world.store("new-id"));
     }
-    world.write(&world.tree().join(".project-id"), "old-id\n");
+    world.write(&world.tree().join(".ctxloom/project"), "old-id\n");
     let project = world.registry(&[]).for_read(None).unwrap().unwrap();
     assert_eq!(project.id, "new-id", "the marker not yet rewritten");
 }

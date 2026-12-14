@@ -131,7 +131,7 @@ fn test_a_prune_where_there_is_no_project_creates_nothing() {
         "taskloom: no project here yet: nothing to prune\n"
     );
     assert!(!disk::exists(env.home.path().join(".ctxloom")));
-    assert!(!disk::exists(env.project.path().join(".project-id")));
+    assert!(!disk::exists(env.project.path().join(".ctxloom/project")));
 }
 
 #[test]

@@ -739,7 +739,7 @@ fn test_a_task_added_is_listed_in_text_with_its_project() {
         created.starts_with("20"),
         "recorded at the clock's time: {created}"
     );
-    let marker = disk::read_to_string(env.project.path().join(".project-id")).unwrap();
+    let marker = disk::read_to_string(env.project.path().join(".ctxloom/project")).unwrap();
     assert_eq!(
         marker.trim().split('-').count(),
         3,
@@ -837,7 +837,7 @@ fn test_a_value_given_empty_is_refused_never_read_as_left_out() {
 
 /// The project id the work root is bound to.
 fn seeded_project(env: &Env) -> String {
-    disk::read_to_string(env.project.path().join(".project-id"))
+    disk::read_to_string(env.project.path().join(".ctxloom/project"))
         .unwrap()
         .trim()
         .to_string()
@@ -886,7 +886,7 @@ fn test_a_list_of_a_project_never_written_creates_nothing() {
         !disk::exists(env.home.path().join(".ctxloom")),
         "no registry, no project directory, no database"
     );
-    assert!(!disk::exists(env.project.path().join(".project-id")));
+    assert!(!disk::exists(env.project.path().join(".ctxloom/project")));
 }
 
 #[test]
@@ -900,7 +900,7 @@ fn test_a_tag_where_there_is_no_project_fails_and_binds_none() {
         tagged.said()
     );
     assert!(!disk::exists(env.home.path().join(".ctxloom")));
-    assert!(!disk::exists(env.project.path().join(".project-id")));
+    assert!(!disk::exists(env.project.path().join(".ctxloom/project")));
 }
 
 /// Run `taskloom args` with HOME `home`, in a working directory that is
@@ -1039,8 +1039,10 @@ fn test_a_read_spans_every_project_outside_any_work_root_and_one_by_its_id() {
         "{}",
         in_repo.said()
     );
-    assert!(!disk::exists(outside_every_work_root().join(".project-id")));
-    assert!(!disk::exists(empty_repo.path().join(".project-id")));
+    assert!(!disk::exists(
+        outside_every_work_root().join(".ctxloom/project")
+    ));
+    assert!(!disk::exists(empty_repo.path().join(".ctxloom/project")));
 }
 
 // Where the temporary directory is decides nothing. With TMPDIR inside a
@@ -1053,7 +1055,12 @@ fn test_a_checkout_above_a_tests_directory_is_not_its_project() {
     let env = Env::new("enclosed-harp");
     let checkout = Temp::new();
     disk::create_dir_all(checkout.path().join(".git")).unwrap();
-    disk::write(checkout.path().join(".project-id"), "jolly-mute-magma\n").unwrap();
+    disk::create_dir_all(checkout.path().join(".ctxloom")).unwrap();
+    disk::write(
+        checkout.path().join(".ctxloom/project"),
+        "jolly-mute-magma\n",
+    )
+    .unwrap();
     let dir = checkout.path().join("target").join("tmp");
     disk::create_dir_all(&dir).unwrap();
 
@@ -1075,9 +1082,82 @@ fn test_a_checkout_above_a_tests_directory_is_not_its_project() {
     assert_ne!(shown["project_id"], "jolly-mute-magma", "{shown}");
     assert_eq!(shown["work_root"], dir.display().to_string(), "{shown}");
     assert_eq!(
-        disk::read_to_string(checkout.path().join(".project-id")).unwrap(),
+        disk::read_to_string(checkout.path().join(".ctxloom/project")).unwrap(),
         "jolly-mute-magma\n",
         "the checkout's marker is untouched"
+    );
+}
+
+// A project marked only by a retired file keeps its id: a write lifts it
+// into `.ctxloom/project`, and the retired file stays.
+#[test]
+fn test_a_retired_marker_keeps_its_project_and_is_adopted() {
+    let env = Env::new("retired-markers");
+    let root = env.project.path();
+    disk::write(root.join(".project-id"), "jolly-mute-magma\n").unwrap();
+    let added = env.run(&["tasks", "add", "retired", "--format", "json"]);
+    assert!(added.ok, "{}", added.said());
+    let shown = env.run(&["manage", "project", "show", "--format", "json"]);
+    assert!(shown.ok, "{}", shown.said());
+    assert_eq!(shown.json()["project_id"], "jolly-mute-magma");
+    assert_eq!(shown.json()["source"], "marker");
+    assert_eq!(
+        disk::read_to_string(root.join(".ctxloom/project")).unwrap(),
+        "jolly-mute-magma\n"
+    );
+    assert_eq!(
+        disk::read_to_string(root.join(".project-id")).unwrap(),
+        "jolly-mute-magma\n"
+    );
+}
+
+// A retired marker naming another project than `.ctxloom/project` is a
+// warning, said once and worded by the catalog, in the notes: the marker's
+// project is used.
+#[test]
+fn test_a_retired_marker_that_differs_is_one_rendered_warning_and_the_marker_wins() {
+    let env = Env::new("differing-markers");
+    let root = env.project.path();
+    disk::create_dir_all(root.join(".ctxloom")).unwrap();
+    disk::write(root.join(".ctxloom/project"), "canon-marker\n").unwrap();
+    disk::write(root.join(".project-id"), "old-marker\n").unwrap();
+
+    let text = env.run(&["tasks", "add", "differing", "--format", "text"]);
+    assert!(text.ok, "{}", text.said());
+    let warnings: Vec<&str> = text
+        .stderr
+        .lines()
+        .filter(|line| line.contains("old-marker"))
+        .collect();
+    assert_eq!(warnings.len(), 1, "{}", text.stderr);
+    assert!(warnings[0].starts_with("taskloom: "), "{}", warnings[0]);
+    assert!(warnings[0].contains("canon-marker"), "{}", warnings[0]);
+    assert!(
+        !text.stderr.contains("legacy-marker-differs"),
+        "no raw code: {}",
+        text.stderr
+    );
+
+    let listed = env.run(&["tasks", "list", "--format", "json"]);
+    assert!(listed.ok, "{}", listed.said());
+    let notes = listed.envelopes()[0]["notes"].as_array().unwrap().clone();
+    let differing: Vec<&Value> = notes
+        .iter()
+        .filter(|note| note["code"] == "tasks-cli-legacy-marker-differs")
+        .collect();
+    assert_eq!(differing.len(), 1, "{notes:?}");
+    assert_eq!(differing[0]["severity_text"], "WARN");
+    assert!(
+        differing[0]["rendered"]
+            .as_str()
+            .unwrap()
+            .starts_with("taskloom: warning: "),
+        "{differing:?}"
+    );
+    assert!(listed.stderr.is_empty(), "{}", listed.stderr);
+    assert_eq!(
+        disk::read_to_string(root.join(".ctxloom/project")).unwrap(),
+        "canon-marker\n"
     );
 }
 

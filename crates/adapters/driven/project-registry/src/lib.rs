@@ -6,17 +6,12 @@
 //! cleaned lexically), and registered so.
 //! Registry entries are compared canonical too. Its project id is, in order: the
 //! one pinned (`--project`), `CTXLOOM_PROJECT_ID`, the marker
-//! `<root>/.project-id`, the older marker `<root>/.ctxloom/project-id`
-//! (adopted into `.project-id` on a write), and the registry entry for the
-//! root's path.
-//!
-//! The marker's place is a setting ([`ProjectRegistry::with_marker`], a
-//! path under the root; default `.project-id`). With another place set,
-//! that is the marker, and the other two places are the older markers:
-//! read when it is absent, adopted into it on a write (and left where they
-//! are), and a marker of any of them naming another project than the
-//! marker is refused (`marker-conflict`), none preferred. With the default
-//! place the two are read as above, in that order, unchecked. A linked worktree with no marker of its own (neither) is
+//! `<root>/.ctxloom/project` ([`MARKER`]: the file a project commits, one id
+//! and a newline, which only `ctxloom project remint` changes), the retired
+//! markers `<root>/.project-id` and `<root>/.ctxloom/project-id` (read when
+//! there is no marker and adopted into it by a write; refused if they name
+//! different projects), and the registry entry for the root's path.
+//! A linked worktree with no marker of its own is
 //! its primary checkout's project, found through git's common directory:
 //! resolved, bound and marked there, so no marker is written in the
 //! worktree to be committed and merged back over the primary's. A write with none of these mints an id, under the
@@ -40,13 +35,13 @@ mod path;
 mod rename;
 mod worktree;
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use coded_diagnostic::Report;
 use file_system::Fs;
-use ports::{IdSource, Names, Project, ProjectIdentity};
+use ports::{IdSource, LegacyDissent, Names, Project, ProjectIdentity};
 
 #[cfg(any(test, feature = "test-support"))]
 pub use error::diagnostic_samples;
@@ -80,15 +75,14 @@ pub struct ProjectRegistry<N> {
     names: N,
     /// How long a change waits for the registry's lock.
     lock_wait: Duration,
-    /// The marker's path under a root.
-    marker: PathBuf,
 }
 
-/// Where the marker is unless the registry is told otherwise.
-pub const DEFAULT_MARKER: &str = ".project-id";
+/// The marker's path under a work root: the project's committed identity.
+pub const MARKER: &str = ".ctxloom/project";
 
-/// The older, private marker's path under a root.
-const OLDER_MARKER: &str = ".ctxloom/project-id";
+/// The retired markers' paths under a work root, in the order they are
+/// read.
+const LEGACY_MARKERS: [&str; 2] = [".project-id", ".ctxloom/project-id"];
 
 impl<N> ProjectRegistry<N> {
     pub fn new(fs: Arc<dyn Fs>, env: Environment, names: N) -> Self {
@@ -97,54 +91,51 @@ impl<N> ProjectRegistry<N> {
             env,
             names,
             lock_wait: index::LOCK_WAIT,
-            marker: PathBuf::from(DEFAULT_MARKER),
         }
-    }
-
-    /// The same, with the marker at `marker` under each root rather than at
-    /// [`DEFAULT_MARKER`]: a relative path of plain names, none empty, `.`
-    /// or `..`.
-    pub fn with_marker(self, marker: impl Into<PathBuf>) -> Result<Self, RegistryError> {
-        let marker = marker.into();
-        let bad = |reason: &str| RegistryError::InvalidMarkerPath {
-            path: marker.display().to_string(),
-            reason: reason.to_string(),
-        };
-        if marker.as_os_str().is_empty() {
-            return Err(bad("it is empty"));
-        }
-        for part in marker.components() {
-            match part {
-                Component::Normal(_) => {}
-                Component::CurDir => {}
-                Component::ParentDir => return Err(bad("it climbs out of the root")),
-                _ => return Err(bad("it is not relative to the root")),
-            }
-        }
-        if marker.components().all(|c| c == Component::CurDir) {
-            return Err(bad("it names no file"));
-        }
-        Ok(ProjectRegistry { marker, ..self })
     }
 
     /// The marker of `root`.
     pub(crate) fn marker(&self, root: &Path) -> PathBuf {
-        root.join(&self.marker)
+        root.join(MARKER)
     }
 
-    /// Whether the marker's place is not the default.
-    fn relocated(&self) -> bool {
-        self.marker != Path::new(DEFAULT_MARKER)
+    /// The retired markers of `root` that name a project, with the id each
+    /// names.
+    pub(crate) fn legacy_markers(
+        &self,
+        root: &Path,
+    ) -> Result<Vec<(PathBuf, String)>, RegistryError> {
+        let mut found = Vec::new();
+        for legacy in LEGACY_MARKERS {
+            let path = root.join(legacy);
+            if let Some(id) = read_marker(&*self.fs, &path)? {
+                found.push((path, id));
+            }
+        }
+        Ok(found)
     }
 
-    /// The older markers of `root`, in the order they are read: the places
-    /// a marker has been kept, but the one now in use.
-    pub(crate) fn older_markers(&self, root: &Path) -> Vec<PathBuf> {
-        [DEFAULT_MARKER, OLDER_MARKER]
+    /// The retired marker of `root` that names another project than its
+    /// marker, if the marker names one: what a resolution lets its caller
+    /// warn of.
+    pub(crate) fn legacy_dissent(
+        &self,
+        root: &Path,
+    ) -> Result<Option<LegacyDissent>, RegistryError> {
+        let own = self.marker(root);
+        let Some(id) = read_marker(&*self.fs, &own)? else {
+            return Ok(None);
+        };
+        Ok(self
+            .legacy_markers(root)?
             .into_iter()
-            .filter(|p| Path::new(p) != self.marker)
-            .map(|p| root.join(p))
-            .collect()
+            .find(|(_, legacy)| *legacy != id)
+            .map(|(legacy_path, legacy_id)| LegacyDissent {
+                path: own.display().to_string(),
+                id,
+                legacy_path: legacy_path.display().to_string(),
+                legacy_id,
+            }))
     }
 
     /// The same, waiting up to `wait` for the registry's lock rather than
@@ -236,7 +227,7 @@ impl<N> ProjectRegistry<N> {
     pub fn identity_root(&self) -> Result<PathBuf, RegistryError> {
         let root = self.work_root()?;
         if self.exists(&self.marker(&root))
-            || self.older_markers(&root).iter().any(|m| self.exists(m))
+            || LEGACY_MARKERS.iter().any(|m| self.exists(&root.join(m)))
         {
             return Ok(root);
         }
@@ -247,7 +238,12 @@ impl<N> ProjectRegistry<N> {
     /// project the registry holds no path for).
     fn project(&self, id: String, root: Option<String>) -> Result<Project, RegistryError> {
         let store = self.data_dir()?.join("projects").join(&id).join("state.db");
-        Ok(Project { id, root, store })
+        Ok(Project {
+            id,
+            root,
+            store,
+            legacy_dissent: None,
+        })
     }
 
     /// The id given explicitly: the pin, else CTXLOOM_PROJECT_ID. A pin is
@@ -276,63 +272,41 @@ impl<N> ProjectRegistry<N> {
         Ok(index.canonical_id(&id).to_string())
     }
 
-    /// The id the work root is already bound to, and what binds it,
-    /// adopting an older marker into the marker when `adopt`. Markers
-    /// that disagree are refused when the marker's place is not the
-    /// default.
+    /// The id the work root is already bound to, and what binds it: its
+    /// marker, else a retired marker, else the registry's entry for it.
+    /// A retired marker is lifted into the marker when `adopt`, and refused
+    /// when two name different projects and `check`.
+    ///
+    /// Upcaster: lifts the legacy marker; to be removed before release, per
+    /// the stored-data rule.
     pub(crate) fn bound(
-        &self,
-        root: &Path,
-        adopt: bool,
-    ) -> Result<Option<(String, IdSource)>, RegistryError> {
-        self.bound_checked(root, adopt, true)
-    }
-
-    /// [`Self::bound`], refusing markers that disagree only when `check`:
-    /// a survey, which reports them, does not.
-    pub(crate) fn bound_checked(
         &self,
         root: &Path,
         adopt: bool,
         check: bool,
     ) -> Result<Option<(String, IdSource)>, RegistryError> {
         let own = self.marker(root);
-        let check = check && self.relocated();
-        let mut found = Vec::new();
         if let Some(id) = read_marker(&*self.fs, &own)? {
-            found.push((own.clone(), id));
+            return Ok(Some((id, IdSource::Marker)));
         }
-        if found.is_empty() || check {
-            for older in self.older_markers(root) {
-                if let Some(id) = read_marker(&*self.fs, &older)? {
-                    found.push((older, id));
+        let legacy = self.legacy_markers(root)?;
+        if let Some((first_path, first)) = legacy.first() {
+            if check {
+                if let Some((other_path, other)) = legacy.iter().find(|(_, id)| id != first) {
+                    return Err(RegistryError::MarkerConflict {
+                        path: first_path.display().to_string(),
+                        id: first.clone(),
+                        other_path: other_path.display().to_string(),
+                        other_id: other.clone(),
+                    });
                 }
-                if !check && !found.is_empty() {
-                    break;
-                }
-            }
-        }
-        if check {
-            if let Some((other_path, other_id)) = found.iter().find(|f| f.1 != found[0].1) {
-                return Err(RegistryError::MarkerConflict {
-                    path: found[0].0.display().to_string(),
-                    id: found[0].1.clone(),
-                    other_path: other_path.display().to_string(),
-                    other_id: other_id.clone(),
-                });
-            }
-        }
-        if let Some((path, id)) = found.into_iter().next() {
-            if path == own {
-                return Ok(Some((id, IdSource::Marker)));
             }
             if adopt {
-                write_marker(&*self.fs, &own, &id)?;
+                write_marker(&*self.fs, &own, first)?;
             }
-            return Ok(Some((id, IdSource::LegacyMarker)));
+            return Ok(Some((first.clone(), IdSource::LegacyMarker)));
         }
-        let data_dir = self.data_dir()?;
-        let index = index::load(&*self.fs, &index::path(data_dir))?;
+        let index = index::load(&*self.fs, &index::path(self.data_dir()?))?;
         Ok(index
             .id_for(&*self.fs, root)
             .map(|id| (id.to_string(), IdSource::Registry)))
@@ -346,7 +320,7 @@ impl<N: Names> ProjectRegistry<N> {
     fn bind(&mut self, root: &Path) -> Result<String, RegistryError> {
         let path = index::path(self.data_dir()?);
         let _locked = index::lock_within(&*self.fs, &path, self.lock_wait)?;
-        if let Some((id, _)) = self.bound(root, true)? {
+        if let Some((id, _)) = self.bound(root, true, true)? {
             return Ok(id);
         }
         let mut index = index::load(&*self.fs, &path)?;
@@ -390,13 +364,20 @@ impl<N: Names> ProjectRegistry<N> {
             return self.project(id, root).map(Some);
         }
         let root = self.identity_root()?;
-        let id = match self.bound(&root, write)? {
+        let id = match self.bound(&root, write, true)? {
             Some((id, _)) => Some(self.canonical_id(id)?),
             None if write => Some(self.bind(&root)?),
             None => None,
         };
+        let dissent = self.legacy_dissent(&root)?;
         let root = root.display().to_string();
-        id.map(|id| self.project(id, Some(root))).transpose()
+        id.map(|id| {
+            self.project(id, Some(root)).map(|project| Project {
+                legacy_dissent: dissent,
+                ..project
+            })
+        })
+        .transpose()
     }
 }
 

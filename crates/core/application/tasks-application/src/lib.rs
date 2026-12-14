@@ -111,7 +111,7 @@ pub use lint::{Finding, LintReport, Violation};
 pub use merge::{is_path, page_command_id, MergeRequest, MergeService, Merged, Merging, Outcome};
 pub use permit::{PermitChange, PermitList, PermitService, Permitted};
 pub use ports::Timestamp;
-pub use ports::{NamespacePermit, Project, TagPermits};
+pub use ports::{LegacyDissent, NamespacePermit, Project, TagPermits};
 pub use priority::{PriorityNote, PriorityWarning};
 #[cfg(feature = "purge")]
 pub use prune::{

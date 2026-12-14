@@ -862,10 +862,9 @@ restarted on a freed harp is under "Where it stands".
 3. **Tasks live in the home directory only; repo homing is dropped.** A
    committed log was growing too large for the repository. `--homing` and
    the `homing` config key go.
-4. **A project's store is keyed by its project id**, held in `.project-id`
-   at the project root and shared by taskloom and ctxloom. It replaces Go's
-   `.ctxloom/project-id`, and unlike Go's marker (gitignored private state)
-   it is committed, so a fresh clone keeps the project's id. Two clones on
+4. **A project's store is keyed by its project id**, held in `.ctxloom/project`
+   at the project root (ctxloom ruling K4), shared by taskloom and ctxloom
+   and committed, so a fresh clone keeps the project's id. Two clones on
    one machine then hold the same id, and they are the same project: they
    share its store by design (decided 2026-10-21, "accept sharing as the
    default"). `project show` names the other tree as sharing, and `project
@@ -879,9 +878,8 @@ restarted on a freed harp is under "Where it stands".
    `~/.ctxloom/projects/index.yaml`, and the store is
    `~/.ctxloom/projects/<project-id>/state.db`. It is keyed by the id, not by
    a hash of the root path: the marker survives a move or a fresh clone, and
-   the registry already handles moves, forks and worktrees. Where only
-   `.ctxloom/project-id` exists, resolution adopts its id into `.project-id`,
-   so a project keeps its id and its imported tasks.
+   the registry already handles moves, forks and worktrees. No other file names a
+   project: `.project-id` and `.ctxloom/project-id` are not read.
 5. **`repair` goes.** One stream per harp makes a duplicate add a refused
    command, so the anomaly cannot arise; only the importer meets it.
 6. **Prune deletes the task's stream, reclaiming its space and freeing its
