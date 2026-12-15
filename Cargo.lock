@@ -423,7 +423,7 @@ name = "coded-diagnostic"
 version = "0.1.0"
 source = "git+https://github.com/benjaminabbitt/rust-support?rev=3d2555a34a4ae34a058a9c8e571a1babf4992a0d#3d2555a34a4ae34a058a9c8e571a1babf4992a0d"
 dependencies = [
- "tagma-core 0.1.0 (git+https://github.com/benjaminabbitt/tagma?rev=b2d972026df5836af28bdcff8744521ced955c06)",
+ "tagma-core",
 ]
 
 [[package]]
@@ -1697,7 +1697,7 @@ dependencies = [
  "mutants",
  "ports",
  "tag-rules",
- "tagma-core 0.1.0 (git+https://github.com/benjaminabbitt/tagma?rev=021e8b00f6343e188fa579ee70c9cd4a5ffce4bc)",
+ "tagma-core",
  "tasks-application",
 ]
 
@@ -2711,14 +2711,9 @@ dependencies = [
  "fluent-syntax",
  "mutants",
  "presentation",
- "tagma-core 0.1.0 (git+https://github.com/benjaminabbitt/tagma?rev=021e8b00f6343e188fa579ee70c9cd4a5ffce4bc)",
+ "tagma-core",
  "tasks",
 ]
-
-[[package]]
-name = "tagma-core"
-version = "0.1.0"
-source = "git+https://github.com/benjaminabbitt/tagma?rev=021e8b00f6343e188fa579ee70c9cd4a5ffce4bc#021e8b00f6343e188fa579ee70c9cd4a5ffce4bc"
 
 [[package]]
 name = "tagma-core"
@@ -2728,11 +2723,11 @@ source = "git+https://github.com/benjaminabbitt/tagma?rev=b2d972026df5836af28bdc
 [[package]]
 name = "tagma-proto"
 version = "0.1.0"
-source = "git+https://github.com/benjaminabbitt/tagma?rev=021e8b00f6343e188fa579ee70c9cd4a5ffce4bc#021e8b00f6343e188fa579ee70c9cd4a5ffce4bc"
+source = "git+https://github.com/benjaminabbitt/tagma?rev=b2d972026df5836af28bdcff8744521ced955c06#b2d972026df5836af28bdcff8744521ced955c06"
 dependencies = [
  "prost",
  "prost-build",
- "tagma-core 0.1.0 (git+https://github.com/benjaminabbitt/tagma?rev=021e8b00f6343e188fa579ee70c9cd4a5ffce4bc)",
+ "tagma-core",
 ]
 
 [[package]]
@@ -2740,7 +2735,7 @@ name = "task-lists"
 version = "0.1.0"
 dependencies = [
  "angzarr-embedded",
- "tagma-core 0.1.0 (git+https://github.com/benjaminabbitt/tagma?rev=021e8b00f6343e188fa579ee70c9cd4a5ffce4bc)",
+ "tagma-core",
  "tasks",
 ]
 
@@ -2754,7 +2749,7 @@ dependencies = [
  "mutants",
  "presentation",
  "prost-types",
- "tagma-core 0.1.0 (git+https://github.com/benjaminabbitt/tagma?rev=021e8b00f6343e188fa579ee70c9cd4a5ffce4bc)",
+ "tagma-core",
  "tasks",
 ]
 
@@ -2811,7 +2806,7 @@ dependencies = [
  "store-cli",
  "system",
  "tag-rules",
- "tagma-core 0.1.0 (git+https://github.com/benjaminabbitt/tagma?rev=021e8b00f6343e188fa579ee70c9cd4a5ffce4bc)",
+ "tagma-core",
  "task-priority",
  "task-store-sqlite",
  "tasks",
@@ -2834,7 +2829,7 @@ dependencies = [
  "fluent-syntax",
  "mutants",
  "prost",
- "tagma-core 0.1.0 (git+https://github.com/benjaminabbitt/tagma?rev=021e8b00f6343e188fa579ee70c9cd4a5ffce4bc)",
+ "tagma-core",
  "tagma-proto",
  "tasks-proto",
 ]
@@ -2854,7 +2849,7 @@ dependencies = [
  "presentation",
  "sha2",
  "tag-rules",
- "tagma-core 0.1.0 (git+https://github.com/benjaminabbitt/tagma?rev=021e8b00f6343e188fa579ee70c9cd4a5ffce4bc)",
+ "tagma-core",
  "task-lists",
  "task-priority",
  "tasks",
