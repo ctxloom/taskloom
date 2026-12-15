@@ -910,7 +910,7 @@ fn test_a_tag_that_keeps_losing_its_write_gives_up_and_persists_nothing() {
     // cap-exhausted error, a retryable one (the store may settle); the use
     // case reports it as given up, a failure.
     let spent = angzarr_embedded::KernelError::RetryCapExhausted {
-        stream: angzarr_embedded::v1::Cover::default(),
+        stream: Box::new(angzarr_embedded::v1::Cover::default()),
         attempts: 2,
         cap: 2,
     };

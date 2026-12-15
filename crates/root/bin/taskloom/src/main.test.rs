@@ -676,7 +676,7 @@ fn test_concurrent_tags_of_one_task_lose_no_tag_without_saying_so() {
     let gave_up = tasks_application::AppError::GaveUp {
         attempts: 0,
         error: coded_diagnostic::Report::of(&angzarr_embedded::KernelError::RetryCapExhausted {
-            stream: angzarr_embedded::v1::Cover::default(),
+            stream: Box::new(angzarr_embedded::v1::Cover::default()),
             attempts: 0,
             cap: 0,
         }),

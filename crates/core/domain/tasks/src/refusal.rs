@@ -29,7 +29,7 @@ macro_rules! refuse {
         match $value {
             $(
                 $rejection::$variant $({$($field),*})? => ::angzarr_embedded::markup::Failed::Rejected(
-                    <$choice>::from($crate::$message { $($($field),*)? }),
+                    ::std::boxed::Box::new(<$choice>::from($crate::$message { $($($field),*)? })),
                 ),
             )*
             #[allow(unreachable_patterns)]
