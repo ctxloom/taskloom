@@ -23,7 +23,7 @@ prost-types = "0.14"
 # tagma" in CLAUDE.md. Every angzarr crate below is at the same commit, so the
 # graph holds one angzarr-proto and one coded-diagnostic even counting build
 # dependencies.
-angzarr-build = { git = "https://github.com/angzarr-io/angzarr", rev = "70b81a4d1b724c86069326728bcf99c6976159a2" }
+angzarr-build = { git = "https://github.com/angzarr-io/angzarr", rev = "baa6647b690720bc3d706fe802f60c0980678223" }
 
 # angzarr-embedded, angzarr's in-app runtime, taskloom's
 # (taskloom-on-angzarr-embedded.plan.md). Pinned by rev on angzarr's main
@@ -38,7 +38,7 @@ angzarr-build = { git = "https://github.com/angzarr-io/angzarr", rev = "70b81a4d
 # (`angzarr_embedded::testing`). angzarr-proto and angzarr-store-sqlite are
 # reached through those re-exports (`angzarr_embedded::angzarr_proto`,
 # `angzarr_embedded::angzarr_store_sqlite`) and not pinned here.
-angzarr-embedded = { git = "https://github.com/angzarr-io/angzarr", rev = "70b81a4d1b724c86069326728bcf99c6976159a2" }
+angzarr-embedded = { git = "https://github.com/angzarr-io/angzarr", rev = "baa6647b690720bc3d706fe802f60c0980678223" }
 # angzarr core's shared crates, at the commit angzarr-embedded is at, so the graph holds one of each. coded-diagnostic, the coded
 # error trait every error here implements, is pinned directly rather than
 # through angzarr-embedded's re-export so the crates that have no use for
@@ -47,43 +47,43 @@ angzarr-embedded = { git = "https://github.com/angzarr-io/angzarr", rev = "70b81
 # angzarr-ports, angzarr's storage contract, is pinned directly for its
 # `memory` feature (the in-memory store the tests run on), which the
 # re-export cannot turn on.
-coded-diagnostic = { git = "https://github.com/benjaminabbitt/rust-support", rev = "3d2555a34a4ae34a058a9c8e571a1babf4992a0d" }
-angzarr-ports = { git = "https://github.com/angzarr-io/angzarr", rev = "70b81a4d1b724c86069326728bcf99c6976159a2" }
+coded-diagnostic = { git = "https://github.com/benjaminabbitt/rust-support", rev = "94eb7829017212b5370f196383f00c56279ab7c3" }
+angzarr-ports = { git = "https://github.com/angzarr-io/angzarr", rev = "baa6647b690720bc3d706fe802f60c0980678223" }
 # angzarr-yaml, the one reader for every Rust config (owner ruling,
 # 2026-10-31): versioned documents (`schema_version`, migrated on read,
 # a newer one refused), a strict serde decode with key paths, and edits in
 # place that keep comments. tasks-config and project-registry read through
 # it. Its only dependencies are coded-diagnostic and serde.
-angzarr-yaml = { git = "https://github.com/angzarr-io/angzarr", rev = "70b81a4d1b724c86069326728bcf99c6976159a2" }
+angzarr-yaml = { git = "https://github.com/angzarr-io/angzarr", rev = "baa6647b690720bc3d706fe802f60c0980678223" }
 # presentation, presentation at the driving edge for any domain
 # (JSON or UTF-8 text, diagnostics rendered from the crates' catalogs,
 # display-width text helpers), moved from this repository into angzarr core
 # (decision 36, 2026-11-02); its codes are `presentation-*`. Its
 # `test-support` feature renders a diagnostic's English from catalogs
 # (`english_for!`), for the tests that hold it to an expected text.
-presentation = { git = "https://github.com/benjaminabbitt/rust-support", rev = "3d2555a34a4ae34a058a9c8e571a1babf4992a0d" }
+presentation = { git = "https://github.com/benjaminabbitt/rust-support", rev = "94eb7829017212b5370f196383f00c56279ab7c3" }
 # angzarr-store-transfer, a store carried across a proto generation
 # (store-export-import.plan.md): every row of a store written as JSONL in
 # proto3's JSON mapping, its payloads expanded through the app's
 # descriptors, and the re-fold digest's lines; `taskloom manage store
 # export` and `fold-digest` write them. At the core rev of the crates above.
-angzarr-store-transfer = { git = "https://github.com/angzarr-io/angzarr", rev = "70b81a4d1b724c86069326728bcf99c6976159a2" }
+angzarr-store-transfer = { git = "https://github.com/angzarr-io/angzarr", rev = "baa6647b690720bc3d706fe802f60c0980678223" }
 # The platform crates, moved from this repository into the angzarr workspace
 # (decision 36): `os` (everything that differs between operating systems),
 # `file-system` (the seam all file I/O goes through) and `file-lock`
 # (advisory locks over both). At the same angzarr commit as the crates above.
-os = { git = "https://github.com/benjaminabbitt/rust-support", rev = "3d2555a34a4ae34a058a9c8e571a1babf4992a0d" }
-file-system = { git = "https://github.com/benjaminabbitt/rust-support", rev = "3d2555a34a4ae34a058a9c8e571a1babf4992a0d" }
-file-lock = { git = "https://github.com/benjaminabbitt/rust-support", rev = "3d2555a34a4ae34a058a9c8e571a1babf4992a0d" }
+os = { git = "https://github.com/benjaminabbitt/rust-support", rev = "94eb7829017212b5370f196383f00c56279ab7c3" }
+file-system = { git = "https://github.com/benjaminabbitt/rust-support", rev = "94eb7829017212b5370f196383f00c56279ab7c3" }
+file-lock = { git = "https://github.com/benjaminabbitt/rust-support", rev = "94eb7829017212b5370f196383f00c56279ab7c3" }
 # project-dir: the one upward walk to a project root, taskloom's markers and
 # stop rule given as predicates.
-project-dir = { git = "https://github.com/benjaminabbitt/rust-support", rev = "3d2555a34a4ae34a058a9c8e571a1babf4992a0d" }
+project-dir = { git = "https://github.com/benjaminabbitt/rust-support", rev = "94eb7829017212b5370f196383f00c56279ab7c3" }
 # tidemark: every persisted file's version; tidemark-files and tidemark-yaml,
 # a versioned YAML file read (migrated in memory, never written back by a
 # read) and written back losslessly: the project registry's `index.yaml`.
-tidemark = { git = "https://github.com/benjaminabbitt/rust-support", rev = "3d2555a34a4ae34a058a9c8e571a1babf4992a0d" }
-tidemark-files = { git = "https://github.com/benjaminabbitt/rust-support", rev = "3d2555a34a4ae34a058a9c8e571a1babf4992a0d" }
-tidemark-yaml = { git = "https://github.com/benjaminabbitt/rust-support", rev = "3d2555a34a4ae34a058a9c8e571a1babf4992a0d" }
+tidemark = { git = "https://github.com/benjaminabbitt/rust-support", rev = "94eb7829017212b5370f196383f00c56279ab7c3" }
+tidemark-files = { git = "https://github.com/benjaminabbitt/rust-support", rev = "94eb7829017212b5370f196383f00c56279ab7c3" }
+tidemark-yaml = { git = "https://github.com/benjaminabbitt/rust-support", rev = "94eb7829017212b5370f196383f00c56279ab7c3" }
 tasks-proto = { path = "crates/core/wire/tasks-proto" }
 tasks = { path = "crates/core/domain/tasks" }
 task-lists = { path = "crates/core/read-model/task-lists" }
@@ -115,8 +115,8 @@ store-cli = { path = "crates/adapters/driving/store-cli" }
 # `exit-code` (the exit-code convention as a pure type, `ExitClass`, which
 # the core's errors implement). Pinned by full commit, at the angzarr core
 # the crates above are at; bumps are deliberate commits.
-cli-support = { git = "https://github.com/benjaminabbitt/rust-support", rev = "3d2555a34a4ae34a058a9c8e571a1babf4992a0d" }
-exit-code = { git = "https://github.com/benjaminabbitt/rust-support", rev = "3d2555a34a4ae34a058a9c8e571a1babf4992a0d" }
+cli-support = { git = "https://github.com/benjaminabbitt/rust-support", rev = "94eb7829017212b5370f196383f00c56279ab7c3" }
+exit-code = { git = "https://github.com/benjaminabbitt/rust-support", rev = "94eb7829017212b5370f196383f00c56279ab7c3" }
 
 # tagma: the tag grammar and query engine (tagma-core), with the SemVer
 # 2.0.0 comparator a `type=semver` target orders by (`tagma_core::semver`),
@@ -125,10 +125,10 @@ exit-code = { git = "https://github.com/benjaminabbitt/rust-support", rev = "3d2
 tagma-core = { git = "https://github.com/benjaminabbitt/tagma", rev = "b2d972026df5836af28bdcff8744521ced955c06" }
 tagma-proto = { git = "https://github.com/benjaminabbitt/tagma", rev = "b2d972026df5836af28bdcff8744521ced955c06" }
 
-duration-text = { git = "https://github.com/benjaminabbitt/rust-support", rev = "3d2555a34a4ae34a058a9c8e571a1babf4992a0d" }
+duration-text = { git = "https://github.com/benjaminabbitt/rust-support", rev = "94eb7829017212b5370f196383f00c56279ab7c3" }
 
 # Task and project ids: harp's word lists, as Go's harp ports them.
-harp-core = { git = "https://github.com/benjaminabbitt/harp", rev = "f934ead0e44df4166a16fecb8f1943b3c86af416" }
+harp-core = { git = "https://github.com/benjaminabbitt/harp", rev = "177e334207f49c20393f672cb1bf65559995d1ab" }
 
 # Third-party, for the adapters and the composition root.
 # The watch cursor's text: base64url of JSON (already in the graph).
