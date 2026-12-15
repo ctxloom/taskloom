@@ -947,7 +947,7 @@ fn test_every_command_to_a_removed_task_is_refused() {
 // ------------------------------------------------------------ the wire
 
 // A payload that is no domain value is malformed input: a bug the router
-// answers ANY_DECODE_FAILED, never a refusal (decision 14.37).
+// answers PAYLOAD_UNDECODABLE, never a refusal (decision 14.37).
 #[test]
 fn test_a_removal_without_a_reason_is_undecodable_a_bug_not_a_refusal() {
     let mut task = Task::added("Ship it");
@@ -960,7 +960,7 @@ fn test_a_removal_without_a_reason_is_undecodable_a_bug_not_a_refusal() {
     let Failure::Kernel(KernelError::Router(error)) = failure else {
         panic!("the router's: {failure:?}");
     };
-    assert_eq!(error.code, AngzarrReason::AnyDecodeFailed.as_str_name());
+    assert_eq!(error.code, AngzarrReason::PayloadUndecodable.as_str_name());
     assert!(!task.state().removed);
 }
 
