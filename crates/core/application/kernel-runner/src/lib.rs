@@ -125,18 +125,19 @@ impl<D: Delay + Jitter + Send> Wait for Ported<'_, D> {
         })
     }
 
-    /// The kernel takes `jitter * draw` of each wait off (with
-    /// [`backoff`]'s jitter of 1, `draw` of it), and the port draws the
-    /// wait to keep, so the draw is what the port did not keep:
-    /// `1 - up_to(DRAW_SCALE) / DRAW_SCALE`, a draw past the scale held to
-    /// it.
+    /// The kernel moves each wait to `base * (1 + jitter * (2 * draw - 1))`
+    /// ([`angzarr_embedded::OnRetryable::backoff`]; a draw of 0.5 is no
+    /// move), and [`backoff`]'s jitter of 1 makes that `base * 2 * draw`.
+    /// The port draws the wait to keep, from zero to its ceiling `base`, as
+    /// a fraction of [`DRAW_SCALE`] (a draw past the scale held to it), so
+    /// the draw is half that fraction: the wait is `base * kept`.
     fn draw(&self) -> f64 {
         let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let kept = held
             .as_mut()
             .map_or(DRAW_SCALE, |delay| delay.up_to(DRAW_SCALE))
             .min(DRAW_SCALE);
-        1.0 - kept.as_secs_f64() / DRAW_SCALE.as_secs_f64()
+        0.5 * kept.as_secs_f64() / DRAW_SCALE.as_secs_f64()
     }
 }
 
@@ -277,7 +278,8 @@ impl<C: Clock, D: Delay + Jitter + Send> Runner<'_, C, D> {
                 error: failure,
             });
         }
-        let ceiling = self.retry.backoff(*failed - 1, 0.0);
+        // A draw of 0.5 moves the wait not at all: the ceiling the port draws under.
+        let ceiling = self.retry.backoff(*failed - 1, 0.5);
         let wait = self.delay.up_to(ceiling).min(ceiling);
         self.delay.sleep(wait).await;
         Ok(())

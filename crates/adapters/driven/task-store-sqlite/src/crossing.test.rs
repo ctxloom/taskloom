@@ -234,9 +234,9 @@ fn covers(real: &Path) -> Vec<Cover> {
             .unwrap()
             .expect("a store there"),
         );
-        let covers = store.list_streams(None).await.unwrap();
+        let listed = store.list_streams(None).await.unwrap();
         store.close().await.unwrap();
-        covers
+        listed.into_iter().map(|(cover, _head)| cover).collect()
     })
 }
 

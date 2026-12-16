@@ -127,7 +127,7 @@ fn test_the_kernel_retries_under_taskloom_s_backoff() {
 }
 
 /// The kernel's waits are the ports': a backoff slept on the Delay port, a
-/// draw what the Jitter port did not keep of [`DRAW_SCALE`], a draw past it
+/// draw half what the Jitter port kept of [`DRAW_SCALE`], a draw past it
 /// held to it.
 #[test]
 fn test_the_kernel_waits_and_draws_on_taskloom_s_ports() {
@@ -137,7 +137,7 @@ fn test_the_kernel_waits_and_draws_on_taskloom_s_ports() {
     };
     {
         let ported = Ported::new(&mut delay);
-        assert_eq!(ported.draw(), 0.75);
+        assert_eq!(ported.draw(), 0.125, "half of what the port kept");
         ready(ported.wait(7 * MS));
         ready(ported.wait(9 * MS));
     }
@@ -151,7 +151,11 @@ fn test_the_kernel_waits_and_draws_on_taskloom_s_ports() {
         over: Some(DRAW_SCALE * 9),
         ..FakeDelay::default()
     };
-    assert_eq!(Ported::new(&mut over).draw(), 0.0, "held to the scale");
+    assert_eq!(
+        Ported::new(&mut over).draw(),
+        0.5,
+        "held to the scale: no move"
+    );
 }
 
 #[test]
