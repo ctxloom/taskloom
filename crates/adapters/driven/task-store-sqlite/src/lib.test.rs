@@ -1479,7 +1479,7 @@ fn test_a_database_that_cannot_be_read_fails_a_read() {
     let error = block_on(stores.open_existing(&project("jolly-mute-magma", path)))
         .map(|found| found.is_some())
         .unwrap_err();
-    assert!(matches!(error, StoreError::Unavailable { .. }), "{error:?}");
+    assert!(matches!(error, StoreError::Damaged { .. }), "{error:?}");
 }
 
 #[test]
