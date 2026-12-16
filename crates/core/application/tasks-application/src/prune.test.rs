@@ -1069,7 +1069,5 @@ fn test_a_purge_gives_up_once_its_attempts_are_spent() {
 /// the cause.
 fn store_unavailable() -> String {
     use angzarr_embedded::angzarr_ports::{Cause, StoreError};
-    StoreError::Unavailable(Cause::new("", []))
-        .code()
-        .to_string()
+    StoreError::transient(Cause::new("", [])).code().to_string()
 }

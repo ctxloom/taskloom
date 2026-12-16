@@ -207,7 +207,7 @@ pub async fn destroyed(store: &Flaky, cover: &Cover) -> bool {
 }
 
 fn unavailable() -> StoreError {
-    StoreError::Unavailable(Cause::new("fake-busy", []))
+    StoreError::transient(Cause::new("fake-busy", []))
 }
 
 /// One store, whichever project is asked for, but a project in `others`,

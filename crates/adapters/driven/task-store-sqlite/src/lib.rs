@@ -95,7 +95,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use angzarr_embedded::angzarr_store_sqlite::connect::{self, Settings};
-use angzarr_embedded::angzarr_store_sqlite::{Integrity, SqlError, SqliteStore};
+use angzarr_embedded::angzarr_store_sqlite::{Integrity, SqliteStore};
 use angzarr_ports::{StoreError, Watch};
 use angzarr_store_transfer::{check_ledger, descriptor_pool};
 use coded_diagnostic::Report;
@@ -427,17 +427,10 @@ async fn open_existing(real: &Path) -> Result<Option<SqliteStore>, StoreError> {
 /// The database at `path`, checked read-only, and closed; absent if there
 /// is none. A file too damaged to open is damage, not a failure to check.
 async fn check(path: &Path) -> Result<Checked, StoreError> {
-    let damaged_file = SqlError::DamagedFile {
-        errno: 0,
-        detail: String::new(),
-    }
-    .code();
     let mut store = match open_existing(path).await {
         Ok(Some(store)) => store,
         Ok(None) => return Ok(Checked::Absent),
-        Err(StoreError::Unavailable(cause)) if cause.code == damaged_file => {
-            return Ok(Checked::Damaged(ported(&cause)));
-        }
+        Err(StoreError::Damaged { cause }) => return Ok(Checked::Damaged(ported(&cause))),
         Err(error) => return Err(error),
     };
     let integrity = store.integrity_check().await?;
@@ -639,7 +632,7 @@ fn create_parent(fs: &dyn Fs, path: &Path) -> Result<(), StoreOpenError> {
 }
 
 fn unavailable(error: StoreOpenError) -> StoreError {
-    StoreError::Unavailable(error.cause())
+    StoreError::unwritable(error.cause())
 }
 
 #[cfg(test)]

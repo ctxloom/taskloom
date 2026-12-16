@@ -2175,9 +2175,7 @@ fn trigger_with_status() -> tasks::TaskRejection {
 /// the cause.
 fn store_unavailable() -> String {
     use angzarr_embedded::angzarr_ports::{Cause, StoreError};
-    StoreError::Unavailable(Cause::new("", []))
-        .code()
-        .to_string()
+    StoreError::transient(Cause::new("", [])).code().to_string()
 }
 
 // ------------------------------------------------------------ the taskloom namespace

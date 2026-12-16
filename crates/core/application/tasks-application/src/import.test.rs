@@ -1088,7 +1088,5 @@ fn test_an_import_returns_the_dead_letters_written_while_it_ran() {
 /// the cause.
 fn store_unavailable() -> String {
     use angzarr_embedded::angzarr_ports::{Cause, StoreError};
-    StoreError::Unavailable(Cause::new("", []))
-        .code()
-        .to_string()
+    StoreError::transient(Cause::new("", [])).code().to_string()
 }

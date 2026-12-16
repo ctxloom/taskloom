@@ -609,7 +609,5 @@ fn test_again_stops_when_the_attempts_are_spent_or_a_retry_will_not_mend_it() {
 /// the cause.
 fn store_unavailable() -> String {
     use angzarr_embedded::angzarr_ports::{Cause, StoreError};
-    StoreError::Unavailable(Cause::new("", []))
-        .code()
-        .to_string()
+    StoreError::transient(Cause::new("", [])).code().to_string()
 }

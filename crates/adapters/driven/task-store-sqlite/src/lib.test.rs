@@ -970,7 +970,7 @@ fn test_a_check_that_cannot_run_fails_with_the_stores_error_the_drivers_text_as_
     let failed = home.stores().check(&path).unwrap_err();
     assert_eq!(
         failed.code(),
-        StoreError::Unavailable(Cause::new("", [])).code()
+        StoreError::transient(Cause::new("", [])).code()
     );
     let cause = failed.args().into_iter().find_map(|(name, arg)| match arg {
         Arg::Nested(cause) if name == "cause" => Some(cause),
@@ -1133,7 +1133,7 @@ fn test_a_database_that_does_not_open_fails_with_the_stores_error() {
         .map(drop)
         .unwrap_err();
     assert!(
-        matches!(&error, StoreError::Unavailable(cause) if cause.code == sqlite_unavailable()),
+        matches!(&error, StoreError::Unavailable { cause, .. } if cause.code == sqlite_unavailable()),
         "the store's: {error}"
     );
 }
@@ -1479,7 +1479,7 @@ fn test_a_database_that_cannot_be_read_fails_a_read() {
     let error = block_on(stores.open_existing(&project("jolly-mute-magma", path)))
         .map(|found| found.is_some())
         .unwrap_err();
-    assert!(matches!(error, StoreError::Unavailable(_)), "{error:?}");
+    assert!(matches!(error, StoreError::Unavailable { .. }), "{error:?}");
 }
 
 #[test]
@@ -1799,7 +1799,7 @@ fn test_a_write_open_is_refused_held_after_the_window_while_a_migration_holds_th
         .map(drop)
         .expect_err("refused");
     assert!(
-        matches!(&refused, StoreError::Unavailable(cause) if cause.code == HELD),
+        matches!(&refused, StoreError::Unavailable { cause, .. } if cause.code == HELD),
         "{refused:?}"
     );
 }
