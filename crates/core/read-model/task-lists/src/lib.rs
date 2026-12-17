@@ -155,7 +155,10 @@ impl ProjectorHandler for TaskLists {
         if let Some(events) = &request.events {
             self.list().project(events).map_err(|error| bug(&error))?;
         }
-        Ok(ProjectResponse { projection: None })
+        Ok(ProjectResponse {
+            projection: None,
+            preview: None,
+        })
     }
 }
 

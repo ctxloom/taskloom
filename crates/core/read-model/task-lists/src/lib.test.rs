@@ -485,7 +485,10 @@ fn test_the_list_answers_each_book_with_its_projection() {
         next_sequence: Some(Sequence::at(0)),
         ..angzarr_embedded::v1::EventBook::default()
     };
-    let request = ProjectRequest { events: Some(book) };
+    let request = ProjectRequest {
+        events: Some(book),
+        resequenced: false,
+    };
     let answered = ready(TaskLists::default().dispatch(&request)).unwrap();
     assert_eq!(ProjectorHandler::name(&TaskLists::default()), "task-list");
     assert_eq!(answered.projection, None, "the list keeps its own state");
@@ -512,7 +515,11 @@ fn test_an_unreadable_event_is_the_lists_bug_naming_its_type() {
         ..angzarr_embedded::v1::EventBook::default()
     };
     let list = TaskLists::default();
-    let error = ready(list.dispatch(&ProjectRequest { events: Some(book) })).unwrap_err();
+    let error = ready(list.dispatch(&ProjectRequest {
+        events: Some(book),
+        resequenced: false,
+    }))
+    .unwrap_err();
     assert_eq!(
         error.extras.get("cause.type_url").map(String::as_str),
         Some(unknown),

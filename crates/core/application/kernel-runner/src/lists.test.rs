@@ -61,7 +61,10 @@ impl ProjectorHandler for Recorder {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push((root, first, events.pages.len()));
-        Ok(ProjectResponse { projection: None })
+        Ok(ProjectResponse {
+            projection: None,
+            preview: None,
+        })
     }
 }
 
