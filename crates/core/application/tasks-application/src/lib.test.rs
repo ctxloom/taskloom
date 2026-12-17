@@ -1758,27 +1758,18 @@ fn broken_policy_descriptor() -> angzarr_embedded::v1::ComponentDescriptor {
     }
 }
 
-// The letters a write returns are the kernel's own answer: a policy step
-// it gives up on (no caller is left to hold it) is kept in the project's
-// store, and the add that set it off fails carrying that very letter.
+// A reader registered beside the tasks aggregate is fed by the bus, never by the kernel a write
+// runs on: the write commits, answers no letter of a reader's, and the reader is not run by it.
+// (The use case registers no reader; its projections are caught up from the store.)
 #[test]
-fn test_a_writes_dead_letters_are_the_kernels_answer_and_the_stores() {
+fn test_a_write_runs_no_reader_registered_beside_the_aggregate() {
     let mut service = service(&["swift-amber"]);
     service
         .registry
         .described_policy(broken_policy_descriptor(), broken_policy())
         .unwrap();
-    let error = add(&mut service, new_task("Ship it")).unwrap_err();
-    let letters = error.dead_letters();
-    assert_eq!(letters.len(), 1, "{error:?}");
-    assert_eq!(letters[0].letter.source_component, "tasks-broken");
-    let stream = angzarr_embedded::StreamRef::try_from(&letters[0].stream).unwrap();
-    let kept = ready(angzarr_embedded::DeadLetterStore::dead_letters(
-        service.stores.store.inner(),
-        stream,
-    ))
-    .unwrap();
-    assert_eq!(kept, letters, "kept as answered");
+    let written = add(&mut service, new_task("Ship it")).expect("the add commits");
+    assert_eq!(written.task.text, "Ship it");
 }
 
 // ------------------------------------------- idempotency: a request's key
