@@ -1372,7 +1372,7 @@ fn sql(real: &Path, sql: &str) {
             .connect()
             .await
             .unwrap();
-        conn.execute(sql).await.unwrap();
+        conn.execute(sqlx::AssertSqlSafe(sql)).await.unwrap();
         conn.close().await.unwrap();
     });
 }

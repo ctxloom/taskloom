@@ -23,7 +23,7 @@ prost-types = "0.14"
 # tagma" in CLAUDE.md. Every angzarr crate below is at the same commit, so the
 # graph holds one angzarr-proto and one coded-diagnostic even counting build
 # dependencies.
-angzarr-build = { git = "https://github.com/angzarr-io/angzarr", rev = "288112497cf99dd896ab49a9dda3d4e6ff99c363" }
+angzarr-build = { git = "https://github.com/angzarr-io/angzarr", rev = "b5b75d658ca9f79c50722baf8a5c0bf9b9ea068f" }
 
 # angzarr-embedded, angzarr's in-app runtime, taskloom's
 # (taskloom-on-angzarr-embedded.plan.md). Pinned by rev on angzarr's main
@@ -38,7 +38,7 @@ angzarr-build = { git = "https://github.com/angzarr-io/angzarr", rev = "28811249
 # (`angzarr_embedded::testing`). angzarr-proto and angzarr-store-sqlite are
 # reached through those re-exports (`angzarr_embedded::angzarr_proto`,
 # `angzarr_embedded::angzarr_store_sqlite`) and not pinned here.
-angzarr-embedded = { git = "https://github.com/angzarr-io/angzarr", rev = "288112497cf99dd896ab49a9dda3d4e6ff99c363" }
+angzarr-embedded = { git = "https://github.com/angzarr-io/angzarr", rev = "b5b75d658ca9f79c50722baf8a5c0bf9b9ea068f" }
 # angzarr core's shared crates, at the commit angzarr-embedded is at, so the graph holds one of each. coded-diagnostic, the coded
 # error trait every error here implements, is pinned directly rather than
 # through angzarr-embedded's re-export so the crates that have no use for
@@ -48,13 +48,13 @@ angzarr-embedded = { git = "https://github.com/angzarr-io/angzarr", rev = "28811
 # `memory` feature (the in-memory store the tests run on), which the
 # re-export cannot turn on.
 coded-diagnostic = { git = "https://github.com/benjaminabbitt/rust-support", rev = "94eb7829017212b5370f196383f00c56279ab7c3" }
-angzarr-ports = { git = "https://github.com/angzarr-io/angzarr", rev = "288112497cf99dd896ab49a9dda3d4e6ff99c363" }
+angzarr-ports = { git = "https://github.com/angzarr-io/angzarr", rev = "b5b75d658ca9f79c50722baf8a5c0bf9b9ea068f" }
 # angzarr-yaml, the one reader for every Rust config (owner ruling,
 # 2026-10-31): versioned documents (`schema_version`, migrated on read,
 # a newer one refused), a strict serde decode with key paths, and edits in
 # place that keep comments. tasks-config and project-registry read through
 # it. Its only dependencies are coded-diagnostic and serde.
-angzarr-yaml = { git = "https://github.com/angzarr-io/angzarr", rev = "288112497cf99dd896ab49a9dda3d4e6ff99c363" }
+angzarr-yaml = { git = "https://github.com/angzarr-io/angzarr", rev = "b5b75d658ca9f79c50722baf8a5c0bf9b9ea068f" }
 # presentation, presentation at the driving edge for any domain
 # (JSON or UTF-8 text, diagnostics rendered from the crates' catalogs,
 # display-width text helpers), moved from this repository into angzarr core
@@ -67,7 +67,7 @@ presentation = { git = "https://github.com/benjaminabbitt/rust-support", rev = "
 # proto3's JSON mapping, its payloads expanded through the app's
 # descriptors, and the re-fold digest's lines; `taskloom manage store
 # export` and `fold-digest` write them. At the core rev of the crates above.
-angzarr-store-transfer = { git = "https://github.com/angzarr-io/angzarr", rev = "288112497cf99dd896ab49a9dda3d4e6ff99c363" }
+angzarr-store-transfer = { git = "https://github.com/angzarr-io/angzarr", rev = "b5b75d658ca9f79c50722baf8a5c0bf9b9ea068f" }
 # The platform crates, moved from this repository into the angzarr workspace
 # (decision 36): `os` (everything that differs between operating systems),
 # `file-system` (the seam all file I/O goes through) and `file-lock`
@@ -148,9 +148,9 @@ time = { version = "0.3", features = ["formatting", "parsing"] }
 tokio = { version = "1", features = ["rt", "time"] }
 # The one read of a store file before it is opened (task-store-sqlite's
 # generation probe): the ledger and the first event page, on a connection
-# that changes nothing. The same sqlx angzarr-store-sqlite links (0.8, the
+# that changes nothing. The same sqlx angzarr-store-sqlite links (0.9.1, the
 # sqlite driver on tokio), so the lock holds one.
-sqlx = { version = "0.8", default-features = false, features = ["sqlite", "runtime-tokio"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["sqlite", "runtime-tokio"] }
 # Priority's formula evaluator: expr-lang's Rust port, so the formulas Go's
 # expr-lang evaluates mean the same here. Pinned exactly, at 2.1.0
 # (2026-08-21). No default features: the formulas are arithmetic, and the

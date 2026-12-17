@@ -47,7 +47,7 @@ use std::convert::Infallible;
 
 use angzarr_embedded::{
     Aggregate, Answer, Backoff, DeadLetter, Failure, Handled, Kernel, OnRetryable, Payload,
-    Recovery, Registry, Rejected, Sampled, Store, Time,
+    Recovery, Registry, Rejected, Sampled, Store, Time, UnixTime,
 };
 use coded_diagnostic::{Diagnostic, Report};
 use ports::{Clock, Delay, Jitter};
@@ -96,14 +96,6 @@ pub const fn attempts(retry: &OnRetryable) -> u32 {
     retry.max_retries.saturating_add(1)
 }
 
-/// The instant [`Time::now`] answers in: the trait's own type, which the
-/// core's clock ban would refuse anywhere else. [`Ported`] reads no clock.
-#[expect(
-    clippy::disallowed_types,
-    reason = "Time::now's signature names std::time::SystemTime; Ported only ever answers the Unix epoch and reads no clock"
-)]
-type Instant = std::time::SystemTime;
-
 /// The kernel's [`Time`] over taskloom's [`Delay`] and [`Jitter`] ports:
 /// each backoff waited out by [`Delay::sleep`], each jitter drawn by
 /// [`Jitter::up_to`] as a fraction of [`DRAW_SCALE`], so a test's waits and
@@ -136,8 +128,8 @@ impl<D: Delay + Jitter + Send> Time for Ported<'_, D> {
 
     /// The port holds no wall clock, and the kernel's retries read none:
     /// the Unix epoch, as the kernel's own inert time stands.
-    fn now(&self) -> Instant {
-        Instant::UNIX_EPOCH
+    fn now(&self) -> UnixTime {
+        UnixTime::EPOCH
     }
 
     /// The kernel moves each wait to `base * (1 + jitter * (2 * draw - 1))`

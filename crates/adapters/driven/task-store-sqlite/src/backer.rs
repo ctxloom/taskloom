@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use angzarr_embedded::angzarr_store_sqlite::connect::{Backer, Settings};
-use angzarr_ports::time::Time;
+use angzarr_ports::time::{Time, UnixTime};
 use angzarr_ports::BoxFuture;
 use file_system::Os;
 
@@ -20,8 +20,8 @@ impl Time for SystemTimes {
         Box::pin(tokio::time::sleep(after))
     }
 
-    fn now(&self) -> SystemTime {
-        SystemTime::now()
+    fn now(&self) -> UnixTime {
+        UnixTime::from(SystemTime::now())
     }
 
     fn draw(&self) -> f64 {
