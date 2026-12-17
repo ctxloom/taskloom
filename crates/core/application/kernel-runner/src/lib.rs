@@ -36,19 +36,18 @@
 //! **A read's list is caught up per project** ([`ProjectLists`]): the
 //! shared half of a read, as [`Runner`] is of a write.
 
-use std::future::Future;
 use std::num::NonZeroU32;
-use std::pin::Pin;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
+use angzarr_embedded::angzarr_ports::BoxFuture;
 use angzarr_embedded::markup::TypedRefusal;
 use angzarr_embedded::v1::{CommandBook, Cover, Uuid};
 use std::convert::Infallible;
 
 use angzarr_embedded::{
-    Aggregate, Answer, DeadLetter, Failure, Handled, Kernel, OnRetryable, Payload, Recovery,
-    Registry, Rejected, Sampled, Store, Wait,
+    Aggregate, Answer, Backoff, DeadLetter, Failure, Handled, Kernel, OnRetryable, Payload,
+    Recovery, Registry, Rejected, Sampled, Store, Time,
 };
 use coded_diagnostic::{Diagnostic, Report};
 use ports::{Clock, Delay, Jitter};
@@ -82,10 +81,12 @@ pub const fn backoff(base: Duration, cap: Duration, attempts: u32) -> OnRetryabl
             Some(runs) => runs,
             None => NonZeroU32::MIN,
         },
-        initial_backoff: base,
-        multiplier: 2.0,
-        max_backoff: cap,
-        jitter: 1.0,
+        backoff: Backoff {
+            initial: base,
+            multiplier: 2.0,
+            max: cap,
+            jitter: 1.0,
+        },
     }
 }
 
@@ -95,7 +96,15 @@ pub const fn attempts(retry: &OnRetryable) -> u32 {
     retry.max_retries.saturating_add(1)
 }
 
-/// The kernel's [`Wait`] over taskloom's [`Delay`] and [`Jitter`] ports:
+/// The instant [`Time::now`] answers in: the trait's own type, which the
+/// core's clock ban would refuse anywhere else. [`Ported`] reads no clock.
+#[expect(
+    clippy::disallowed_types,
+    reason = "Time::now's signature names std::time::SystemTime; Ported only ever answers the Unix epoch and reads no clock"
+)]
+type Instant = std::time::SystemTime;
+
+/// The kernel's [`Time`] over taskloom's [`Delay`] and [`Jitter`] ports:
 /// each backoff waited out by [`Delay::sleep`], each jitter drawn by
 /// [`Jitter::up_to`] as a fraction of [`DRAW_SCALE`], so a test's waits and
 /// draws are its fakes'.
@@ -112,17 +121,23 @@ impl<'d, D> Ported<'d, D> {
     }
 }
 
-impl<D: Delay + Jitter + Send> Wait for Ported<'_, D> {
-    /// Sleeps `backoff` on the port. The kernel waits one backoff at a
-    /// time; a second wait begun during the first waits not at all.
-    fn wait(&self, backoff: Duration) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+impl<D: Delay + Jitter + Send> Time for Ported<'_, D> {
+    /// Sleeps `after` on the port. The kernel waits one backoff at a
+    /// time; a second sleep begun during the first waits not at all.
+    fn sleep(&self, after: Duration) -> BoxFuture<'_, ()> {
         Box::pin(async move {
             let taken = self.0.lock().unwrap_or_else(PoisonError::into_inner).take();
             if let Some(delay) = taken {
-                delay.sleep(backoff).await;
+                delay.sleep(after).await;
                 *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(delay);
             }
         })
+    }
+
+    /// The port holds no wall clock, and the kernel's retries read none:
+    /// the Unix epoch, as the kernel's own inert time stands.
+    fn now(&self) -> Instant {
+        Instant::UNIX_EPOCH
     }
 
     /// The kernel moves each wait to `base * (1 + jitter * (2 * draw - 1))`
@@ -279,7 +294,7 @@ impl<C: Clock, D: Delay + Jitter + Send> Runner<'_, C, D> {
             });
         }
         // A draw of 0.5 moves the wait not at all: the ceiling the port draws under.
-        let ceiling = self.retry.backoff(*failed - 1, 0.5);
+        let ceiling = self.retry.backoff.delay(*failed - 1, 0.5);
         let wait = self.delay.up_to(ceiling).min(ceiling);
         self.delay.sleep(wait).await;
         Ok(())
@@ -326,8 +341,8 @@ fn refusal<R: Rejection>(rejected: &Rejected) -> Refusal<R> {
 
 /// The kernel over `registry`, retrying as `retry` says, its waits
 /// `waits`.
-fn kernel<'k>(registry: &'k Registry, retry: OnRetryable, waits: &'k dyn Wait) -> Kernel<'k> {
-    Kernel::new(registry).on_retryable(retry).wait_with(waits)
+fn kernel<'k>(registry: &'k Registry, retry: OnRetryable, waits: &'k dyn Time) -> Kernel<'k> {
+    Kernel::new(registry).on_retryable(retry).time_with(waits)
 }
 
 #[cfg(test)]

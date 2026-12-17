@@ -871,8 +871,8 @@ fn test_a_tag_that_gives_up_says_so() {
     let mut service = service(&["swift-amber"]);
     add(&mut service, new_task("Ship it")).unwrap();
     service.retry = kernel_runner::backoff(
-        kernel_runner::KERNEL_RETRY.initial_backoff,
-        kernel_runner::KERNEL_RETRY.max_backoff,
+        kernel_runner::KERNEL_RETRY.backoff.initial,
+        kernel_runner::KERNEL_RETRY.backoff.max,
         2,
     );
     service
@@ -897,8 +897,8 @@ fn test_a_tag_that_keeps_losing_its_write_gives_up_and_persists_nothing() {
     let mut service = service(&["swift-amber"]);
     add(&mut service, new_task("Ship it")).unwrap();
     service.retry = kernel_runner::backoff(
-        kernel_runner::KERNEL_RETRY.initial_backoff,
-        kernel_runner::KERNEL_RETRY.max_backoff,
+        kernel_runner::KERNEL_RETRY.backoff.initial,
+        kernel_runner::KERNEL_RETRY.backoff.max,
         2,
     );
     service

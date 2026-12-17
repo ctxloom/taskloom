@@ -1875,6 +1875,17 @@ impl crate::domain::Task for Probe {
     fn apply_note_removed(state: &mut Self, event: &NoteRemoved, page: &PageContext<'_>) {
         DefaultTask::apply_note_removed(&mut state.task, event, page);
     }
+
+    fn snapshot(&self) -> Option<crate::domain::TaskState> {
+        self.task.snapshot()
+    }
+
+    fn restore(
+        &mut self,
+        anchor: crate::domain::TaskState,
+    ) -> Result<(), coded_diagnostic::Report> {
+        self.task.restore(anchor)
+    }
 }
 
 /// The task's stream, decided by a [`Probe`]: each command one second

@@ -85,6 +85,7 @@
 //! - Errors are angzarr-ports' [`StoreError`]; this crate's own refusals
 //!   travel in it as a cause, its code and args.
 
+mod backer;
 mod crossing;
 mod error;
 mod lock;
@@ -193,7 +194,7 @@ impl SqliteStores {
         } else {
             None
         };
-        let store = SqliteStore::over(connect::to_write(&real, &Settings::default()).await?);
+        let store = SqliteStore::over(connect::to_write(&real, &backer::settings()).await?);
         let store = private(&*self.fs, path, store).await?;
         Ok(&self.hold(path, true, store, lock).store)
     }
@@ -231,7 +232,7 @@ impl SqliteStores {
         refuse_if_unusable(&*self.fs, &real, path)
             .await
             .map_err(unavailable)?;
-        match open_existing(&real).await? {
+        match open_existing(&real, &backer::settings()).await? {
             Some(store) => {
                 let store = private(&*self.fs, path, store).await?;
                 Ok(Some(self.hold(path, false, store, None)))
@@ -320,7 +321,9 @@ impl StoreCheck for SqliteStores {
                     refuse_if_unusable(fs, store, logical)
                         .await
                         .map_err(|e| ported(&e.cause()))?;
-                    check(store).await.map_err(|e| report(&e))
+                    check(store, &backer::settings())
+                        .await
+                        .map_err(|e| report(&e))
                 })
             });
             checking
@@ -403,7 +406,10 @@ async fn export(
     };
     check_ledger(&SqliteStore::build_migrations(), &ledger).map_err(|e| Report::of(&e))?;
     let pool = descriptor_pool(descriptors).map_err(|e| Report::of(&e))?;
-    let Some(store) = open_existing(path).await.map_err(|e| report(&e))? else {
+    let Some(store) = open_existing(path, &Settings::default())
+        .await
+        .map_err(|e| report(&e))?
+    else {
         return Ok(None);
     };
     let end = angzarr_store_transfer::export(&store, &pool, out)
@@ -418,16 +424,19 @@ async fn export(
 
 /// The store at `real`, opened read-only (and migrated if need be, as
 /// every open is); `None` if there is no file there.
-async fn open_existing(real: &Path) -> Result<Option<SqliteStore>, StoreError> {
-    Ok(connect::to_read(real, &Settings::default())
+async fn open_existing(
+    real: &Path,
+    settings: &Settings,
+) -> Result<Option<SqliteStore>, StoreError> {
+    Ok(connect::to_read(real, settings)
         .await?
         .map(SqliteStore::over))
 }
 
 /// The database at `path`, checked read-only, and closed; absent if there
 /// is none. A file too damaged to open is damage, not a failure to check.
-async fn check(path: &Path) -> Result<Checked, StoreError> {
-    let mut store = match open_existing(path).await {
+async fn check(path: &Path, settings: &Settings) -> Result<Checked, StoreError> {
+    let mut store = match open_existing(path, settings).await {
         Ok(Some(store)) => store,
         Ok(None) => return Ok(Checked::Absent),
         Err(StoreError::Damaged { cause }) => return Ok(Checked::Damaged(ported(&cause))),

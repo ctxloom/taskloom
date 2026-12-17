@@ -264,7 +264,7 @@ fn test_a_fresh_store_is_created_where_the_path_policy_puts_it_and_migrated() {
     let os = Os::new(os::host(), Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
     assert!(os.exists(&real).unwrap(), "under the filesystem's root");
     // Migrated: a read-only open refuses a store with a migration pending.
-    let read = block_on(super::open_existing(&real)).unwrap();
+    let read = block_on(super::open_existing(&real, &Settings::default())).unwrap();
     assert!(read.is_some(), "every migration applied");
 }
 
@@ -412,9 +412,12 @@ fn test_closed_stores_leave_the_file_whole_when_the_close_returns() {
         Vec::<&str>::new(),
         "no log or index left the moment the close returns"
     );
-    let reopened = block_on(super::open_existing(&home.real(&project.store)))
-        .unwrap()
-        .expect("the file");
+    let reopened = block_on(super::open_existing(
+        &home.real(&project.store),
+        &Settings::default(),
+    ))
+    .unwrap()
+    .expect("the file");
     assert_eq!(
         block_on(pages(&reopened, stream(1))),
         [event(0, 1), event(1, 2)]
@@ -978,9 +981,12 @@ fn test_a_check_that_cannot_run_fails_with_the_stores_error_the_drivers_text_as_
     });
     let cause = cause.unwrap_or_else(|| panic!("the store's cause: {failed}"));
     // As SQLite's read-only open fails it, here and now.
-    let direct = block_on(super::open_existing(&home.real(&path)))
-        .map(|found| found.is_some())
-        .unwrap_err();
+    let direct = block_on(super::open_existing(
+        &home.real(&path),
+        &Settings::default(),
+    ))
+    .map(|found| found.is_some())
+    .unwrap_err();
     let direct = keyed(&direct, cause.code()).expect("the same cause");
     assert_eq!(cause.code(), sqlite_unavailable());
     assert_eq!(args(cause.as_ref()), direct);
@@ -1493,9 +1499,12 @@ fn test_a_read_that_fails_fails_with_the_read_only_opens_error() {
     let error = block_on(stores.open_existing(&project("jolly-mute-magma", path.clone())))
         .map(|found| found.is_some())
         .unwrap_err();
-    let read_only = block_on(super::open_existing(&home.real(&path)))
-        .map(|found| found.is_some())
-        .unwrap_err();
+    let read_only = block_on(super::open_existing(
+        &home.real(&path),
+        &Settings::default(),
+    ))
+    .map(|found| found.is_some())
+    .unwrap_err();
     assert_eq!(error.to_string(), read_only.to_string());
 }
 

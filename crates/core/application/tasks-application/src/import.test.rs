@@ -819,8 +819,8 @@ fn test_an_import_that_stopped_part_way_resumes() {
     ];
     let mut service = service(records);
     service.retry = kernel_runner::backoff(
-        kernel_runner::KERNEL_RETRY.initial_backoff,
-        kernel_runner::KERNEL_RETRY.max_backoff,
+        kernel_runner::KERNEL_RETRY.backoff.initial,
+        kernel_runner::KERNEL_RETRY.backoff.max,
         1,
     );
     // The add lands, but its answer is lost and no retry is allowed: the

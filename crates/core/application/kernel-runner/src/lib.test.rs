@@ -8,7 +8,7 @@ use angzarr_embedded::angzarr_ports::memory::MemoryStore;
 use angzarr_embedded::testing::{block_on_ready as ready, At, Fault, FaultyStore};
 use angzarr_embedded::v1::{CommandBook, Cover, Uuid};
 use angzarr_embedded::{
-    CommandBookExt, CoverExt, Handled, Kernel, Recovery, Registry, Sampled, StreamRef, Wait,
+    CommandBookExt, CoverExt, Handled, Kernel, Recovery, Registry, Sampled, StreamRef, Time,
 };
 use coded_diagnostic::{Diagnostic, Report};
 use ports::testing::{FakeClock, FakeDelay};
@@ -112,10 +112,12 @@ fn test_the_kernel_retries_under_taskloom_s_backoff() {
         angzarr_embedded::OnRetryable {
             max_retries: 9,
             max_race_runs: std::num::NonZeroU32::new(10).unwrap(),
-            initial_backoff: 10 * MS,
-            multiplier: 2.0,
-            max_backoff: Duration::from_secs(1),
-            jitter: 1.0,
+            backoff: angzarr_embedded::Backoff {
+                initial: 10 * MS,
+                multiplier: 2.0,
+                max: Duration::from_secs(1),
+                jitter: 1.0,
+            },
         },
         "10 attempts, 10ms doubling to 1s, with full jitter"
     );
@@ -138,8 +140,8 @@ fn test_the_kernel_waits_and_draws_on_taskloom_s_ports() {
     {
         let ported = Ported::new(&mut delay);
         assert_eq!(ported.draw(), 0.125, "half of what the port kept");
-        ready(ported.wait(7 * MS));
-        ready(ported.wait(9 * MS));
+        ready(ported.sleep(7 * MS));
+        ready(ported.sleep(9 * MS));
     }
     assert_eq!(
         delay.slept,

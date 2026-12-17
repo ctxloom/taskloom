@@ -16,7 +16,7 @@ import "tagma/v1/tag.proto";
 message SchemaState {
   option (io.angzarr.v1.component) = {
     component_name: "schema"
-    aggregate: {aggregate: "schema"}
+    aggregate: {aggregate: "schema" state: "ctxloom.tasks.v1.SchemaState"}
   };
 
   // Normalized: unique, sorted by their canonical spelling.

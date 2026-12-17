@@ -17,7 +17,7 @@ import "tagma/v1/tag.proto";
 message TaskState {
   option (io.angzarr.v1.component) = {
     component_name: "task"
-    aggregate: {aggregate: "tasks"}
+    aggregate: {aggregate: "tasks" state: "ctxloom.tasks.v1.TaskState"}
   };
 
   // The task's identity ("swift-amber"): what humans and references use.
