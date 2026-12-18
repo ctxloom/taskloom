@@ -190,6 +190,7 @@ fn text(arg: &Arg) -> String {
         Arg::Uint(n) => n.to_string(),
         Arg::Str(s) => s.clone(),
         Arg::Nested(cause) => cause.code().to_string(),
+        Arg::List(errors) => format!("[{}]", errors.len()),
     }
 }
 
@@ -219,6 +220,7 @@ fn keyed(error: &StoreError, code: &str) -> Option<Vec<(&'static str, String)>> 
                             angzarr_ports::Arg::Uint(n) => n.to_string(),
                             angzarr_ports::Arg::Str(s) => s.clone(),
                             angzarr_ports::Arg::Cause(c) => c.code.to_string(),
+                            angzarr_ports::Arg::List(errors) => format!("[{}]", errors.len()),
                         };
                         (*name, value)
                     })

@@ -563,12 +563,23 @@ fn ported(cause: &angzarr_ports::Cause) -> Report {
     cause
         .args
         .iter()
-        .fold(Report::new(cause.code), |report, (name, arg)| match arg {
-            angzarr_ports::Arg::Uint(n) => report.arg(*name, *n),
-            angzarr_ports::Arg::Str(s) => report.arg(*name, s.as_str()),
+        .fold(Report::new(cause.code), |built, (name, arg)| match arg {
+            angzarr_ports::Arg::Uint(n) => built.arg(*name, *n),
+            angzarr_ports::Arg::Str(s) => built.arg(*name, s.as_str()),
             angzarr_ports::Arg::Cause(c) => {
-                report.arg(*name, coded_diagnostic::Arg::Nested(Box::new(ported(c))))
+                built.arg(*name, coded_diagnostic::Arg::Nested(Box::new(ported(c))))
             }
+            angzarr_ports::Arg::List(errors) => built.arg(
+                *name,
+                coded_diagnostic::Arg::List(
+                    errors
+                        .iter()
+                        .map(|error| {
+                            Box::new(report(error)) as Box<dyn coded_diagnostic::Diagnostic>
+                        })
+                        .collect(),
+                ),
+            ),
         })
 }
 

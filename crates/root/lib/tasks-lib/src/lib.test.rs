@@ -650,6 +650,15 @@ fn ported(
                 name,
                 coded_diagnostic::Arg::nested(&ported(cause.code, cause.args)),
             ),
+            angzarr_ports::Arg::List(errors) => report.arg(
+                name,
+                coded_diagnostic::Arg::List(
+                    errors
+                        .into_iter()
+                        .map(|error| Box::new(error) as Box<dyn coded_diagnostic::Diagnostic>)
+                        .collect(),
+                ),
+            ),
         },
     )
 }
