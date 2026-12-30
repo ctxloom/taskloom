@@ -248,7 +248,7 @@ fn test_watch_where_there_is_no_project_says_so_and_binds_none() {
         "taskloom: no project here yet; add a task first (taskloom tasks add \"<task text>\")\n"
     );
     assert!(
-        !disk::exists(env.home.path().join(".ctxloom")),
+        !disk::exists(env.home.path().join(".taskloom")),
         "a watch binds no project and creates nothing"
     );
 

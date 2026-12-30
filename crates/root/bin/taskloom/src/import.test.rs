@@ -30,7 +30,7 @@ fn fixtures() -> PathBuf {
 /// A temporary home holding a copy of every log in `logs`.
 fn home_with(logs: &Path) -> Temp {
     let home = Temp::new();
-    let tasks = home.path().join(".ctxloom/tasks");
+    let tasks = home.path().join(".taskloom/tasks");
     disk::create_dir_all(&tasks).unwrap();
     for path in disk::read_dir(logs).unwrap() {
         if path.extension().is_some_and(|e| e == "jsonl") {
@@ -67,7 +67,7 @@ fn rust_tasks(home: &Path, project: &str) -> Option<BTreeMap<String, TaskState>>
             id: project.to_string(),
             root: None,
             store: home
-                .join(".ctxloom/projects")
+                .join(".taskloom/projects")
                 .join(project)
                 .join("state.db"),
             legacy_dissent: None,
@@ -409,7 +409,7 @@ fn test_the_import_agrees_with_gos_fold_of_every_fixture() {
     assert_eq!(failed("malformed"), super::codes::log_malformed());
     assert_eq!(failed("unknown-op"), super::codes::log_unknown_op());
     assert!(
-        !disk::exists(home.path().join(".ctxloom/projects/index.yaml")),
+        !disk::exists(home.path().join(".taskloom/projects/index.yaml")),
         "an import binds no directory to a project"
     );
 

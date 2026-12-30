@@ -426,7 +426,7 @@ impl Env {
 
     /// The registry's entries, as `project_id` lines.
     fn registered(&self) -> Vec<String> {
-        let index = self.home.path().join(".ctxloom/projects/index.yaml");
+        let index = self.home.path().join(".taskloom/projects/index.yaml");
         disk::read_to_string(index)
             .expect("the registry")
             .lines()
@@ -441,7 +441,7 @@ impl Env {
 
     /// The project stores under the home: one, or identities forked.
     fn stores(&self) -> Vec<PathBuf> {
-        let projects = self.home.path().join(".ctxloom").join("projects");
+        let projects = self.home.path().join(".taskloom").join("projects");
         let mut stores: Vec<PathBuf> = disk::read_dir(projects)
             .expect("the projects directory")
             .into_iter()
@@ -861,7 +861,7 @@ fn test_taskloom_home_is_the_data_directory_though_home_is_a_sessions() {
         "the store is in TASKLOOM_HOME"
     );
     assert!(
-        !disk::exists(env.home.path().join(".ctxloom")),
+        !disk::exists(env.home.path().join(".taskloom")),
         "nothing under HOME, the session's"
     );
     let listed = env.run_with(
@@ -883,7 +883,7 @@ fn test_a_list_of_a_project_never_written_creates_nothing() {
     assert!(listed.ok, "{}", listed.said());
     assert_eq!(listed.json(), serde_json::json!([]));
     assert!(
-        !disk::exists(env.home.path().join(".ctxloom")),
+        !disk::exists(env.home.path().join(".taskloom")),
         "no registry, no project directory, no database"
     );
     assert!(!disk::exists(env.project.path().join(".ctxloom/project")));
@@ -899,7 +899,7 @@ fn test_a_tag_where_there_is_no_project_fails_and_binds_none() {
         "{}",
         tagged.said()
     );
-    assert!(!disk::exists(env.home.path().join(".ctxloom")));
+    assert!(!disk::exists(env.home.path().join(".taskloom")));
     assert!(!disk::exists(env.project.path().join(".ctxloom/project")));
 }
 
@@ -966,7 +966,7 @@ fn test_a_relative_path_is_never_resolved_against_the_top_when_the_cwd_is_gone()
     assert!(
         added
             .said()
-            .contains("taskloom-relative-home/.ctxloom/projects/jolly-mute-magma")
+            .contains("taskloom-relative-home/.taskloom/projects/jolly-mute-magma")
             && added
                 .said()
                 .contains(coded_diagnostic::Diagnostic::code(&file_system::CwdError {
@@ -1359,7 +1359,7 @@ fn test_in_json_each_command_writes_one_document_and_errors_an_envelope() {
     assert!(!usage.ok);
     assert_eq!(usage.error()["code"], codes::usage());
 
-    let logs = env.home.path().join(".ctxloom/tasks");
+    let logs = env.home.path().join(".taskloom/tasks");
     disk::create_dir_all(&logs).unwrap();
     disk::write(
         logs.join("jolly-mute-magma.jsonl"),

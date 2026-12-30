@@ -358,7 +358,7 @@ fn removed(args: &[&str], instead: &str) {
     );
     assert!(!ran.answered(), "{args:?}: a stub prints no answer");
     assert!(
-        !disk::exists(env.home.path().join(".ctxloom")),
+        !disk::exists(env.home.path().join(".taskloom")),
         "{args:?}: nothing ran, so no project or store was made"
     );
 }
@@ -462,7 +462,7 @@ fn bare(path: &[&str]) {
     );
     assert_eq!(ran.said(), "", "{path:?}");
     assert!(
-        !disk::exists(env.home.path().join(".ctxloom")),
+        !disk::exists(env.home.path().join(".taskloom")),
         "{path:?}: a bare group reads nothing"
     );
 }
@@ -562,7 +562,7 @@ fn test_json_flag_after_the_command_is_refused_with_use_format_json() {
         );
         assert!(!ran.answered(), "{args:?}: nothing ran");
     }
-    assert!(!disk::exists(env.home.path().join(".ctxloom")));
+    assert!(!disk::exists(env.home.path().join(".taskloom")));
 }
 
 #[test]
@@ -588,7 +588,7 @@ fn test_global_is_removed_everywhere_and_says_use_project_per_project() {
         );
         assert!(!ran.answered(), "{args:?}: nothing ran");
     }
-    assert!(!disk::exists(env.home.path().join(".ctxloom")));
+    assert!(!disk::exists(env.home.path().join(".taskloom")));
     for page in pages() {
         assert!(!page.long.stdout.contains("--global"), "{}", page.name());
     }
@@ -1195,7 +1195,7 @@ impl Forked {
         self.env
             .home
             .path()
-            .join(".ctxloom")
+            .join(".taskloom")
             .join("projects")
             .join(id)
     }
@@ -1236,7 +1236,7 @@ impl Forked {
             self.env
                 .home
                 .path()
-                .join(".ctxloom")
+                .join(".taskloom")
                 .join("projects")
                 .join("index.yaml"),
         )
@@ -1304,7 +1304,7 @@ fn test_doctor_unbind_refuses_a_registry_stamped_with_a_newer_version() {
         .env
         .home
         .path()
-        .join(".ctxloom")
+        .join(".taskloom")
         .join("projects")
         .join("index.yaml");
     let current = format!("schema_version: {}", project_registry::SCHEMA_VERSION);
@@ -1559,7 +1559,7 @@ fn test_removed_plan_import_says_plans_are_files_and_imports_nothing() {
         ran.said()
     );
     assert!(!ran.answered());
-    assert!(!disk::exists(env.home.path().join(".ctxloom")));
+    assert!(!disk::exists(env.home.path().join(".taskloom")));
 }
 
 /// `args` with `--dry-run --yes`: exit 0, and the output says in text and

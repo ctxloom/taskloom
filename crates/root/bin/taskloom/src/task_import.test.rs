@@ -81,7 +81,7 @@ impl Pair {
         self.env
             .home
             .path()
-            .join(".ctxloom/projects")
+            .join(".taskloom/projects")
             .join(self.source_id())
             .join("state.db")
     }
@@ -441,7 +441,7 @@ fn test_an_import_refuses_the_projects_own_log_and_a_source_nobody_has() {
 /// kept, each in its own words; made a project's store by `manage migrate
 /// tasks`.
 fn migrated_project_with_a_removed_task(pair: &Pair, project: &str) {
-    let tasks = pair.env.home.path().join(".ctxloom/tasks");
+    let tasks = pair.env.home.path().join(".taskloom/tasks");
     disk::create_dir_all(&tasks).unwrap();
     let log = [
         r#"{"op":"add","task":"gone-fast-otter","text":"Removed in the source","session":"s1","ts":"2026-03-01T10:01:00Z"}"#,
@@ -494,7 +494,7 @@ fn test_a_forked_copy_of_the_target_is_recognised_by_its_events_and_extends_it()
         .to_string();
     // The copy: the same database under another id, as a copied directory
     // forks its own.
-    let projects = pair.env.home.path().join(".ctxloom/projects");
+    let projects = pair.env.home.path().join(".taskloom/projects");
     let fork = "forked-copy-heron";
     disk::create_dir_all(projects.join(fork)).unwrap();
     disk::copy(

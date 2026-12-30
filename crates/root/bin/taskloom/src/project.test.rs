@@ -80,7 +80,7 @@ impl World {
     }
 
     fn database(&self, id: &str) -> PathBuf {
-        self.home.path().join(".ctxloom").join("projects").join(id)
+        self.home.path().join(".taskloom").join("projects").join(id)
     }
 }
 
