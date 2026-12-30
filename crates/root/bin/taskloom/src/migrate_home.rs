@@ -10,7 +10,7 @@ use cli_output::{Output, View};
 use cli_support::{Exit, Failure};
 use presentation::{Catalog, Format, Render};
 use serde::Serialize;
-use tasks_lib::{HomeMigration, Outcome, Taskloom};
+use tasks_lib::{Check, HomeMigration, Outcome, Taskloom};
 
 /// `manage migrate home`: the move from `from` (else the default older
 /// directory), a preview only with `dry_run`; its answer on stdout. Exit:
@@ -109,6 +109,9 @@ struct ProjectJson<'a> {
     to: String,
     outcome: &'static str,
     copied: usize,
+    /// How the list was checked: `bytes+integrity`, or
+    /// `bytes+integrity+export`; `""` where it was not copied.
+    checked: &'static str,
     /// The refusal's code, `""` where there is none.
     code: &'a str,
     /// The refusal in words, `""` where there is none.
@@ -135,6 +138,15 @@ fn word(outcome: &Outcome) -> &'static str {
     }
 }
 
+/// The words a check goes by: stable, in both formats.
+fn checked_word(checked: Option<Check>) -> &'static str {
+    match checked {
+        None => "",
+        Some(Check::BytesAndIntegrity) => "bytes+integrity",
+        Some(Check::BytesIntegrityAndExport) => "bytes+integrity+export",
+    }
+}
+
 impl Moved<'_> {
     fn why(&self, outcome: &Outcome) -> Option<String> {
         match outcome {
@@ -157,6 +169,7 @@ impl Render for Moved<'_> {
                     to: p.to.display().to_string(),
                     outcome: word(&p.outcome),
                     copied: p.copied,
+                    checked: checked_word(p.checked),
                     code: match &p.outcome {
                         Outcome::Refused(refusal) => refusal.code(),
                         _ => "",
@@ -183,6 +196,13 @@ impl Render for Moved<'_> {
         for project in &self.report.projects {
             let (word, id) = (word(&project.outcome), &project.id);
             write!(out, "{word} {id} {}", project.to.display())?;
+            if let Some(checked) = project.checked {
+                let said = match checked {
+                    Check::BytesAndIntegrity => "bytes and integrity; no export compared",
+                    Check::BytesIntegrityAndExport => "bytes, integrity and export",
+                };
+                write!(out, " [checked: {said}]")?;
+            }
             if project.copied > 0 {
                 write!(out, " (+{} files beside it)", project.copied)?;
             }

@@ -34,6 +34,7 @@ mod id;
 mod index;
 mod path;
 mod rename;
+mod unmoved;
 mod worktree;
 
 use std::path::{Path, PathBuf};
@@ -239,6 +240,7 @@ impl<N> ProjectRegistry<N> {
     /// project the registry holds no path for).
     fn project(&self, id: String, root: Option<String>) -> Result<Project, RegistryError> {
         let store = self.data_dir()?.join("projects").join(&id).join("state.db");
+        self.refuse_unmoved_list(&id, &store)?;
         Ok(Project {
             id,
             root,
@@ -358,6 +360,7 @@ impl<N: Names> ProjectRegistry<N> {
         pinned: Option<&str>,
         write: bool,
     ) -> Result<Option<Project>, RegistryError> {
+        self.refuse_unmoved_registry()?;
         if let Some((id, _)) = self.pinned(pinned)? {
             let index = index::load(&*self.fs, &index::path(self.data_dir()?))?;
             let id = index.canonical_id(&id).to_string();

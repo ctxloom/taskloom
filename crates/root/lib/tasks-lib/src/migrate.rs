@@ -101,9 +101,24 @@ pub struct ProjectMove {
     /// Where the list is now, or would be.
     pub to: PathBuf,
     pub outcome: Outcome,
+    /// How the list was checked, where it was copied; none where it was not.
+    pub checked: Option<Check>,
     /// How many files beside the list were copied over (with a preview, how
     /// many would be).
     pub copied: usize,
+}
+
+/// How a copied list was checked: said in the report, so nobody believes
+/// more than was done.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Check {
+    /// The copy read back equal, byte for byte, and intact by SQLite's own
+    /// check. The list could not be exported by this build (an older
+    /// format, or a ledger behind this build's migrations), so its export
+    /// was not compared.
+    BytesAndIntegrity,
+    /// The same, and the export of the old list and of the copy equal.
+    BytesIntegrityAndExport,
 }
 
 /// What happened to a project's list.
@@ -302,8 +317,9 @@ impl Run {
             return None;
         }
         let new = self.new.join(id);
+        let mut checked = None;
         let outcome = match kind {
-            Some(Kind::File) => self.move_list(id, &dir, &new),
+            Some(Kind::File) => self.move_list(id, &dir, &new, &mut checked),
             Some(Kind::Dir) => self.finish_note(&dir, &new, aside.as_deref()),
             _ => self.finish_aside(&dir, &new, aside.as_deref()),
         };
@@ -315,20 +331,33 @@ impl Run {
             id: id.to_string(),
             to: new.join(STORE),
             outcome,
+            checked,
             copied,
         })
     }
 
     /// The list at `dir/state.db`, a file: moved, or, where the new one is
     /// there and equal, only set aside.
-    fn move_list(&mut self, id: &str, dir: &Path, new: &Path) -> Outcome {
-        match self.try_move(id, dir, new) {
+    fn move_list(
+        &mut self,
+        id: &str,
+        dir: &Path,
+        new: &Path,
+        checked: &mut Option<Check>,
+    ) -> Outcome {
+        match self.try_move(id, dir, new, checked) {
             Ok(outcome) => outcome,
             Err(refusal) => Outcome::Refused(refusal),
         }
     }
 
-    fn try_move(&mut self, id: &str, dir: &Path, new: &Path) -> Result<Outcome, Report> {
+    fn try_move(
+        &mut self,
+        id: &str,
+        dir: &Path,
+        new: &Path,
+        checked: &mut Option<Check>,
+    ) -> Result<Outcome, Report> {
         let (store, there) = (dir.join(STORE), new.join(STORE));
         let new_there = self.kind(&there) == Some(Kind::File);
         if self.dry_run {
@@ -348,7 +377,8 @@ impl Run {
         // open the list between its copy and its setting aside.
         let _lock =
             ExclusiveLock::take(Arc::clone(&self.fs), &store).map_err(|e| Report::of(&e))?;
-        let moving = self.copy_checked(&store, new)?;
+        let (moving, how) = self.copy_checked(&store, new)?;
+        *checked = Some(how);
         if new_there {
             let same = self.fs.read(&there).map_err(|e| step(&there, &e))?
                 == self.fs.read(&moving).map_err(|e| step(&moving, &e))?;
@@ -373,7 +403,7 @@ impl Run {
 
     /// `store` copied to `<new>/state.db.moving` and checked; its path. A
     /// copy a killed run left is not trusted: it is replaced.
-    fn copy_checked(&mut self, store: &Path, new: &Path) -> Result<PathBuf, Report> {
+    fn copy_checked(&mut self, store: &Path, new: &Path) -> Result<(PathBuf, Check), Report> {
         self.fs
             .create_dir_all(new, PRIVATE_DIR)
             .map_err(|e| step(new, &e))?;
@@ -382,11 +412,14 @@ impl Run {
         self.stores.copy_store(store, &moving)?;
         let checked = self.exports_equal(store, &moving);
         self.remove_log_of(&moving);
-        if let Err(refusal) = checked {
-            self.remove_copy(&moving);
-            return Err(refusal);
-        }
-        Ok(moving)
+        let checked = match checked {
+            Ok(checked) => checked,
+            Err(refusal) => {
+                self.remove_copy(&moving);
+                return Err(refusal);
+            }
+        };
+        Ok((moving, checked))
     }
 
     /// The copy at `moving`, and the log and shared memory a read of it
@@ -407,18 +440,18 @@ impl Run {
     /// The old list's export and the copy's equal: where this build can
     /// export the old list (an older format, or one behind this build's
     /// migrations, it cannot, and the copy was compared byte for byte).
-    fn exports_equal(&mut self, store: &Path, moving: &Path) -> Result<(), Report> {
+    fn exports_equal(&mut self, store: &Path, moving: &Path) -> Result<Check, Report> {
         let mut older = Vec::new();
         if !matches!(
             self.stores.export(store, DESCRIPTOR_SETS, &mut older),
             Ok(Some(_))
         ) {
-            return Ok(());
+            return Ok(Check::BytesAndIntegrity);
         }
         let mut copy = Vec::new();
         let exported = self.stores.export(moving, DESCRIPTOR_SETS, &mut copy);
         if exported.is_ok() && copy == older {
-            return Ok(());
+            return Ok(Check::BytesIntegrityAndExport);
         }
         Err(Report::of(&MigrateError::ExportsDiffer {
             old: store.display().to_string(),
@@ -574,7 +607,15 @@ impl Run {
             .filter(|e| !contested(e) && !refused(&e.project_id))
             .cloned()
             .collect();
-        files::merge(&*self.fs, &self.new, &wanted, &older.aliases).map_err(|e| Report::of(&e))
+        let merged = files::merge(&*self.fs, &self.new, &wanted, &older.aliases)
+            .map_err(|e| Report::of(&e))?;
+        // An older registry moved is a registry the new place has, though
+        // nothing was added: with none there, a taskloom of today refuses
+        // every project as not yet moved.
+        if self.kind(&self.old.join("index.yaml")) == Some(Kind::File) {
+            files::ensure(&*self.fs, &self.new).map_err(|e| Report::of(&e))?;
+        }
+        Ok(merged)
     }
 }
 

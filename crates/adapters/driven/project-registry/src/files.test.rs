@@ -164,3 +164,15 @@ fn test_the_registrys_lock_is_one_holder_at_a_time() {
     drop(held);
     assert!(lock(&*world.fs, &dir, Duration::ZERO).is_ok());
 }
+
+#[test]
+fn test_ensuring_makes_an_empty_registry_where_there_is_none_and_keeps_one_that_is() {
+    let world = World::new();
+    let dir = projects(&world, ".taskloom");
+    ensure(&*world.fs, &dir).unwrap();
+    assert!(read(&*world.fs, &dir).unwrap().projects.is_empty());
+    assert!(world.exists(&dir.join("index.yaml")));
+    saved(&world, &dir, vec![entry("a", "/x", "t1")], &[]);
+    ensure(&*world.fs, &dir).unwrap();
+    assert_eq!(read(&*world.fs, &dir).unwrap().projects.len(), 1);
+}

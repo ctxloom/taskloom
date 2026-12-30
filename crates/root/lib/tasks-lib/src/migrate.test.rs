@@ -802,3 +802,79 @@ fn test_two_different_lists_for_one_project_are_named_and_neither_is_changed() {
         .iter()
         .any(|n| n.contains("moving")));
 }
+
+// ------------------------------------------------------------ not before the move
+
+#[test]
+fn test_a_list_refused_for_use_and_moved_the_next_run_never_meets_stores_differ() {
+    let world = World::new();
+    let (busy, held) = world.add_held(&world.older("/tree-a"), "In use");
+    world.add(&world.older("/tree-b"), "Free");
+    let current = world.current("/tree-a");
+
+    let first = current.migrate_home(None, false).unwrap();
+    assert_eq!(
+        refusal_code(outcome(&first, &busy)),
+        "task-store-sqlite-held"
+    );
+
+    // A taskloom of today, started before the second run, in the busy
+    // project's tree: its list is still unmoved, so it is refused, and
+    // starts no list in the new place.
+    let mut tasks = current.tasks();
+    let refused = block_on(tasks.add(NewTask {
+        text: "Into an empty list".to_string(),
+        ..NewTask::default()
+    }))
+    .expect_err("refused");
+    assert!(
+        format!("{refused:?}").contains("project-registry-list-not-moved"),
+        "{refused:?}"
+    );
+    block_on(tasks.close()).unwrap();
+    assert_eq!(
+        world.kind(&new_dir(&busy).join("state.db")),
+        None,
+        "no list there"
+    );
+
+    block_on(held.close()).unwrap();
+    let second = current.migrate_home(None, false).unwrap();
+    assert_eq!(outcome(&second, &busy), &Outcome::Moved, "{second:?}");
+    assert_eq!(world.texts(&current, &busy), ["In use"]);
+}
+
+#[test]
+fn test_a_registry_with_nothing_in_it_still_leaves_one_in_the_new_place() {
+    let world = World::new();
+    world.write(
+        &at(OLD).join("projects/index.yaml"),
+        b"schema_version: 2\nprojects: []\n",
+    );
+    world.current("/tree-a").migrate_home(None, false).unwrap();
+    assert_eq!(
+        world.kind(&at(NEW).join("projects/index.yaml")),
+        Some(Kind::File)
+    );
+}
+
+// ------------------------------------------------------------ what was checked
+
+#[test]
+fn test_the_report_says_how_each_list_was_checked_so_no_more_is_believed_than_was_done() {
+    let world = World::new();
+    let current_format = world.add(&world.older("/tree-a"), "Ship it");
+    let behind = "jolly-mute-magma";
+    world.write(&old_dir(behind).join("state.db"), BEHIND);
+    let report = world.current("/tree-a").migrate_home(None, false).unwrap();
+    let checked = |id: &str| report.projects.iter().find(|p| p.id == id).unwrap().checked;
+    assert_eq!(
+        checked(&current_format),
+        Some(Check::BytesIntegrityAndExport)
+    );
+    assert_eq!(
+        checked(behind),
+        Some(Check::BytesAndIntegrity),
+        "its ledger is not this build's: it cannot be exported, so not compared so"
+    );
+}

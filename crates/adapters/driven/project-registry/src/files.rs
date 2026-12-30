@@ -90,6 +90,17 @@ pub fn merge(
     Ok(merged)
 }
 
+/// The registry of `projects` written, empty, where it has none: a
+/// registry that exists and holds nothing, so what asks whether one is
+/// there is answered. The caller holds the lock ([`lock`]).
+pub fn ensure(fs: &dyn Fs, projects: &Path) -> Result<(), RegistryError> {
+    let path = index_path(projects);
+    if fs.symlink_metadata(&path).is_ok() {
+        return Ok(());
+    }
+    index::save(fs, &path, &Index::default())
+}
+
 #[cfg(test)]
 #[path = "files.test.rs"]
 mod tests;

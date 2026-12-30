@@ -6,7 +6,7 @@
 
 use serde_json::Value;
 
-use super::{disk, Env, Ran};
+use super::{disk, Env, Isolated, Ran};
 
 /// `TASKLOOM_HOME` at the older directory, as an older taskloom's
 /// environment names it.
@@ -108,29 +108,107 @@ fn test_a_preview_changes_nothing_and_says_what_it_would_do() {
     ));
 }
 
-#[test]
-fn test_nothing_moves_a_list_by_itself() {
-    let env = Env::new("migrate-never-harp");
-    let id = older_project(&env, "Ship it");
+/// The unmoved state: a list in the older directory, taskloom of today
+/// (no `TASKLOOM_HOME`) looking in its own.
+fn unmoved(env: &Env, text: &str) -> String {
+    older_project(env, text)
+}
 
-    let listed = env.run(&["tasks", "list", "--format", "json"]);
-
-    assert!(listed.ok, "{}", listed.said());
-    assert_eq!(listed.json(), serde_json::json!([]), "no list there yet");
+fn assert_nothing_started(env: &Env, id: &str) {
     assert!(
         disk::is_file(
             env.home
                 .path()
                 .join(".ctxloom/projects")
-                .join(&id)
+                .join(id)
                 .join("state.db")
         ),
         "the older list is where it was"
     );
     assert!(
-        !disk::exists(env.home.path().join(".taskloom/projects").join(&id)),
-        "and nothing was moved or made"
+        !disk::exists(env.home.path().join(".taskloom")),
+        "nothing was moved or made"
     );
+}
+
+#[test]
+fn test_nothing_moves_a_list_by_itself_and_nothing_starts_an_empty_one_in_its_place() {
+    let env = Env::new("migrate-never-harp");
+    let id = unmoved(&env, "Ship it");
+
+    for args in [
+        &["tasks", "list"][..],
+        &["tasks", "add", "Into an empty list"],
+        &["tasks", "list", "--project", &id],
+    ] {
+        let ran = env.run(args);
+        assert!(!ran.ok, "{args:?}: {}", ran.stdout);
+        let said = ran.said();
+        assert!(said.contains("manage migrate home"), "{args:?}: {said}");
+        assert!(
+            said.contains(".ctxloom") && said.contains(".taskloom"),
+            "{args:?}: {said}"
+        );
+        assert_nothing_started(&env, &id);
+    }
+    let code = env.run(&["tasks", "list"]).error()["code"].clone();
+    assert!(
+        code.as_str().unwrap().starts_with("project-registry-"),
+        "a code of its own: {code}"
+    );
+}
+
+#[test]
+fn test_a_project_never_given_a_new_id_while_the_registry_is_unmoved() {
+    let env = Env::new("migrate-no-newid-harp");
+    unmoved(&env, "Ship it");
+    // A second tree with no marker: it would be given a new id.
+    let other = super::Temp::new();
+    let ran = env.run_in(other.path(), &["tasks", "add", "Elsewhere"], &[]);
+    assert!(!ran.ok, "{}", ran.stdout);
+    assert!(
+        !disk::exists(other.path().join(".ctxloom/project")),
+        "no id minted"
+    );
+    assert!(!disk::exists(env.home.path().join(".taskloom")));
+}
+
+#[test]
+fn test_the_move_help_loadout_and_version_work_without_the_move() {
+    let env = Env::new("migrate-unmoved-works-harp");
+    let id = unmoved(&env, "Ship it");
+    for args in [
+        &["--version"][..],
+        &["version"],
+        &["loadout", "--format", "yaml"],
+        &["manage", "migrate", "home", "--help"],
+        &["tasks", "--help"],
+    ] {
+        let ran = env.run(args);
+        assert!(ran.ok, "{args:?}: {} {}", ran.stdout, ran.stderr);
+    }
+    let preview = env.run(&["manage", "migrate", "home", "--dry-run"]);
+    assert!(preview.ok, "{}", preview.said());
+    assert_nothing_started(&env, &id);
+}
+
+#[test]
+fn test_the_stamp_plan_hook_still_always_exits_zero_while_unmoved() {
+    let env = Env::new("migrate-hook-harp");
+    unmoved(&env, "Ship it");
+    let payload = r#"{"tool_input":{"file_path":"/nowhere/x.plan.md"}}"#;
+    let mut command = std::process::Command::new(super::binary());
+    command
+        .args(["manage", "hook", "stamp-plan"])
+        .isolated(env.home.path())
+        .working_in(env.project.path())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = command.spawn().unwrap();
+    std::io::Write::write_all(&mut child.stdin.take().unwrap(), payload.as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
 }
 
 #[test]

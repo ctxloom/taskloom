@@ -78,6 +78,18 @@ pub enum RegistryError {
         to: String,
         detail: String,
     },
+    /// taskloom's data directory is a `.taskloom`, and the registry is
+    /// still in the older directory beside it (`old`) with none in the new
+    /// (`new`): a project would be given a new id, losing its list.
+    RegistryNotMoved { old: String, new: String },
+    /// taskloom's data directory is a `.taskloom`, and the list of the
+    /// project `id` is still a file at the older directory (`old`) with
+    /// none in the new (`new`): it would be started afresh, empty.
+    ListNotMoved {
+        id: String,
+        old: String,
+        new: String,
+    },
 }
 
 impl RegistryError {
@@ -116,6 +128,8 @@ impl Diagnostic for RegistryError {
             RegistryError::RenameTargetTaken { .. } => code!("rename-target-taken"),
             RegistryError::RenameHeld { .. } => code!("rename-held"),
             RegistryError::RenameStranded { .. } => code!("rename-stranded"),
+            RegistryError::RegistryNotMoved { .. } => code!("registry-not-moved"),
+            RegistryError::ListNotMoved { .. } => code!("list-not-moved"),
         }
     }
 
@@ -173,6 +187,14 @@ impl Diagnostic for RegistryError {
                 ("id", id.as_str().into()),
                 ("lock", lock.as_str().into()),
                 ("holder", holder.as_str().into()),
+            ],
+            RegistryError::RegistryNotMoved { old, new } => {
+                vec![("old", old.as_str().into()), ("new", new.as_str().into())]
+            }
+            RegistryError::ListNotMoved { id, old, new } => vec![
+                ("id", id.as_str().into()),
+                ("old", old.as_str().into()),
+                ("new", new.as_str().into()),
             ],
             RegistryError::RenameStranded { from, to, detail } => vec![
                 ("from", from.as_str().into()),
@@ -270,6 +292,15 @@ pub fn diagnostic_samples() -> Vec<Box<dyn Diagnostic>> {
             from: "/home/u/.ctxloom/projects/old-id".to_string(),
             to: "/home/u/.ctxloom/projects/new-id".to_string(),
             detail: detail(),
+        }),
+        Box::new(RegistryError::RegistryNotMoved {
+            old: "/home/u/.ctxloom/projects/index.yaml".to_string(),
+            new: "/home/u/.taskloom/projects/index.yaml".to_string(),
+        }),
+        Box::new(RegistryError::ListNotMoved {
+            id: "old-id".to_string(),
+            old: "/home/u/.ctxloom/projects/old-id/state.db".to_string(),
+            new: "/home/u/.taskloom/projects/old-id/state.db".to_string(),
         }),
     ]
 }
