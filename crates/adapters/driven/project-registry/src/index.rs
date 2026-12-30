@@ -232,6 +232,7 @@ fn open(fs: &dyn Fs, path: &Path) -> Result<Option<Opened<Index>>, RegistryError
 /// `index` does not change (a file carried up a version is first copied to
 /// `index.yaml.pre-<version>`); one that is not is created.
 pub fn save(fs: &dyn Fs, path: &Path, index: &Index) -> Result<(), RegistryError> {
+    crate::unmoved::refuse(fs, path)?;
     let mut index = index.clone();
     index.schema_version = SCHEMA_VERSION;
     private_dir(fs, path)?;
@@ -294,6 +295,7 @@ pub use file_lock::Locked;
 /// bounded wait). Its directory, the registry's, is made its owner's alone
 /// first, so the lock never makes it open to others.
 pub fn lock_within(fs: &dyn Fs, path: &Path, wait: Duration) -> Result<Locked, RegistryError> {
+    crate::unmoved::refuse(fs, path)?;
     private_dir(fs, path)?;
     let lock_path = absolute(path)?.with_file_name("index.yaml.lock");
     file_lock::lock_within(fs, &lock_path, wait).map_err(from_lock)

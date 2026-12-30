@@ -20,7 +20,13 @@ fn test_each_error_renders_its_english_fallback() {
             "there is no home to move the task lists from and to: set HOME, or TASKLOOM_HOME and --from",
             "the place to move the task lists from is the place to move them to (/home/u/.ctxloom): TASKLOOM_HOME still names the older directory, so unset it or point it at the new one, or name the older directory with --from",
             "cannot move /home/u/.taskloom/projects/jolly-mute-magma: no space left on device",
-            "the list jolly-mute-magma is at /home/u/.ctxloom/projects/jolly-mute-magma/state.db and at /home/u/.taskloom/projects/jolly-mute-magma/state.db, and they differ: neither is changed; keep the one that is right and move the other aside by hand",
+            "the place to move from, /home/u/.ctxloom, is not a directory holding projects: nothing is moved",
+            "the directory /work/tree is registered for more than one project (jolly-mute-magma, swift-amber-falcon): which is right is not for the move to decide; remove the entries that are wrong from the registry",
+            "/home/u/.ctxloom/projects/jolly-mute-magma/state.db is a link: it is not followed and not skipped, so the move waits; replace it by what it names, or remove it",
+            "/home/u/.ctxloom/projects/not a name holds a list and its name is no project id: rename or remove it",
+            "cannot read /home/u/.ctxloom/projects/jolly-mute-magma: permission denied",
+            "/home/u/.taskloom/projects is there already, and lists are still unmoved at the older place: only one place may be valid, so the move waits; look at what is there",
+            "the project jolly-mute-magma has a list at /home/u/.ctxloom/projects/jolly-mute-magma/state.db and one set aside at /home/u/.ctxloom/projects/jolly-mute-magma/state.db.moved-20261230T093000Z: something made a list after the old one was set aside, and which is right is not for the move to decide; keep the one that is right and move the other by hand",
             "the copy /home/u/.taskloom/projects/jolly-mute-magma/state.db.moving exports differently from the list /home/u/.ctxloom/projects/jolly-mute-magma/state.db: it is not put in place, and the list is not changed",
         ]
     );

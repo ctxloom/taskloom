@@ -60,23 +60,18 @@ fn refused(failure: &coded_diagnostic::Report) -> bool {
     use coded_diagnostic::Diagnostic;
     matches!(
         failure.code(),
-        "tasks-lib-migrate-no-home" | "tasks-lib-migrate-same-place"
+        "tasks-lib-migrate-no-home"
+            | "tasks-lib-migrate-same-place"
+            | "tasks-lib-migrate-no-source"
     )
 }
 
 fn exit_of(report: &HomeMigration) -> Exit {
-    let refused = report
+    let refused = !report.obstacles.is_empty();
+    let would = report
         .projects
         .iter()
-        .any(|p| matches!(p.outcome, Outcome::Refused(_)))
-        || !report.conflicts.is_empty()
-        || !report.refused_aliases.is_empty();
-    let would = report.projects.iter().any(|p| {
-        matches!(
-            p.outcome,
-            Outcome::WouldMove | Outcome::WouldTombstone | Outcome::WouldComplete
-        )
-    });
+        .any(|p| matches!(p.outcome, Outcome::WouldMove));
     match (refused, would) {
         (true, _) => Exit::REFUSED,
         (false, true) => Exit::WOULD_CHANGE,
@@ -97,10 +92,13 @@ impl View for Moved<'_> {
 #[derive(Serialize)]
 struct MovedJson<'a> {
     projects: Vec<ProjectJson<'a>>,
-    conflicts: Vec<ConflictJson<'a>>,
+    /// Everything that stopped the move, all together; when there is any,
+    /// nothing was changed.
+    obstacles: Vec<ObstacleJson<'a>>,
     entries: usize,
     aliases: usize,
-    refused_aliases: &'a [String],
+    /// What a move cannot promise, said in words.
+    caveats: &'static [&'static str],
 }
 
 #[derive(Serialize)]
@@ -119,10 +117,19 @@ struct ProjectJson<'a> {
 }
 
 #[derive(Serialize)]
-struct ConflictJson<'a> {
-    path: &'a str,
-    ids: &'a [String],
+struct ObstacleJson<'a> {
+    /// The project it is of, `""` where it is of none.
+    project: &'a str,
+    code: &'a str,
+    message: String,
 }
+
+/// What a move cannot promise, in the report of every run: the page's
+/// export comparison, and the connection that ignores the lock.
+const CAVEATS: &[&str] = &[
+    "A list written by the installed taskloom is of a format this build cannot export, so its export was not compared with the copy's: it was checked byte for byte and by SQLite's own integrity check (`checked` says which, for each list).",
+    "A connection that ignores a list's lock (a taskloom from before the lock, or any program that opens the file) can still write into the file set aside as state.db.moved-<time> after the move: such a write is not in the new list.",
+];
 
 /// The word an outcome goes by: stable, in both formats.
 fn word(outcome: &Outcome) -> &'static str {
@@ -130,11 +137,8 @@ fn word(outcome: &Outcome) -> &'static str {
         Outcome::Moved => "moved",
         Outcome::WouldMove => "would-move",
         Outcome::AlreadyMoved => "already-moved",
-        Outcome::Completed => "completed",
-        Outcome::WouldComplete => "would-complete",
-        Outcome::Tombstoned => "set-aside",
-        Outcome::WouldTombstone => "would-set-aside",
-        Outcome::Refused(_) => "refused",
+        Outcome::Waiting => "waiting",
+        Outcome::Blocked(_) => "blocked",
     }
 }
 
@@ -150,7 +154,7 @@ fn checked_word(checked: Option<Check>) -> &'static str {
 impl Moved<'_> {
     fn why(&self, outcome: &Outcome) -> Option<String> {
         match outcome {
-            Outcome::Refused(refusal) => Some(self.catalog.message(refusal)),
+            Outcome::Blocked(refusal) => Some(self.catalog.message(refusal)),
             _ => None,
         }
     }
@@ -171,24 +175,25 @@ impl Render for Moved<'_> {
                     copied: p.copied,
                     checked: checked_word(p.checked),
                     code: match &p.outcome {
-                        Outcome::Refused(refusal) => refusal.code(),
+                        Outcome::Blocked(refusal) => refusal.code(),
                         _ => "",
                     },
                     message: self.why(&p.outcome).unwrap_or_default(),
                 })
                 .collect(),
-            conflicts: self
+            obstacles: self
                 .report
-                .conflicts
+                .obstacles
                 .iter()
-                .map(|c| ConflictJson {
-                    path: &c.path,
-                    ids: &c.ids,
+                .map(|o| ObstacleJson {
+                    project: o.project.as_deref().unwrap_or(""),
+                    code: o.cause.code(),
+                    message: self.catalog.message(&o.cause),
                 })
                 .collect(),
             entries: self.report.entries,
             aliases: self.report.aliases,
-            refused_aliases: &self.report.refused_aliases,
+            caveats: CAVEATS,
         }
     }
 
@@ -211,19 +216,20 @@ impl Render for Moved<'_> {
             }
             writeln!(out)?;
         }
-        for conflict in &self.report.conflicts {
+        for obstacle in &self.report.obstacles {
             writeln!(
                 out,
-                "conflict {} is registered for {}: none of its entries is moved",
-                conflict.path,
-                conflict.ids.join(", ")
+                "obstacle {}{}",
+                obstacle
+                    .project
+                    .as_deref()
+                    .map(|p| format!("{p}: "))
+                    .unwrap_or_default(),
+                self.catalog.message(&obstacle.cause)
             )?;
         }
-        for alias in &self.report.refused_aliases {
-            writeln!(
-                out,
-                "refused the old name {alias}: the registry holds it for another project"
-            )?;
+        if !self.report.obstacles.is_empty() {
+            writeln!(out, "nothing was changed: the older place goes on working")?;
         }
         writeln!(
             out,
@@ -237,6 +243,10 @@ impl Render for Moved<'_> {
             } else {
                 ""
             }
-        )
+        )?;
+        for caveat in CAVEATS {
+            writeln!(out, "note: {caveat}")?;
+        }
+        Ok(())
     }
 }

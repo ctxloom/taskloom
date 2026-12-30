@@ -24,12 +24,29 @@ pub enum MigrateError {
     SamePlace { path: String },
     /// A file or directory step failed.
     Failed { path: String, detail: String },
-    /// The list `id` is at the older place (`old`) and at the new (`new`),
-    /// and they differ: which is right is not for a move to decide.
-    StoresDiffer {
+    /// The source named with `--from` is not a directory holding `projects`.
+    NoSource { path: String },
+    /// A directory is registered for more than one project (`ids`, joined):
+    /// which is right is not for a move to decide.
+    Conflict { path: String, ids: String },
+    /// A link where a project directory or a list is: not followed, not
+    /// skipped.
+    Link { path: String },
+    /// A directory of the older place holds a list and has a name that is
+    /// no project id.
+    BadName { path: String },
+    /// A directory that cannot be read.
+    Unreadable { path: String, detail: String },
+    /// Something is in the new place already (`path`), complete or not, with
+    /// lists still unmoved at the old.
+    NewPlaceExists { path: String },
+    /// A project has a list (`list`) and a list set aside (`aside`) both:
+    /// something made a list in the gap of a move cut short, and which is
+    /// right is not for a move to decide.
+    BothLists {
         id: String,
-        old: String,
-        new: String,
+        list: String,
+        aside: String,
     },
     /// The copy of the list `old` exports differently from the list: it is
     /// not put in place.
@@ -50,7 +67,13 @@ impl Diagnostic for MigrateError {
             MigrateError::NoHome => code!("migrate-no-home"),
             MigrateError::SamePlace { .. } => code!("migrate-same-place"),
             MigrateError::Failed { .. } => code!("migrate-failed"),
-            MigrateError::StoresDiffer { .. } => code!("migrate-stores-differ"),
+            MigrateError::NoSource { .. } => code!("migrate-no-source"),
+            MigrateError::Conflict { .. } => code!("migrate-conflict"),
+            MigrateError::Link { .. } => code!("migrate-link"),
+            MigrateError::BadName { .. } => code!("migrate-bad-name"),
+            MigrateError::Unreadable { .. } => code!("migrate-unreadable"),
+            MigrateError::NewPlaceExists { .. } => code!("migrate-new-place-exists"),
+            MigrateError::BothLists { .. } => code!("migrate-both-lists"),
             MigrateError::ExportsDiffer { .. } => code!("migrate-exports-differ"),
         }
     }
@@ -63,10 +86,21 @@ impl Diagnostic for MigrateError {
                 ("path", path.as_str().into()),
                 ("ext_err_txt", detail.as_str().into()),
             ],
-            MigrateError::StoresDiffer { id, old, new } => vec![
+            MigrateError::NoSource { path }
+            | MigrateError::Link { path }
+            | MigrateError::BadName { path }
+            | MigrateError::NewPlaceExists { path } => vec![("path", path.as_str().into())],
+            MigrateError::Conflict { path, ids } => {
+                vec![("path", path.as_str().into()), ("ids", ids.as_str().into())]
+            }
+            MigrateError::Unreadable { path, detail } => vec![
+                ("path", path.as_str().into()),
+                ("ext_err_txt", detail.as_str().into()),
+            ],
+            MigrateError::BothLists { id, list, aside } => vec![
                 ("id", id.as_str().into()),
-                ("old", old.as_str().into()),
-                ("new", new.as_str().into()),
+                ("list", list.as_str().into()),
+                ("aside", aside.as_str().into()),
             ],
             MigrateError::ExportsDiffer { old, copy } => {
                 vec![("old", old.as_str().into()), ("copy", copy.as_str().into())]
@@ -119,10 +153,31 @@ pub fn diagnostic_samples() -> Vec<Box<dyn Diagnostic>> {
             path: "/home/u/.taskloom/projects/jolly-mute-magma".to_string(),
             detail: "no space left on device".to_string(),
         }),
-        Box::new(MigrateError::StoresDiffer {
+        Box::new(MigrateError::NoSource {
+            path: "/home/u/.ctxloom".to_string(),
+        }),
+        Box::new(MigrateError::Conflict {
+            path: "/work/tree".to_string(),
+            ids: "jolly-mute-magma, swift-amber-falcon".to_string(),
+        }),
+        Box::new(MigrateError::Link {
+            path: "/home/u/.ctxloom/projects/jolly-mute-magma/state.db".to_string(),
+        }),
+        Box::new(MigrateError::BadName {
+            path: "/home/u/.ctxloom/projects/not a name".to_string(),
+        }),
+        Box::new(MigrateError::Unreadable {
+            path: "/home/u/.ctxloom/projects/jolly-mute-magma".to_string(),
+            detail: "permission denied".to_string(),
+        }),
+        Box::new(MigrateError::NewPlaceExists {
+            path: "/home/u/.taskloom/projects".to_string(),
+        }),
+        Box::new(MigrateError::BothLists {
             id: "jolly-mute-magma".to_string(),
-            old: "/home/u/.ctxloom/projects/jolly-mute-magma/state.db".to_string(),
-            new: "/home/u/.taskloom/projects/jolly-mute-magma/state.db".to_string(),
+            list: "/home/u/.ctxloom/projects/jolly-mute-magma/state.db".to_string(),
+            aside: "/home/u/.ctxloom/projects/jolly-mute-magma/state.db.moved-20261230T093000Z"
+                .to_string(),
         }),
         Box::new(MigrateError::ExportsDiffer {
             old: "/home/u/.ctxloom/projects/jolly-mute-magma/state.db".to_string(),

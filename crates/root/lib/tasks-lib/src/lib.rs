@@ -45,7 +45,7 @@ use tasks_config::TaskloomConfig;
 #[cfg(any(test, feature = "test-support"))]
 pub use error::diagnostic_samples;
 pub use error::{BuildError, MigrateError, EN_US};
-pub use migrate::{Check, Conflict, HomeMigration, Outcome, ProjectMove};
+pub use migrate::{Check, HomeMigration, Obstacle, Outcome, ProjectMove};
 
 /// The tasks use cases (commands, queries, prune and watch) over the
 /// default adapters: what a command, or one server call, runs on.

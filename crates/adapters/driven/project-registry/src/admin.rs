@@ -20,6 +20,7 @@ impl<N> ProjectRegistry<N> {
 
     /// What the working directory's identity rests on.
     pub(crate) fn survey_of(&self, pinned: Option<&str>) -> Result<Survey, RegistryError> {
+        crate::unmoved::refuse(&*self.fs, &index::path(self.data_dir()?))?;
         let work_root = self.work_root()?;
         let root = self.identity_root()?;
         let resolved = match self.pinned(pinned)? {
@@ -61,6 +62,7 @@ impl<N> ProjectRegistry<N> {
     /// Every project with a database directory, by id, each rooted where
     /// the registry first holds it.
     pub(crate) fn every(&self) -> Result<Vec<Project>, RegistryError> {
+        crate::unmoved::refuse(&*self.fs, &index::path(self.data_dir()?))?;
         let projects = self.projects_dir()?;
         let registry = index::load(&*self.fs, &projects.join("index.yaml"))?;
         databases(&*self.fs, &projects)?

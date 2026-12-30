@@ -36,6 +36,11 @@ pub fn lock(fs: &dyn Fs, projects: &Path, wait: Duration) -> Result<Locked, Regi
     index::lock_within(fs, &index_path(projects), wait)
 }
 
+/// Whether `name` is a valid project id: one clean path segment.
+pub fn is_id(name: &str) -> bool {
+    crate::id::valid(name, "").is_ok()
+}
+
 /// What a [`merge`] did.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Merged {

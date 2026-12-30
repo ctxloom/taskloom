@@ -39,8 +39,7 @@ fn test_each_error_renders_its_english_fallback() {
             "the project id new-id is taken (a directory, a registered id or another project's alias): choose another",
             "the project old-id is in use: /home/u/.ctxloom/projects/old-id/state.db.lock is held by 4242 taskloom tasks add; stop it and run the rename again",
             "the project's directory /home/u/.ctxloom/projects/old-id moved to /home/u/.ctxloom/projects/new-id but the registry could not be written and the directory could not be moved back (permission denied): run the rename again to finish it",
-            "taskloom's data now lives in its own directory, but its registry is still at /home/u/.ctxloom/projects/index.yaml and none is at /home/u/.taskloom/projects/index.yaml: a project would be given a new id and lose its list, so nothing is done; stop every taskloom and run `taskloom manage migrate home`",
-            "taskloom's data now lives in its own directory, but the list of the project old-id is still at /home/u/.ctxloom/projects/old-id/state.db and none is at /home/u/.taskloom/projects/old-id/state.db: an empty list would be started, so nothing is done; stop every taskloom and run `taskloom manage migrate home`",
+            "taskloom's data is to live in /home/u/.taskloom/projects, but that is not there yet and /home/u/.ctxloom/projects still holds a registry or lists: nothing is done, so that no list is started empty and no project is given a new id; stop every taskloom and run `taskloom manage migrate home`",
         ]
     );
 }

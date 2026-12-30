@@ -18,6 +18,5 @@ marker-conflict = { $path } names the project { $id } but { $other_path } names 
 rename-unknown = no project { $id } is registered or has a directory: nothing to rename
 rename-target-taken = the project id { $id } is taken (a directory, a registered id or another project's alias): choose another
 rename-held = the project { $id } is in use: { $lock } is held by { $holder }; stop it and run the rename again
-registry-not-moved = taskloom's data now lives in its own directory, but its registry is still at { $old } and none is at { $new }: a project would be given a new id and lose its list, so nothing is done; stop every taskloom and run `taskloom manage migrate home`
-list-not-moved = taskloom's data now lives in its own directory, but the list of the project { $id } is still at { $old } and none is at { $new }: an empty list would be started, so nothing is done; stop every taskloom and run `taskloom manage migrate home`
+not-moved = taskloom's data is to live in { $new }, but that is not there yet and { $old } still holds a registry or lists: nothing is done, so that no list is started empty and no project is given a new id; stop every taskloom and run `taskloom manage migrate home`
 rename-stranded = the project's directory { $from } moved to { $to } but the registry could not be written and the directory could not be moved back ({ $ext_err_txt }): run the rename again to finish it

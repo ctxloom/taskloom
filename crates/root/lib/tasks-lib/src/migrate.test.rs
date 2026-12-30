@@ -4,7 +4,11 @@
 //! whose data directory is the older one, which is that layout
 //! (`~/.ctxloom/projects/<id>/state.db`).
 //!
-//! A run cut short after any step is shown by the files that step leaves: a
+//! All or nothing: every obstacle is named together and nothing is changed;
+//! otherwise the lists, their side files and the registry are copied and
+//! checked in a directory beside the new place, the old lists set aside with
+//! a note directory in their place, and one rename makes the new place. A
+//! run cut short after any step is shown by the files that step leaves: a
 //! finished run is taken apart back to that step, and the next run finishes
 //! it with no list lost or doubled.
 
@@ -187,11 +191,25 @@ fn outcome<'r>(report: &'r HomeMigration, id: &str) -> &'r Outcome {
         .outcome
 }
 
-fn refusal_code(outcome: &Outcome) -> String {
-    match outcome {
-        Outcome::Refused(report) => report.code().to_string(),
-        other => panic!("not refused: {other:?}"),
-    }
+/// The codes of every obstacle the run named, sorted.
+fn obstacles(report: &HomeMigration) -> Vec<String> {
+    let mut codes: Vec<String> = report
+        .obstacles
+        .iter()
+        .map(|o| o.cause.code().to_string())
+        .collect();
+    codes.sort();
+    codes
+}
+
+/// The files under `dir` but for the locks and their holders' records, which
+/// a look at a list's lock may make.
+fn files(world: &World, dir: &Path) -> BTreeMap<String, Option<Vec<u8>>> {
+    world
+        .snapshot(dir)
+        .into_iter()
+        .filter(|(name, _)| !name.ends_with(".lock") && !name.ends_with(".holder"))
+        .collect()
 }
 
 fn moved_name(world: &World, id: &str) -> String {
@@ -205,15 +223,18 @@ fn moved_name(world: &World, id: &str) -> String {
 // ------------------------------------------------------------ the move
 
 #[test]
-fn test_a_list_moves_with_its_tasks_and_the_old_path_is_a_directory_naming_the_new() {
+fn test_every_list_moves_with_its_tasks_and_the_old_path_is_a_directory_naming_the_new() {
     let world = World::new();
     let id = world.add(&world.older("/tree-a"), "Ship it");
+    let other = world.add(&world.older("/tree-b"), "Other");
     let current = world.current("/tree-a");
 
     let report = current.migrate_home(None, false).expect("migrates");
 
+    assert_eq!(report.obstacles, []);
     assert_eq!(outcome(&report, &id), &Outcome::Moved);
     assert_eq!(world.texts(&current, &id), ["Ship it"]);
+    assert_eq!(world.texts(&current, &other), ["Other"]);
     let old = old_dir(&id).join("state.db");
     assert_eq!(
         world.kind(&old),
@@ -225,12 +246,19 @@ fn test_a_list_moves_with_its_tasks_and_the_old_path_is_a_directory_naming_the_n
         readme.contains(&new_dir(&id).join("state.db").display().to_string()),
         "{readme}"
     );
-    let moved = old_dir(&id).join(moved_name(&world, &id));
-    assert_eq!(world.kind(&moved), Some(Kind::File), "the old file is kept");
     assert_eq!(
-        world.kind(&old_dir(&id).join("state.db-wal")),
-        None,
-        "its log and shared memory went aside with it"
+        world.kind(&old_dir(&id).join(moved_name(&world, &id))),
+        Some(Kind::File),
+        "the old file is kept"
+    );
+    assert_eq!(world.kind(&old_dir(&id).join("state.db-wal")), None);
+    assert!(
+        !world
+            .names(&at(NEW))
+            .iter()
+            .any(|n| n.contains("preparing")),
+        "the prepared directory became the new place: {:?}",
+        world.names(&at(NEW))
     );
 }
 
@@ -249,28 +277,14 @@ fn test_the_moved_file_is_named_for_the_utc_second_it_was_set_aside() {
 }
 
 #[test]
-fn test_commits_still_in_the_log_of_a_list_are_in_the_move() {
-    let world = World::new();
-    let (id, held) = world.add_held(&world.older("/tree-a"), "In the log");
-    // Not closed: its log holds the commit, and the lock is held.
-    let refused = world.current("/tree-a").migrate_home(None, false).unwrap();
-    assert_eq!(
-        refusal_code(outcome(&refused, &id)),
-        "task-store-sqlite-held"
-    );
-    block_on(held.close()).unwrap();
-    let current = world.current("/tree-a");
-    assert_eq!(current.migrate_home(None, false).unwrap().projects.len(), 1);
-    assert_eq!(world.texts(&current, &id), ["In the log"]);
-}
-
-#[test]
-fn test_the_registry_goes_over_with_its_entries_times_and_old_names() {
+fn test_the_registry_goes_over_with_its_entries_times_and_old_names_and_the_old_one_stays() {
     let world = World::new();
     let id = world.add(&world.older("/tree-a"), "Ship it");
     let older_registry = at(OLD).join("projects/index.yaml");
-    let text = world.read(&older_registry);
-    let aliased = format!("{text}aliases:\n  old-name: {id}\n");
+    let aliased = format!(
+        "{}aliases:\n  old-name: {id}\n",
+        world.read(&older_registry)
+    );
     world.write(&older_registry, aliased.as_bytes());
 
     let report = world.current("/tree-a").migrate_home(None, false).unwrap();
@@ -286,7 +300,21 @@ fn test_the_registry_goes_over_with_its_entries_times_and_old_names() {
     assert_eq!(
         world.read(&older_registry),
         aliased,
-        "the older registry is left as it was"
+        "the older registry is as it was"
+    );
+}
+
+#[test]
+fn test_a_registry_with_nothing_in_it_still_makes_the_new_place() {
+    let world = World::new();
+    world.write(
+        &at(OLD).join("projects/index.yaml"),
+        b"schema_version: 2\nprojects: []\n",
+    );
+    world.current("/tree-a").migrate_home(None, false).unwrap();
+    assert_eq!(
+        world.kind(&at(NEW).join("projects/index.yaml")),
+        Some(Kind::File)
     );
 }
 
@@ -310,168 +338,229 @@ fn test_a_preview_says_what_it_would_do_and_changes_nothing() {
 }
 
 #[test]
-fn test_a_list_in_use_is_refused_and_named_and_the_others_go_on() {
+fn test_a_second_run_changes_nothing_and_opens_no_note_directory() {
+    let world = World::new();
+    let id = world.add(&world.older("/tree-a"), "Ship it");
+    let current = world.current("/tree-a");
+    current.migrate_home(None, false).unwrap();
+    let before = files(&world, &at("/home/u"));
+    // An old build set a note directory's mode to its file mode (0600): it
+    // cannot be entered, and the next run must not need to.
+    world
+        .owner
+        .set_permissions(&old_dir(&id).join("state.db"), Mode::from_bits(0o000))
+        .unwrap();
+
+    let again = current.migrate_home(None, false).unwrap();
+
+    world
+        .owner
+        .set_permissions(&old_dir(&id).join("state.db"), Mode::from_bits(0o700))
+        .unwrap();
+    assert_eq!(outcome(&again, &id), &Outcome::AlreadyMoved);
+    assert_eq!(again.obstacles, []);
+    assert_eq!(files(&world, &at("/home/u")), before);
+    assert_eq!(world.texts(&current, &id), ["Ship it"]);
+}
+
+// ------------------------------------------------------------ obstacles
+
+/// Taking everything in: a list in use, a path under two ids, a link where a
+/// list is, a project directory with a name that is no name, one that cannot
+/// be read, a registry this build cannot read is the other test's.
+#[test]
+fn test_every_obstacle_is_named_together_and_nothing_is_changed() {
+    let world = World::new();
+    let (busy, held) = world.add_held(&world.older("/tree-a"), "In use");
+    let twin_a = world.add(&world.older("/tree-b"), "B");
+    let free = world.add(&world.older("/tree-c"), "C");
+    // The same path under a second id.
+    let registry = at(OLD).join("projects/index.yaml");
+    let doubled = format!(
+        "{}  - project_id: twin-of-b\n    path: /tree-b\n    created_at: 2026-01-01T00:00:00Z\n",
+        world.read(&registry)
+    );
+    world.write(&registry, doubled.as_bytes());
+    // A link where a list is.
+    world.write(&at("/elsewhere-list"), b"x");
+    world
+        .owner
+        .create_dir_all(&old_dir("linked-id"), Mode::DIR)
+        .unwrap();
+    world
+        .owner
+        .symlink_dir(
+            &at("/elsewhere-list"),
+            &old_dir("linked-id").join("state.db"),
+        )
+        .unwrap();
+    // A name that is no name, holding a list.
+    world.write(&at(OLD).join("projects/not a name/state.db"), b"x");
+    // A directory that cannot be read.
+    world.write(&old_dir("closed-id").join("state.db"), b"x");
+    let before = files(&world, &at("/home/u"));
+    world
+        .owner
+        .set_permissions(&old_dir("closed-id"), Mode::from_bits(0o000))
+        .unwrap();
+    let current = world.current("/tree-a");
+
+    let preview = current.migrate_home(None, true).unwrap();
+    let report = current.migrate_home(None, false).unwrap();
+
+    world
+        .owner
+        .set_permissions(&old_dir("closed-id"), Mode::from_bits(0o700))
+        .unwrap();
+    for run in [&preview, &report] {
+        assert_eq!(
+            obstacles(run),
+            [
+                "task-store-sqlite-held",
+                "tasks-lib-migrate-bad-name",
+                "tasks-lib-migrate-conflict",
+                "tasks-lib-migrate-link",
+                "tasks-lib-migrate-unreadable",
+            ],
+            "all at once"
+        );
+        assert!(
+            matches!(outcome(run, &free), Outcome::Waiting),
+            "{:?}",
+            outcome(run, &free)
+        );
+        assert!(matches!(outcome(run, &busy), Outcome::Blocked(_)));
+    }
+    assert_eq!(files(&world, &at("/home/u")), before, "nothing changed");
+    assert_eq!(world.kind(&at(NEW).join("projects")), None, "no new place");
+    // The old state goes on working.
+    assert_eq!(world.texts(&world.older("/tree-b"), &twin_a), ["B"]);
+    block_on(held.close()).unwrap();
+}
+
+#[test]
+fn test_a_list_in_use_stops_the_move_whole_and_the_run_after_moves_all_with_no_stores_differing() {
     let world = World::new();
     let (busy, held) = world.add_held(&world.older("/tree-a"), "In use");
     let free = world.add(&world.older("/tree-b"), "Free");
     let current = world.current("/tree-a");
 
-    let preview = current.migrate_home(None, true).unwrap();
+    let first = current.migrate_home(None, false).unwrap();
+    assert_eq!(obstacles(&first), ["task-store-sqlite-held"]);
     assert_eq!(
-        refusal_code(outcome(&preview, &busy)),
-        "task-store-sqlite-held"
-    );
-    assert_eq!(outcome(&preview, &free), &Outcome::WouldMove);
-
-    let report = current.migrate_home(None, false).unwrap();
-    assert_eq!(
-        refusal_code(outcome(&report, &busy)),
-        "task-store-sqlite-held"
-    );
-    assert_eq!(outcome(&report, &free), &Outcome::Moved);
-    assert_eq!(
-        world.kind(&old_dir(&busy).join("state.db")),
+        world.kind(&old_dir(&free).join("state.db")),
         Some(Kind::File),
-        "the list in use is where it was"
+        "the free one too"
     );
+
+    // A taskloom of today, started between, is refused, and starts nothing.
+    let mut tasks = current.tasks();
+    let refused = block_on(tasks.add(NewTask {
+        text: "Into an empty list".to_string(),
+        ..NewTask::default()
+    }))
+    .expect_err("refused");
     assert!(
-        world.kind(&new_dir(&busy).join("state.db")).is_none(),
-        "and has no copy"
+        format!("{refused:?}").contains("project-registry-not-moved"),
+        "{refused:?}"
     );
-    assert_eq!(world.texts(&current, &free), ["Free"]);
+    block_on(tasks.close()).unwrap();
+    assert_eq!(
+        world.kind(&at(NEW)),
+        None,
+        "nothing was made in the new place"
+    );
 
     block_on(held.close()).unwrap();
-    let again = current.migrate_home(None, false).unwrap();
-    assert_eq!(outcome(&again, &busy), &Outcome::Moved, "moved once free");
-    assert_eq!(outcome(&again, &free), &Outcome::AlreadyMoved);
+    let second = current.migrate_home(None, false).unwrap();
+    assert_eq!(second.obstacles, []);
+    assert_eq!(outcome(&second, &busy), &Outcome::Moved);
+    assert_eq!(outcome(&second, &free), &Outcome::Moved);
     assert_eq!(world.texts(&current, &busy), ["In use"]);
+    assert_eq!(world.texts(&current, &free), ["Free"]);
 }
 
 #[test]
-fn test_a_path_under_two_ids_is_named_and_decided_for_neither_while_their_lists_move() {
-    let world = World::new();
-    let a = world.add(&world.older("/tree-a"), "A");
-    // The same path registered for a second project of the older registry.
-    let registry = at(OLD).join("projects/index.yaml");
-    let text = world.read(&registry);
-    let twin = "twin-of-a-project";
-    let doubled = format!(
-        "{text}  - project_id: {twin}\n    path: /tree-a\n    created_at: 2026-01-01T00:00:00Z\n"
-    );
-    world.write(&registry, doubled.as_bytes());
-    world.write(&old_dir(twin).join("state.db.pre-embedded"), b"x");
-
-    let report = world.current("/tree-a").migrate_home(None, false).unwrap();
-
-    assert_eq!(report.conflicts.len(), 1);
-    assert_eq!(report.conflicts[0].path, "/tree-a");
-    let mut ids = vec![a.clone(), twin.to_string()];
-    ids.sort();
-    assert_eq!(report.conflicts[0].ids, ids);
-    assert_eq!(report.entries, 0, "neither entry is registered");
-    assert_eq!(
-        outcome(&report, &a),
-        &Outcome::Moved,
-        "the list moves all the same"
-    );
-}
-
-#[test]
-fn test_a_second_run_changes_nothing_and_says_so() {
+fn test_a_link_for_a_list_or_a_project_or_the_new_place_is_an_obstacle_never_skipped() {
     let world = World::new();
     let id = world.add(&world.older("/tree-a"), "Ship it");
     let current = world.current("/tree-a");
-    current.migrate_home(None, false).unwrap();
-    let before = world.snapshot(&at("/home/u"));
-
-    let again = current.migrate_home(None, false).unwrap();
-
-    assert_eq!(outcome(&again, &id), &Outcome::AlreadyMoved);
-    assert_eq!((again.entries, again.aliases), (0, 0));
-    let after = world.snapshot(&at("/home/u"));
-    let changed: Vec<_> = after
-        .iter()
-        .filter(|(name, bytes)| before.get(*name) != Some(bytes))
-        .map(|(name, _)| name.clone())
-        .collect();
-    // Only the locks' records may differ: the files of a lock held and let go.
-    assert!(
-        changed
-            .iter()
-            .all(|n| n.ends_with(".lock") || n.ends_with(".holder")),
-        "{changed:?}"
+    // The project directory is a link.
+    world
+        .owner
+        .rename(&old_dir(&id), &at("/real-project"))
+        .unwrap();
+    world
+        .owner
+        .symlink_dir(&at("/real-project"), &old_dir(&id))
+        .unwrap();
+    assert_eq!(
+        obstacles(&current.migrate_home(None, false).unwrap()),
+        ["tasks-lib-migrate-link"]
     );
-    assert_eq!(world.texts(&current, &id), ["Ship it"]);
+    world.owner.remove_file(&old_dir(&id)).unwrap();
+    world
+        .owner
+        .rename(&at("/real-project"), &old_dir(&id))
+        .unwrap();
+    // The new place is a link to the old.
+    world.owner.create_dir_all(&at(NEW), Mode::DIR).unwrap();
+    world
+        .owner
+        .symlink_dir(&at(OLD).join("projects"), &at(NEW).join("projects"))
+        .unwrap();
+    assert_eq!(
+        obstacles(&current.migrate_home(None, false).unwrap()),
+        ["tasks-lib-migrate-new-place-exists"],
+        "something already in the new place"
+    );
+    assert_eq!(world.kind(&old_dir(&id).join("state.db")), Some(Kind::File));
+}
+
+#[test]
+fn test_an_older_registry_this_build_cannot_read_is_an_obstacle_and_nothing_moves() {
+    let world = World::new();
+    let id = world.add(&world.older("/tree-a"), "Ship it");
+    world.write(
+        &at(OLD).join("projects/index.yaml"),
+        b"schema_version: 99\nprojects: []\n",
+    );
+    let before = files(&world, &at("/home/u"));
+    let report = world.current("/tree-a").migrate_home(None, false).unwrap();
+    assert_eq!(obstacles(&report), ["tidemark-files-migrate"]);
+    assert_eq!(files(&world, &at("/home/u")), before);
+    assert_eq!(world.kind(&old_dir(&id).join("state.db")), Some(Kind::File));
 }
 
 // ------------------------------------------------------------ cut short
 //
-// After each step of one list's move the run may end. What each step leaves
-// is made by taking a finished run apart back to it; the next run finishes
-// it, the list once in the new directory and once in the registry.
+// After each step the run may be killed. What each step leaves is made by
+// taking a finished run apart back to it. The next run takes as the source of
+// a list its `state.db` where that is still a file, else the file set aside,
+// builds the prepared directory afresh and goes on: only the new place is
+// ever valid, so no list can differ between two valid places.
 
-/// A finished move of one list, its project id, and the world.
 fn finished() -> (World, String, Taskloom) {
     let world = World::new();
     let id = world.add(&world.older("/tree-a"), "Ship it");
-    world.add(&world.older("/tree-b"), "Other");
+    let other = world.add(&world.older("/tree-b"), "Other");
     let current = world.current("/tree-a");
     current.migrate_home(None, false).unwrap();
+    let _ = other;
     (world, id, current)
 }
 
-/// The run again: the list is whole, once, and the old place is a note.
-fn finished_again(world: &World, id: &str, current: &Taskloom) {
-    let report = current.migrate_home(None, false).unwrap();
-    assert!(
-        !report
-            .projects
-            .iter()
-            .any(|p| matches!(p.outcome, Outcome::Refused(_))),
-        "{report:?}"
-    );
-    assert_eq!(world.texts(current, id), ["Ship it"], "lost or doubled");
-    assert_eq!(world.kind(&old_dir(id).join("state.db")), Some(Kind::Dir));
-    assert!(world
-        .read(&old_dir(id).join("state.db/README.txt"))
-        .contains("moved"));
-    let moved: Vec<String> = world
-        .names(&old_dir(id))
-        .into_iter()
-        .filter(|n| n.starts_with("state.db.moved-"))
-        .collect();
-    assert_eq!(moved.len(), 1, "one file set aside: {moved:?}");
-    let loose: Vec<String> = world
-        .names(&old_dir(id))
-        .into_iter()
-        .filter(|n| n == "state.db-wal" || n == "state.db-shm")
-        .collect();
-    assert!(
-        loose.is_empty(),
-        "no log or shared memory left behind: {loose:?}"
-    );
-    let registry = world.read(&at(NEW).join("projects/index.yaml"));
-    assert_eq!(registry.matches(&format!("project_id: {id}")).count(), 1);
-    assert_eq!(
-        world
-            .names(&new_dir(id))
-            .iter()
-            .filter(|n| n.as_str() == "state.db")
-            .count(),
-        1
-    );
-    assert!(
-        !world
-            .names(&new_dir(id))
-            .iter()
-            .any(|n| n.contains("moving") || n.contains("copying")),
-        "{:?}",
-        world.names(&new_dir(id))
-    );
+fn prepared() -> PathBuf {
+    at(NEW).join(".projects.preparing")
 }
 
-/// Undo the old place's tombstone: its directory away, the file back.
-fn untombstone(world: &World, id: &str) {
+/// The one rename undone: the new place is the prepared directory again.
+fn undo_the_rename(world: &World) {
+    world.rename(&at(NEW).join("projects"), &prepared());
+}
+
+/// A list put back as it was before it was set aside.
+fn unaside(world: &World, id: &str) {
     let moved = old_dir(id).join(moved_name(world, id));
     world
         .owner
@@ -480,76 +569,122 @@ fn untombstone(world: &World, id: &str) {
     world.rename(&moved, &old_dir(id).join("state.db"));
 }
 
-#[test]
-fn test_cut_short_while_copying_a_stale_partial_copy_is_replaced() {
-    let (world, id, current) = finished();
-    untombstone(&world, &id);
-    world
-        .owner
-        .remove_file(&new_dir(&id).join("state.db"))
-        .unwrap();
-    world.write(&new_dir(&id).join("state.db.moving"), b"half a cop");
-    finished_again(&world, &id, &current);
+/// Run again: whole, once, in the new place only.
+fn finished_again(world: &World, id: &str, current: &Taskloom) {
+    let report = current.migrate_home(None, false).unwrap();
+    assert_eq!(report.obstacles, [], "{report:?}");
+    assert_eq!(world.kind(&at(NEW).join("projects")), Some(Kind::Dir));
+    assert_eq!(world.kind(&prepared()), None);
+    assert_eq!(world.texts(current, id), ["Ship it"], "lost or doubled");
+    {
+        assert_eq!(world.kind(&old_dir(id).join("state.db")), Some(Kind::Dir));
+        let aside: Vec<String> = world
+            .names(&old_dir(id))
+            .into_iter()
+            .filter(|n| n.starts_with("state.db.moved-"))
+            .collect();
+        assert_eq!(aside.len(), 1, "one file set aside: {aside:?}");
+        let loose: Vec<String> = world
+            .names(&old_dir(id))
+            .into_iter()
+            .filter(|n| n == "state.db-wal" || n == "state.db-shm")
+            .collect();
+        assert!(loose.is_empty(), "{loose:?}");
+    }
+    let registry = world.read(&at(NEW).join("projects/index.yaml"));
+    assert_eq!(registry.matches(&format!("project_id: {id}")).count(), 1);
 }
 
 #[test]
-fn test_cut_short_after_the_copy_was_made_whole_but_before_it_was_put_in_place() {
+fn test_cut_short_while_preparing_a_partial_directory_and_a_stale_creating_file_are_started_afresh()
+{
     let (world, id, current) = finished();
-    untombstone(&world, &id);
-    world.rename(
-        &new_dir(&id).join("state.db"),
-        &new_dir(&id).join("state.db.moving"),
+    undo_the_rename(&world);
+    unaside(&world, &id);
+    // What a kill leaves: half a copy, and the registry's file being created.
+    world.write(&prepared().join(&id).join("state.db"), b"half a cop");
+    world.write(
+        &prepared().join(".index.yaml.creating"),
+        b"schema_version: 2\npro",
     );
     finished_again(&world, &id, &current);
 }
 
 #[test]
-fn test_cut_short_after_the_copy_was_put_in_place_but_before_the_old_was_set_aside() {
+fn test_cut_short_after_some_lists_were_set_aside_the_run_after_takes_each_from_where_it_is() {
     let (world, id, current) = finished();
-    untombstone(&world, &id);
-    let report = current.migrate_home(None, false).unwrap();
-    assert_eq!(outcome(&report, &id), &Outcome::Tombstoned);
+    undo_the_rename(&world);
+    // The other list, put back: it is still a file, set aside by no one.
+    let other = world
+        .names(&at(OLD).join("projects"))
+        .into_iter()
+        .find(|n| *n != id && world.kind(&old_dir(n).join("state.db")).is_some())
+        .unwrap();
+    unaside(&world, &other);
     finished_again(&world, &id, &current);
+    assert_eq!(
+        world.kind(&old_dir(&other).join("state.db")),
+        Some(Kind::Dir)
+    );
 }
 
 #[test]
-fn test_cut_short_after_the_old_file_was_set_aside_but_before_its_directory_was_made() {
+fn test_an_old_taskloom_that_writes_to_a_list_not_yet_set_aside_is_in_the_list_that_moves() {
     let (world, id, current) = finished();
+    undo_the_rename(&world);
+    unaside(&world, &id);
+    // The killed run had copied it; an old taskloom adds a task before the
+    // next run. Only the new place is valid, and it is made from the file as
+    // it is now.
+    world.add(&world.older("/tree-a"), "Added by an old build");
+    let report = current.migrate_home(None, false).unwrap();
+    assert_eq!(report.obstacles, []);
+    assert_eq!(
+        world.texts(&current, &id),
+        ["Added by an old build", "Ship it"]
+    );
+}
+
+#[test]
+fn test_cut_short_after_the_file_was_set_aside_before_its_note_the_aside_is_the_source() {
+    let (world, id, current) = finished();
+    undo_the_rename(&world);
     world
         .owner
         .remove_dir_all(&old_dir(&id).join("state.db"))
         .unwrap();
-    // Its log and shared memory were not yet set aside either.
     world.write(&old_dir(&id).join("state.db-wal"), b"");
     world.write(&old_dir(&id).join("state.db-shm"), b"");
-    let report = current.migrate_home(None, false).unwrap();
-    assert_eq!(outcome(&report, &id), &Outcome::Completed);
     finished_again(&world, &id, &current);
 }
 
 #[test]
-fn test_cut_short_after_the_directory_was_made_but_before_its_note_was_written() {
+fn test_cut_short_before_the_one_rename_the_prepared_directory_is_rebuilt_and_put_in_place() {
     let (world, id, current) = finished();
-    world
-        .owner
-        .remove_file(&old_dir(&id).join("state.db/README.txt"))
-        .unwrap();
-    let report = current.migrate_home(None, false).unwrap();
-    assert_eq!(outcome(&report, &id), &Outcome::Completed);
+    undo_the_rename(&world);
     finished_again(&world, &id, &current);
 }
 
 #[test]
-fn test_cut_short_before_the_registry_was_written_the_run_after_registers() {
+fn test_an_old_taskloom_that_started_an_empty_list_in_the_gap_is_named_and_nothing_is_decided() {
     let (world, id, current) = finished();
+    undo_the_rename(&world);
     world
         .owner
-        .remove_file(&at(NEW).join("projects/index.yaml"))
+        .remove_dir_all(&old_dir(&id).join("state.db"))
         .unwrap();
+    // The gap of a kill between the file's setting aside and its note: an old
+    // build opened `state.db` and made a list of its own.
+    world.add(&world.older("/tree-a"), "In the gap");
+    let before = files(&world, &at("/home/u"));
     let report = current.migrate_home(None, false).unwrap();
-    assert_eq!(report.entries, 2, "both projects");
-    assert_eq!(outcome(&report, &id), &Outcome::AlreadyMoved);
-    finished_again(&world, &id, &current);
+    assert_eq!(obstacles(&report), ["tasks-lib-migrate-both-lists"]);
+    assert_eq!(
+        files(&world, &at("/home/u")),
+        before,
+        "nothing decided or changed"
+    );
+    assert_eq!(world.kind(&at(NEW).join("projects")), None);
 }
 
 // ------------------------------------------------------------ what is beside
@@ -587,33 +722,6 @@ fn test_what_sits_beside_a_list_that_is_taskloom_s_goes_over_by_copy_and_stays()
             "{stays}: {new_names:?}"
         );
     }
-    // A second run copies nothing again and leaves what is there.
-    world.write(&new_dir(&id).join("state.db.export.jsonl"), b"newer");
-    let again = world.current("/tree-a").migrate_home(None, false).unwrap();
-    assert_eq!(again.projects[0].copied, 0);
-    assert_eq!(
-        world.read(&new_dir(&id).join("state.db.export.jsonl")),
-        "newer"
-    );
-}
-
-#[test]
-fn test_cut_short_while_copying_a_file_beside_the_list_a_stale_partial_one_is_replaced() {
-    let world = World::new();
-    let id = world.add(&world.older("/tree-a"), "Ship it");
-    let name = "state.db.pre-6-20261128T210417.576Z";
-    world.write(&old_dir(&id).join(name), b"the whole backup");
-    let current = world.current("/tree-a");
-    current.migrate_home(None, false).unwrap();
-    world.owner.remove_file(&new_dir(&id).join(name)).unwrap();
-    world.write(&new_dir(&id).join(format!("{name}.copying")), b"the who");
-    let report = current.migrate_home(None, false).unwrap();
-    assert_eq!(report.projects[0].copied, 1);
-    assert_eq!(world.read(&new_dir(&id).join(name)), "the whole backup");
-    assert!(!world
-        .names(&new_dir(&id))
-        .iter()
-        .any(|n| n.ends_with(".copying")));
 }
 
 // ------------------------------------------------------------ not ours
@@ -626,8 +734,6 @@ fn test_ctxlooms_own_directories_are_never_touched_listed_or_made_over() {
     world.write(&ctxloom("sessions/s1/home/note"), b"a session");
     world.write(&ctxloom("locks/s1.lock"), b"");
     world.write(&ctxloom("worktrees/s1/x"), b"a checkout");
-    // A project ctxloom keeps and taskloom has no list for, and what sits in
-    // the older directory itself.
     world.write(&old_dir("only-ctxloom").join("sessions/s/home"), b"s");
     world.write(&at(OLD).join("keys/k"), b"key");
     world.write(&at(OLD).join("seal.key"), b"seal");
@@ -654,6 +760,7 @@ fn test_ctxlooms_own_directories_are_never_touched_listed_or_made_over() {
 
     let report = world.current("/tree-a").migrate_home(None, false).unwrap();
 
+    assert_eq!(report.obstacles, []);
     assert_eq!(theirs(&world), before, "not one byte, file or directory");
     assert_eq!(
         report.projects.len(),
@@ -664,11 +771,7 @@ fn test_ctxlooms_own_directories_are_never_touched_listed_or_made_over() {
         .names(&new_dir(&id))
         .iter()
         .any(|n| ours.contains(&n.as_str())));
-    assert_eq!(
-        world.kind(&new_dir("only-ctxloom")),
-        None,
-        "no directory made for it"
-    );
+    assert_eq!(world.kind(&new_dir("only-ctxloom")), None);
 }
 
 // ------------------------------------------------------------ the old place
@@ -679,12 +782,10 @@ fn test_with_taskloom_home_still_at_the_older_place_the_move_refuses_naming_it()
     let id = world.add(&world.older("/tree-a"), "Ship it");
     let before = world.snapshot(&at("/home/u"));
     let at_old = world.older("/tree-a");
-
     let refused = at_old.migrate_home(None, false).unwrap_err();
-
     assert_eq!(refused.code(), "tasks-lib-migrate-same-place");
     assert!(refused.to_string().contains(OLD), "{refused}");
-    assert_eq!(world.snapshot(&at("/home/u")), before, "nothing changed");
+    assert_eq!(world.snapshot(&at("/home/u")), before);
     assert_eq!(world.texts(&at_old, &id), ["Ship it"]);
 }
 
@@ -692,7 +793,6 @@ fn test_with_taskloom_home_still_at_the_older_place_the_move_refuses_naming_it()
 fn test_an_option_names_the_older_directory_when_it_is_another() {
     let world = World::new();
     let id = world.add(&world.older("/tree-a"), "Ship it");
-    // The older place is somewhere else: copy the directory there.
     world.rename(&at(OLD), &at("/elsewhere-old"));
     let current = world.current("/tree-a");
     let report = current.migrate_home(None, false).unwrap();
@@ -708,36 +808,20 @@ fn test_an_option_names_the_older_directory_when_it_is_another() {
 }
 
 #[test]
-fn test_with_no_older_directory_there_is_nothing_to_move_and_nothing_is_made() {
+fn test_a_source_named_that_is_not_there_is_an_error_and_the_default_not_there_is_nothing() {
     let world = World::new();
-    let report = world.current("/tree-a").migrate_home(None, false).unwrap();
-    assert_eq!(report, HomeMigration::default());
-    assert_eq!(world.kind(&at(NEW)), None);
-}
-
-#[test]
-fn test_an_older_registry_this_build_cannot_read_stops_the_run_before_any_list_moves() {
-    let world = World::new();
-    let id = world.add(&world.older("/tree-a"), "Ship it");
-    world.write(
-        &at(OLD).join("projects/index.yaml"),
-        b"schema_version: 99\nprojects: []\n",
+    let current = world.current("/tree-a");
+    let none = current.migrate_home(None, false).unwrap();
+    assert_eq!(
+        none,
+        HomeMigration::default(),
+        "the default: nothing to move"
     );
-    let before = world.snapshot(&at("/home/u"));
-    let refused = world
-        .current("/tree-a")
-        .migrate_home(None, false)
-        .unwrap_err();
-    assert_eq!(refused.code(), "tidemark-files-migrate");
-    let after = world.snapshot(&at("/home/u"));
-    let files = |all: &BTreeMap<String, Option<Vec<u8>>>| {
-        all.iter()
-            .filter(|(k, v)| v.is_some() && !k.ends_with(".lock"))
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(files(&after), files(&before), "no file made or changed");
-    assert_eq!(world.kind(&old_dir(&id).join("state.db")), Some(Kind::File));
+    for named in [at("/not/there"), at("/home/u")] {
+        let refused = current.migrate_home(Some(&named), false).unwrap_err();
+        assert_eq!(refused.code(), "tasks-lib-migrate-no-source", "{named:?}");
+    }
+    assert_eq!(world.kind(&at(NEW)), None);
 }
 
 // ------------------------------------------------------------ their format
@@ -756,7 +840,7 @@ fn test_lists_of_an_older_format_or_behind_in_their_migrations_are_copied_as_the
         assert_eq!(
             world.owner.read(&new_dir(id).join("state.db")).unwrap(),
             bytes,
-            "{name}: byte for byte"
+            "{name}"
         );
         let moved = old_dir(id).join(moved_name(&world, id));
         assert_eq!(
@@ -778,89 +862,6 @@ fn test_lists_of_an_older_format_or_behind_in_their_migrations_are_copied_as_the
 }
 
 #[test]
-fn test_two_different_lists_for_one_project_are_named_and_neither_is_changed() {
-    let world = World::new();
-    let id = world.add(&world.older("/tree-a"), "Old one");
-    let current = world.current("/tree-a");
-    // Another list at the new place, as if a taskloom of today had started one.
-    world.write(&new_dir(&id).join("state.db"), BEHIND);
-    let new_before = world.owner.read(&new_dir(&id).join("state.db")).unwrap();
-
-    let report = current.migrate_home(None, false).unwrap();
-
-    assert_eq!(
-        refusal_code(outcome(&report, &id)),
-        "tasks-lib-migrate-stores-differ"
-    );
-    assert_eq!(world.kind(&old_dir(&id).join("state.db")), Some(Kind::File));
-    assert_eq!(
-        world.owner.read(&new_dir(&id).join("state.db")).unwrap(),
-        new_before
-    );
-    assert!(!world
-        .names(&new_dir(&id))
-        .iter()
-        .any(|n| n.contains("moving")));
-}
-
-// ------------------------------------------------------------ not before the move
-
-#[test]
-fn test_a_list_refused_for_use_and_moved_the_next_run_never_meets_stores_differ() {
-    let world = World::new();
-    let (busy, held) = world.add_held(&world.older("/tree-a"), "In use");
-    world.add(&world.older("/tree-b"), "Free");
-    let current = world.current("/tree-a");
-
-    let first = current.migrate_home(None, false).unwrap();
-    assert_eq!(
-        refusal_code(outcome(&first, &busy)),
-        "task-store-sqlite-held"
-    );
-
-    // A taskloom of today, started before the second run, in the busy
-    // project's tree: its list is still unmoved, so it is refused, and
-    // starts no list in the new place.
-    let mut tasks = current.tasks();
-    let refused = block_on(tasks.add(NewTask {
-        text: "Into an empty list".to_string(),
-        ..NewTask::default()
-    }))
-    .expect_err("refused");
-    assert!(
-        format!("{refused:?}").contains("project-registry-list-not-moved"),
-        "{refused:?}"
-    );
-    block_on(tasks.close()).unwrap();
-    assert_eq!(
-        world.kind(&new_dir(&busy).join("state.db")),
-        None,
-        "no list there"
-    );
-
-    block_on(held.close()).unwrap();
-    let second = current.migrate_home(None, false).unwrap();
-    assert_eq!(outcome(&second, &busy), &Outcome::Moved, "{second:?}");
-    assert_eq!(world.texts(&current, &busy), ["In use"]);
-}
-
-#[test]
-fn test_a_registry_with_nothing_in_it_still_leaves_one_in_the_new_place() {
-    let world = World::new();
-    world.write(
-        &at(OLD).join("projects/index.yaml"),
-        b"schema_version: 2\nprojects: []\n",
-    );
-    world.current("/tree-a").migrate_home(None, false).unwrap();
-    assert_eq!(
-        world.kind(&at(NEW).join("projects/index.yaml")),
-        Some(Kind::File)
-    );
-}
-
-// ------------------------------------------------------------ what was checked
-
-#[test]
 fn test_the_report_says_how_each_list_was_checked_so_no_more_is_believed_than_was_done() {
     let world = World::new();
     let current_format = world.add(&world.older("/tree-a"), "Ship it");
@@ -872,9 +873,5 @@ fn test_the_report_says_how_each_list_was_checked_so_no_more_is_believed_than_wa
         checked(&current_format),
         Some(Check::BytesIntegrityAndExport)
     );
-    assert_eq!(
-        checked(behind),
-        Some(Check::BytesAndIntegrity),
-        "its ledger is not this build's: it cannot be exported, so not compared so"
-    );
+    assert_eq!(checked(behind), Some(Check::BytesAndIntegrity));
 }

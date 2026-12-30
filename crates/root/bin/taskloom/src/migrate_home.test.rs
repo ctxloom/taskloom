@@ -298,3 +298,69 @@ fn test_the_text_form_says_a_line_for_each_project() {
         moved.stdout
     );
 }
+
+#[test]
+fn test_a_source_named_that_is_not_there_is_declined_and_the_default_not_there_is_nothing_to_move()
+{
+    let env = Env::new("migrate-nosource-harp");
+    let default = env.run(&["manage", "migrate", "home"]);
+    assert!(default.ok, "{}", default.said());
+    assert_eq!(outcomes(&default.json()), []);
+    let named = env.run(&["manage", "migrate", "home", "--from", "/no/such/place"]);
+    assert_eq!(named.code, 48, "{}", named.said());
+    assert!(named.said().contains("/no/such/place"), "{}", named.said());
+}
+
+#[test]
+fn test_every_obstacle_is_in_the_answer_together_nothing_is_changed_and_the_exit_is_declined() {
+    let env = Env::new("migrate-obstacles-harp");
+    older_project(&env, "Ship it");
+    // Two obstacles at once: a name that is no name holding a list, and a
+    // link where a project directory is.
+    let projects = env.home.path().join(".ctxloom/projects");
+    disk::create_dir_all(projects.join("not a name")).unwrap();
+    disk::write(projects.join("not a name/state.db"), b"x").unwrap();
+    let before = disk::read_dir(&projects).unwrap();
+
+    let ran = env.run(&["manage", "migrate", "home"]);
+
+    assert_eq!(ran.code, 48, "{}", ran.said());
+    let value = ran.json();
+    let codes: Vec<&str> = value["obstacles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["code"].as_str().unwrap())
+        .collect();
+    assert_eq!(codes, ["tasks-lib-migrate-bad-name"]);
+    assert_eq!(outcomes(&value)[0].1, "waiting");
+    assert!(
+        !disk::exists(env.home.path().join(".taskloom")),
+        "nothing changed"
+    );
+    assert_eq!(disk::read_dir(&projects).unwrap(), before);
+}
+
+#[test]
+fn test_the_answer_says_what_a_move_cannot_promise() {
+    let env = Env::new("migrate-caveats-harp");
+    older_project(&env, "Ship it");
+    let ran = env.run(&["manage", "migrate", "home", "--format", "text"]);
+    assert!(ran.ok, "{}", ran.stderr);
+    assert!(
+        ran.stdout
+            .contains("[checked: bytes, integrity and export]"),
+        "{}",
+        ran.stdout
+    );
+    assert!(
+        ran.stdout.contains("ignores a list's lock"),
+        "{}",
+        ran.stdout
+    );
+    assert!(
+        ran.stdout.contains("could not be compared") || ran.stdout.contains("cannot export"),
+        "{}",
+        ran.stdout
+    );
+}

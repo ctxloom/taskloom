@@ -3,45 +3,54 @@
 //! into taskloom's own (`~/.taskloom`): what `taskloom manage migrate home`
 //! does, and the only thing that does it: no command runs it by itself.
 //!
-//! Each project's list (`<projects>/<id>/state.db`) is moved in steps, each
-//! of which leaves a state the next run finishes:
+//! **All or nothing**, and only one place is ever valid: `~/.taskloom/projects`
+//! (the new place) is made by one rename, last; until it is there the
+//! registry crate's guard refuses every command that would start a list or
+//! name a project (`project-registry-not-moved`).
 //!
-//! 1. its lock (`state.db.lock`) is taken exclusively, and held to the end:
-//!    a list in use is refused and named, the others go on;
-//! 2. it is copied whole as committed to `state.db.moving` in the new
-//!    directory, never opened through the library, so a list of an older
-//!    format or behind in its migrations is copied as it is and never
-//!    migrated or backed up on the old side ([`SqliteStores::copy_store`]);
-//! 3. the copy is checked: read back equal, SQLite's own integrity check,
-//!    and, where this build can export the list, its export equal to the
-//!    old list's;
-//! 4. the copy is renamed to `state.db`, never over anything;
-//! 5. the old file and its log and shared memory are renamed to
-//!    `state.db.moved-<UTC time>` (and likewise), and a DIRECTORY with a
-//!    note naming the new place is left at the old `state.db`, so an older
-//!    taskloom, or one whose TASKLOOM_HOME is still at the old place, fails
-//!    with an error (`task-store-sqlite-moved`) instead of starting an empty
-//!    list.
+//! 1. **Look at everything.** The older registry's lock is taken, and the
+//!    lock of every list (`state.db.lock`, exclusively), and all are held to
+//!    the end. Every obstacle is found and named, all together, and if there
+//!    is one nothing is changed: a list in use, one that is a link, a project
+//!    directory that is a link, has a name that is no name or cannot be read,
+//!    a directory registered for two projects, a registry this build cannot
+//!    read, something already in the new place, a list and a list set aside
+//!    both. (Enough room is not asked up front: the file system seam has no
+//!    way; a full disk fails step 2, before any old list is touched.)
+//! 2. **Prepare.** Beside the new place, in `~/.taskloom/.projects.preparing`
+//!    (the same file system), every list is copied whole as committed
+//!    ([`SqliteStores::copy_store`]: never opened through the library, so an
+//!    older format, or a ledger behind this build's, is copied as it is and
+//!    never migrated or backed up on the old side) and checked: read back
+//!    equal, SQLite's own integrity check, and the export of old and copy
+//!    equal where this build can export the old list. The side files that are
+//!    taskloom's (`state.db.pre-*`, the export and digest of a crossing) are
+//!    copied, and the registry with its old names is written, all new. A
+//!    prepared directory a killed run left is removed and made afresh, whole:
+//!    it holds nothing that is not made again from the old files.
+//! 3. **Set aside.** Each old list is renamed `state.db.moved-<UTC time>`
+//!    (and its log and shared memory), and a DIRECTORY `state.db` with a note
+//!    naming the new place is put there (made whole beforehand, renamed into
+//!    place), so an older taskloom, or a session of one, fails with an error
+//!    instead of starting an empty list.
+//! 4. **One rename** makes the prepared directory the new place.
 //!
-//! What sits beside a list that is taskloom's (`state.db.pre-*`, the
-//! export and digest of a crossing) is copied over too, never moved and
-//! never replacing what is there: the new directory is all a container is
-//! given of a project, and the copies are the list's. The lock, its holder's
-//! record and a list's own log and shared memory are not. Nothing is
-//! deleted. ctxloom's directories (`sessions`, `locks`, `worktrees`, and
-//! `keys` and `seal.key` of the older directory) are neither entered nor
-//! listed: only the names of a project's directory are read, for the
-//! files above.
+//! A run after a kill takes as the source of each list its `state.db` where
+//! that is a file, else the file set aside, and goes on from the top. How
+//! each case between a kill and the next run ends:
+//! - the prepared directory is partial or stale: removed and rebuilt;
+//! - an old taskloom wrote to a list not yet set aside: the next run copies
+//!   the file as it is then, so the write is in the new list;
+//! - an old taskloom opened `state.db` in the gap between the file's setting
+//!   aside and its note (a kill exactly there) and made a list of its own:
+//!   the project has a list and a list set aside, which is named, nothing
+//!   decided, nothing changed (the two are never merged);
+//! - a connection that ignores the lock (a build before the lock) can write
+//!   into a list while it is copied, and into `state.db.moved-*` after: such
+//!   a write after the copy is in the file set aside and not in the new list.
 //!
-//! The older registry goes over last, under both registries' locks: its
-//! entries (times kept) and old names are merged into the new one. A path
-//! registered under two ids, in the registries together, is named and not
-//! decided: none of its entries goes over. An entry of a project whose list
-//! was refused does not go over either.
-//!
-//! A run cut short after any step is finished by the next: every step is
-//! judged by the files it left. A list at both places that differs is
-//! refused and named, neither changed.
+//! Nothing old is deleted; ctxloom's own directories are neither entered nor
+//! listed, and a finished move run again looks at no note directory.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -51,7 +60,7 @@ use coded_diagnostic::Report;
 use file_system::{Fs, Kind, Open, Perms};
 use os::Mode;
 use ports::StoreExport;
-use project_registry::files::{self, Entry, Index};
+use project_registry::files::{self, Index};
 use project_registry::LOCK_WAIT;
 use task_store_sqlite::SqliteStores;
 use task_store_sqlite::{held_by, ExclusiveLock, StoreOpenError, MOVED_NOTE};
@@ -62,15 +71,18 @@ use crate::{Taskloom, DESCRIPTOR_SETS};
 /// What a list is called in its project's directory.
 const STORE: &str = "state.db";
 
-/// The copy of a list, until it is put in place.
-const MOVING: &str = "state.db.moving";
-
-/// What a file being copied beside a list is called until it is whole.
-const COPYING: &str = ".copying";
-
 /// What a list's old file is called when it is set aside: this, then the UTC
 /// time.
 const MOVED: &str = "state.db.moved-";
+
+/// The note directory, whole, until it is renamed to `state.db`.
+const NOTE: &str = ".state.db.note";
+
+/// What a file being copied is called until it is whole.
+const COPYING: &str = ".copying";
+
+/// The new place, made beside where it goes.
+const PREPARING: &str = ".projects.preparing";
 
 /// The directory only its owner may enter.
 const PRIVATE_DIR: Mode = Mode::from_bits(0o700);
@@ -81,17 +93,22 @@ pub struct HomeMigration {
     /// Every project the older directory holds a list of taskloom's for,
     /// by id.
     pub projects: Vec<ProjectMove>,
-    /// The paths registered under more than one id.
-    pub conflicts: Vec<Conflict>,
-    /// How many registry entries were added to the new registry.
+    /// Everything that stops the move, all together: when there is any,
+    /// nothing was changed.
+    pub obstacles: Vec<Obstacle>,
+    /// How many registry entries were moved.
     pub entries: usize,
-    /// How many old names were added to it.
+    /// How many old names were moved.
     pub aliases: usize,
-    /// The old names left out because the new registry holds them for
-    /// another project (or holds a project of that id).
-    pub refused_aliases: Vec<String>,
     /// Whether nothing was changed because it was only asked what would be.
     pub dry_run: bool,
+}
+
+/// One thing that stops the move, and the project it is of, if one.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Obstacle {
+    pub project: Option<String>,
+    pub cause: Report,
 }
 
 /// One project's list.
@@ -103,8 +120,7 @@ pub struct ProjectMove {
     pub outcome: Outcome,
     /// How the list was checked, where it was copied; none where it was not.
     pub checked: Option<Check>,
-    /// How many files beside the list were copied over (with a preview, how
-    /// many would be).
+    /// How many files beside the list were copied over.
     pub copied: usize,
 }
 
@@ -114,8 +130,9 @@ pub struct ProjectMove {
 pub enum Check {
     /// The copy read back equal, byte for byte, and intact by SQLite's own
     /// check. The list could not be exported by this build (an older
-    /// format, or a ledger behind this build's migrations), so its export
-    /// was not compared.
+    /// format, or a ledger behind this build's migrations, which is every
+    /// list the build before wrote), so the export of old and copy was not
+    /// compared.
     BytesAndIntegrity,
     /// The same, and the export of the old list and of the copy equal.
     BytesIntegrityAndExport,
@@ -124,43 +141,27 @@ pub enum Check {
 /// What happened to a project's list.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Outcome {
-    /// Copied, checked and put in place, the old one set aside.
+    /// Copied, checked, set aside, and in the new place.
     Moved,
     /// A preview: it would be moved.
     WouldMove,
-    /// It was moved before: a directory with a note is at the old path.
+    /// It was moved before: a directory is at the old path.
     AlreadyMoved,
-    /// A move cut short is finished: the old one was set aside already, and
-    /// its directory or note is made now.
-    Completed,
-    /// A preview: a cut-short move would be finished.
-    WouldComplete,
-    /// The new list was there and equal: the old one is set aside.
-    Tombstoned,
-    /// A preview: the old one would be set aside.
-    WouldTombstone,
-    /// Left as it was, and why.
-    Refused(Report),
-}
-
-/// A path registered under more than one id, in the registries together:
-/// which is the project's is not for a move to pick, so none of its entries
-/// goes over (the lists of its ids move all the same).
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Conflict {
-    pub path: String,
-    /// The ids, sorted.
-    pub ids: Vec<String>,
+    /// Not moved, nothing changed, because of an obstacle elsewhere.
+    Waiting,
+    /// Its own obstacle.
+    Blocked(Report),
 }
 
 impl Taskloom {
     /// Move the lists and the registry of the older directory `from` (else
     /// [`Taskloom::older_dir`]) into the data directory, as the module's
     /// documentation says; with `dry_run`, only say what it would do,
-    /// changing nothing and taking no lock. Failing is not being unable to
-    /// move a project (that project is refused in the report): it is having
-    /// no home, the older directory being the data directory, or a registry
-    /// that cannot be read or locked.
+    /// changing nothing and taking no lock. A source named with `from` that
+    /// is not there is an error; the default one is "nothing to move".
+    /// Failing is not being stopped by an obstacle (named in the report,
+    /// nothing changed): it is having no home, the older directory being the
+    /// data directory, or a step that failed.
     pub fn migrate_home(
         &self,
         from: Option<&Path>,
@@ -192,20 +193,26 @@ impl Taskloom {
             }));
         }
         let old = old.join("projects");
-        let nothing = HomeMigration {
-            dry_run,
-            ..HomeMigration::default()
-        };
         if !self.fs.metadata(&old).is_ok_and(|m| m.kind == Kind::Dir) {
-            return Ok(nothing);
+            if from.is_some() {
+                return Err(fail(MigrateError::NoSource {
+                    path: old.display().to_string(),
+                }));
+            }
+            return Ok(HomeMigration {
+                dry_run,
+                ..HomeMigration::default()
+            });
         }
         let mut run = Run {
             fs: Arc::clone(&self.fs),
             stores: SqliteStores::new(Arc::clone(&self.fs)),
             old,
-            new: new.join("projects"),
+            own: new.to_path_buf(),
             dry_run,
             stamp: utc_stamp(),
+            registry_lock: None,
+            locks: Vec::new(),
         };
         run.run()
     }
@@ -231,16 +238,46 @@ fn utc_stamp() -> String {
     )
 }
 
+/// Where a list's source is.
+#[derive(Clone, Debug)]
+enum Source {
+    /// `state.db`, a file: to be set aside.
+    File,
+    /// The file set aside by a run cut short.
+    Aside(PathBuf),
+}
+
+/// A project with a list to move.
+struct List {
+    id: String,
+    dir: PathBuf,
+    source: Source,
+    /// The names in its directory.
+    names: Vec<String>,
+}
+
+impl List {
+    fn store(&self) -> PathBuf {
+        match &self.source {
+            Source::File => self.dir.join(STORE),
+            Source::Aside(path) => path.clone(),
+        }
+    }
+}
+
 /// One move, over the filesystem and the stores.
 struct Run {
     fs: Arc<dyn Fs>,
     stores: SqliteStores,
     /// The older projects directory.
     old: PathBuf,
-    /// taskloom's own.
-    new: PathBuf,
+    /// taskloom's data directory.
+    own: PathBuf,
     dry_run: bool,
     stamp: String,
+    /// Held to the end.
+    registry_lock: Option<files::Locked>,
+    locks: Vec<ExclusiveLock>,
 }
 
 /// A step that failed, as a report.
@@ -251,196 +288,476 @@ fn step(path: &Path, error: &std::io::Error) -> Report {
     })
 }
 
+fn unreadable(path: &Path, error: &std::io::Error) -> Report {
+    Report::of(&MigrateError::Unreadable {
+        path: path.display().to_string(),
+        detail: error.to_string(),
+    })
+}
+
+/// What the look at everything found.
+#[derive(Default)]
+struct Survey {
+    lists: Vec<List>,
+    obstacles: Vec<Obstacle>,
+    registry: Index,
+}
+
 impl Run {
-    fn run(&mut self) -> Result<HomeMigration, Report> {
-        let _locks = self.lock_both_registries()?;
-        let older = files::read(&*self.fs, &self.old).map_err(|e| Report::of(&e))?;
-        let newer = files::read(&*self.fs, &self.new).map_err(|e| Report::of(&e))?;
-        let conflicts = conflicts(&older, &newer);
-        let ids = files::databases(&*self.fs, &self.old).map_err(|e| Report::of(&e))?;
-        let mut projects = Vec::new();
-        for id in ids {
-            if let Some(moved) = self.settle(&id) {
-                projects.push(moved);
-            }
-        }
-        let merged = self.register(&older, &projects, &conflicts)?;
-        Ok(HomeMigration {
-            projects,
-            conflicts,
-            entries: merged.entries,
-            aliases: merged.aliases,
-            refused_aliases: merged.refused_aliases,
-            dry_run: self.dry_run,
-        })
+    fn new_place(&self) -> PathBuf {
+        self.own.join("projects")
     }
 
-    /// Both registries' locks, in path order, so two runs never wait for
-    /// each other in two orders: none for a preview.
-    fn lock_both_registries(&self) -> Result<Vec<files::Locked>, Report> {
-        if self.dry_run {
-            return Ok(Vec::new());
-        }
-        let mut dirs = [&self.old, &self.new];
-        dirs.sort();
-        dirs.into_iter()
-            .map(|dir| files::lock(&*self.fs, dir, LOCK_WAIT).map_err(|e| Report::of(&e)))
-            .collect()
+    fn prepared(&self) -> PathBuf {
+        self.own.join(PREPARING)
     }
 
     fn kind(&self, path: &Path) -> Option<Kind> {
         self.fs.symlink_metadata(path).ok().map(|m| m.kind)
     }
 
-    /// The names in `dir`, and nothing of what is in them.
-    fn names(&self, dir: &Path) -> Vec<String> {
-        self.fs
-            .read_dir(dir)
-            .map(|entries| {
-                entries
-                    .into_iter()
-                    .map(|e| e.name.to_string_lossy().to_string())
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-
-    /// What is done with the project `id`'s list; none where the older
-    /// directory holds none of taskloom's for it (a project of ctxloom's
-    /// alone).
-    fn settle(&mut self, id: &str) -> Option<ProjectMove> {
-        let dir = self.old.join(id);
-        let names = self.names(&dir);
-        let kind = self.kind(&dir.join(STORE));
-        let aside = latest_aside(&names);
-        if kind.is_none() && aside.is_none() {
-            return None;
+    fn run(&mut self) -> Result<HomeMigration, Report> {
+        if self.kind(&self.new_place()).is_some() {
+            return Ok(self.already());
         }
-        let new = self.new.join(id);
-        let mut checked = None;
-        let outcome = match kind {
-            Some(Kind::File) => self.move_list(id, &dir, &new, &mut checked),
-            Some(Kind::Dir) => self.finish_note(&dir, &new, aside.as_deref()),
-            _ => self.finish_aside(&dir, &new, aside.as_deref()),
-        };
-        let copied = match &outcome {
-            Outcome::Refused(_) => 0,
-            _ => self.copy_beside(&dir, &new, &names),
-        };
-        Some(ProjectMove {
-            id: id.to_string(),
-            to: new.join(STORE),
-            outcome,
-            checked,
-            copied,
+        let survey = self.look();
+        if !survey.obstacles.is_empty() {
+            return Ok(self.stopped(survey));
+        }
+        if self.dry_run {
+            let projects = survey
+                .lists
+                .iter()
+                .map(|l| self.project(l, Outcome::WouldMove, None, 0))
+                .collect();
+            return Ok(HomeMigration {
+                projects,
+                dry_run: true,
+                ..HomeMigration::default()
+            });
+        }
+        let (prepared, merged) = self.prepare(&survey)?;
+        self.set_aside(&survey.lists)?;
+        let (new, own) = (self.new_place(), self.own.clone());
+        self.fs
+            .rename_noreplace(&self.prepared(), &new)
+            .and_then(|()| self.fs.sync_dir(&own))
+            .map_err(|e| step(&new, &e))?;
+        Ok(HomeMigration {
+            projects: prepared,
+            entries: merged.entries,
+            aliases: merged.aliases,
+            ..HomeMigration::default()
         })
     }
 
-    /// The list at `dir/state.db`, a file: moved, or, where the new one is
-    /// there and equal, only set aside.
-    fn move_list(
-        &mut self,
-        id: &str,
-        dir: &Path,
-        new: &Path,
-        checked: &mut Option<Check>,
-    ) -> Outcome {
-        match self.try_move(id, dir, new, checked) {
-            Ok(outcome) => outcome,
-            Err(refusal) => Outcome::Refused(refusal),
+    fn project(
+        &self,
+        list: &List,
+        outcome: Outcome,
+        checked: Option<Check>,
+        copied: usize,
+    ) -> ProjectMove {
+        ProjectMove {
+            id: list.id.clone(),
+            to: self.new_place().join(&list.id).join(STORE),
+            outcome,
+            checked,
+            copied,
         }
     }
 
-    fn try_move(
-        &mut self,
-        id: &str,
-        dir: &Path,
-        new: &Path,
-        checked: &mut Option<Check>,
-    ) -> Result<Outcome, Report> {
-        let (store, there) = (dir.join(STORE), new.join(STORE));
-        let new_there = self.kind(&there) == Some(Kind::File);
-        if self.dry_run {
-            if let Some(holder) = held_by(&*self.fs, &store).map_err(|e| Report::of(&e))? {
-                return Err(Report::of(&StoreOpenError::Held {
-                    lock: dir.join("state.db.lock").display().to_string(),
-                    holder: Some(holder),
-                }));
+    /// The report of a run that found obstacles: all of them, and nothing
+    /// changed.
+    fn stopped(&self, survey: Survey) -> HomeMigration {
+        let projects = survey
+            .lists
+            .iter()
+            .map(|list| {
+                let own = survey
+                    .obstacles
+                    .iter()
+                    .find(|o| o.project.as_deref() == Some(&list.id));
+                let outcome = match own {
+                    Some(o) => Outcome::Blocked(o.cause.clone()),
+                    None => Outcome::Waiting,
+                };
+                self.project(list, outcome, None, 0)
+            })
+            .collect();
+        HomeMigration {
+            projects,
+            obstacles: survey.obstacles,
+            dry_run: self.dry_run,
+            ..HomeMigration::default()
+        }
+    }
+
+    /// The new place is there. A finished move run again: every old list is
+    /// a note directory, none is opened. Else lists are still unmoved at the
+    /// old place while the new is valid, which is for a person to look at.
+    fn already(&self) -> HomeMigration {
+        let new = self.new_place();
+        let mut report = HomeMigration {
+            dry_run: self.dry_run,
+            ..HomeMigration::default()
+        };
+        let mut unmoved = false;
+        match self.fs.read_dir(&self.old) {
+            Err(e) => report.obstacles.push(Obstacle {
+                project: None,
+                cause: unreadable(&self.old, &e),
+            }),
+            Ok(entries) => {
+                for entry in entries {
+                    let name = entry.name.to_string_lossy().to_string();
+                    let state = self.old.join(&name).join(STORE);
+                    let kind = if entry.kind == Kind::Dir || entry.kind == Kind::Symlink {
+                        self.kind(&state)
+                    } else {
+                        None
+                    };
+                    let outcome = match kind {
+                        Some(Kind::Dir) => Outcome::AlreadyMoved,
+                        Some(_) => {
+                            unmoved = true;
+                            Outcome::Waiting
+                        }
+                        None => continue,
+                    };
+                    report.projects.push(ProjectMove {
+                        to: new.join(&name).join(STORE),
+                        id: name,
+                        outcome,
+                        checked: None,
+                        copied: 0,
+                    });
+                }
             }
-            return Ok(if new_there {
-                Outcome::WouldTombstone
-            } else {
-                Outcome::WouldMove
+        }
+        if unmoved || self.kind(&new) == Some(Kind::Symlink) {
+            report.obstacles.push(Obstacle {
+                project: None,
+                cause: Report::of(&MigrateError::NewPlaceExists {
+                    path: new.display().to_string(),
+                }),
             });
         }
-        // Held to the end, the tombstone too: a build with the lock cannot
-        // open the list between its copy and its setting aside.
-        let _lock =
-            ExclusiveLock::take(Arc::clone(&self.fs), &store).map_err(|e| Report::of(&e))?;
-        let (moving, how) = self.copy_checked(&store, new)?;
-        *checked = Some(how);
-        if new_there {
-            let same = self.fs.read(&there).map_err(|e| step(&there, &e))?
-                == self.fs.read(&moving).map_err(|e| step(&moving, &e))?;
-            let _ = self.fs.remove_file(&moving);
-            if !same {
-                return Err(Report::of(&MigrateError::StoresDiffer {
-                    id: id.to_string(),
-                    old: store.display().to_string(),
-                    new: there.display().to_string(),
-                }));
-            }
-            self.set_aside(dir, &there)?;
-            return Ok(Outcome::Tombstoned);
-        }
-        self.fs
-            .rename_noreplace(&moving, &there)
-            .and_then(|()| self.fs.sync_dir(new))
-            .map_err(|e| step(&there, &e))?;
-        self.set_aside(dir, &there)?;
-        Ok(Outcome::Moved)
+        report
     }
 
-    /// `store` copied to `<new>/state.db.moving` and checked; its path. A
-    /// copy a killed run left is not trusted: it is replaced.
-    fn copy_checked(&mut self, store: &Path, new: &Path) -> Result<(PathBuf, Check), Report> {
-        self.fs
-            .create_dir_all(new, PRIVATE_DIR)
-            .map_err(|e| step(new, &e))?;
-        let moving = new.join(MOVING);
-        self.remove_copy(&moving);
-        self.stores.copy_store(store, &moving)?;
-        let checked = self.exports_equal(store, &moving);
-        self.remove_log_of(&moving);
-        let checked = match checked {
-            Ok(checked) => checked,
-            Err(refusal) => {
-                self.remove_copy(&moving);
-                return Err(refusal);
+    /// Look at everything, and lock it.
+    fn look(&mut self) -> Survey {
+        let mut survey = Survey::default();
+        let obstacle = |survey: &mut Survey, project: Option<&str>, cause: Report| {
+            survey.obstacles.push(Obstacle {
+                project: project.map(str::to_string),
+                cause,
+            });
+        };
+        if !self.dry_run {
+            match files::lock(&*self.fs, &self.old, LOCK_WAIT) {
+                Ok(lock) => self.registry_lock = Some(lock),
+                Err(e) => obstacle(&mut survey, None, Report::of(&e)),
+            }
+        }
+        match files::read(&*self.fs, &self.old) {
+            Ok(registry) => {
+                for conflict in conflicts(&registry) {
+                    obstacle(
+                        &mut survey,
+                        None,
+                        Report::of(&MigrateError::Conflict {
+                            path: conflict.0,
+                            ids: conflict.1.join(", "),
+                        }),
+                    );
+                }
+                survey.registry = registry;
+            }
+            Err(e) => obstacle(&mut survey, None, Report::of(&e)),
+        }
+        let entries = match self.fs.read_dir(&self.old) {
+            Ok(entries) => entries,
+            Err(e) => {
+                obstacle(&mut survey, None, unreadable(&self.old, &e));
+                Vec::new()
             }
         };
-        Ok((moving, checked))
+        for entry in entries {
+            let name = entry.name.to_string_lossy().to_string();
+            if name == "index.yaml" || name.starts_with("index.yaml.") {
+                continue;
+            }
+            let dir = self.old.join(&name);
+            if !matches!(entry.kind, Kind::Dir | Kind::Symlink) {
+                continue;
+            }
+            let names = match self.fs.read_dir(&dir) {
+                Ok(entries) => entries
+                    .into_iter()
+                    .map(|e| e.name.to_string_lossy().to_string())
+                    .collect::<Vec<_>>(),
+                Err(e) => {
+                    // A directory that cannot be read may hold a list:
+                    // never read as empty.
+                    obstacle(&mut survey, Some(&name), unreadable(&dir, &e));
+                    continue;
+                }
+            };
+            if !names.iter().any(|n| n.starts_with(STORE)) {
+                continue;
+            }
+            if entry.kind == Kind::Symlink {
+                let cause = Report::of(&MigrateError::Link {
+                    path: dir.display().to_string(),
+                });
+                obstacle(&mut survey, Some(&name), cause);
+                continue;
+            }
+            if !files::is_id(&name) {
+                let cause = Report::of(&MigrateError::BadName {
+                    path: dir.display().to_string(),
+                });
+                obstacle(&mut survey, Some(&name), cause);
+                continue;
+            }
+            self.look_at(&mut survey, name, dir, names);
+        }
+        survey
     }
 
-    /// The copy at `moving`, and the log and shared memory a read of it
-    /// left, removed.
-    fn remove_copy(&self, moving: &Path) {
-        let _ = self.fs.remove_file(moving);
-        self.remove_log_of(moving);
+    /// One project's directory: its list, set aside or not, and its lock.
+    fn look_at(&mut self, survey: &mut Survey, id: String, dir: PathBuf, names: Vec<String>) {
+        let state = dir.join(STORE);
+        let aside = names
+            .iter()
+            .filter(|n| n.starts_with(MOVED))
+            .max()
+            .map(|n| dir.join(n));
+        let source = match (self.kind(&state), aside) {
+            (Some(Kind::File), None) => Source::File,
+            (Some(Kind::File), Some(aside)) => {
+                let cause = Report::of(&MigrateError::BothLists {
+                    id: id.clone(),
+                    list: state.display().to_string(),
+                    aside: aside.display().to_string(),
+                });
+                survey.obstacles.push(Obstacle {
+                    project: Some(id.clone()),
+                    cause,
+                });
+                survey.lists.push(List {
+                    id,
+                    dir,
+                    source: Source::File,
+                    names,
+                });
+                return;
+            }
+            (Some(Kind::Symlink | Kind::Other), _) => {
+                let cause = Report::of(&MigrateError::Link {
+                    path: state.display().to_string(),
+                });
+                survey.obstacles.push(Obstacle {
+                    project: Some(id),
+                    cause,
+                });
+                return;
+            }
+            (Some(Kind::Dir) | None, Some(aside)) if self.kind(&aside) == Some(Kind::File) => {
+                Source::Aside(aside)
+            }
+            // A list moved without a trace of its source, or none at all.
+            _ => return,
+        };
+        let list = List {
+            id: id.clone(),
+            dir,
+            source,
+            names,
+        };
+        if matches!(list.source, Source::File) {
+            let store = list.store();
+            let held = if self.dry_run {
+                held_by(&*self.fs, &store).map(|h| h.map(|holder| (holder, None)))
+            } else {
+                match ExclusiveLock::take(Arc::clone(&self.fs), &store) {
+                    Ok(lock) => {
+                        self.locks.push(lock);
+                        Ok(None)
+                    }
+                    Err(StoreOpenError::Held { lock, holder }) => {
+                        Ok(Some((holder.unwrap_or_default(), Some(lock))))
+                    }
+                    Err(other) => Err(other),
+                }
+            };
+            match held {
+                Ok(None) => {}
+                Ok(Some((holder, lock))) => {
+                    let lock = lock
+                        .unwrap_or_else(|| list.dir.join("state.db.lock").display().to_string());
+                    survey.obstacles.push(Obstacle {
+                        project: Some(id.clone()),
+                        cause: Report::of(&StoreOpenError::Held {
+                            lock,
+                            holder: Some(holder).filter(|h| !h.is_empty()),
+                        }),
+                    });
+                }
+                Err(other) => survey.obstacles.push(Obstacle {
+                    project: Some(id.clone()),
+                    cause: Report::of(&other),
+                }),
+            }
+        }
+        survey.lists.push(list);
     }
 
-    fn remove_log_of(&self, moving: &Path) {
+    /// Step 2: the lists, their side files and the registry, copied and
+    /// checked, in the prepared directory, new; the notes made whole.
+    fn prepare(&mut self, survey: &Survey) -> Result<(Vec<ProjectMove>, files::Merged), Report> {
+        let prepared = self.prepared();
+        match self.kind(&prepared) {
+            Some(Kind::Dir) => self.fs.remove_dir_all(&prepared),
+            Some(_) => self.fs.remove_file(&prepared),
+            None => Ok(()),
+        }
+        .map_err(|e| step(&prepared, &e))?;
+        self.fs
+            .create_dir_all(&prepared, PRIVATE_DIR)
+            .map_err(|e| step(&prepared, &e))?;
+        let mut projects = Vec::new();
+        for list in &survey.lists {
+            let into = prepared.join(&list.id);
+            self.fs
+                .create_dir_all(&into, PRIVATE_DIR)
+                .map_err(|e| step(&into, &e))?;
+            let copy = into.join(STORE);
+            let source = list.store();
+            self.stores.copy_store(&source, &copy)?;
+            let checked = self.exports_equal(&source, &copy);
+            self.remove_log_of(&copy);
+            if matches!(list.source, Source::Aside(_)) {
+                // What the raw opens of the file set aside left beside it:
+                // its own log and shared memory are named otherwise, so
+                // these are this run's.
+                self.remove_log_of(&source);
+            }
+            let checked = checked?;
+            let mut beside = 0;
+            for name in list.names.iter().filter(|n| is_beside(n)) {
+                let from = list.dir.join(name);
+                if self.kind(&from) == Some(Kind::File) {
+                    self.copy_file(&from, &into.join(name), &into)
+                        .map_err(|e| step(&from, &e))?;
+                    beside += 1;
+                }
+            }
+            self.fs.sync_dir(&into).map_err(|e| step(&into, &e))?;
+            self.make_note(list)?;
+            projects.push(self.project(list, Outcome::Moved, Some(checked), beside));
+        }
+        let entries = &survey.registry.projects;
+        let merged = files::merge(&*self.fs, &prepared, entries, &survey.registry.aliases)
+            .map_err(|e| Report::of(&e))?;
+        files::ensure(&*self.fs, &prepared).map_err(|e| Report::of(&e))?;
+        self.fs
+            .sync_dir(&prepared)
+            .map_err(|e| step(&prepared, &e))?;
+        Ok((projects, merged))
+    }
+
+    /// The note directory of a list, whole beside its place (the stamp of
+    /// the file set aside, if one is).
+    fn make_note(&self, list: &List) -> Result<(), Report> {
+        let note = list.dir.join(NOTE);
+        if self.kind(&note).is_some() {
+            self.fs.remove_dir_all(&note).map_err(|e| step(&note, &e))?;
+        }
+        let stamp = match &list.source {
+            Source::File => self.stamp.clone(),
+            Source::Aside(path) => path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.strip_prefix(MOVED))
+                .unwrap_or(&self.stamp)
+                .to_string(),
+        };
+        let new_store = self.new_place().join(&list.id).join(STORE);
+        self.fs
+            .create_dir_all(&note, PRIVATE_DIR)
+            .map_err(|e| step(&note, &e))?;
+        let readme = note.join(MOVED_NOTE);
+        self.fs
+            .write_atomic(
+                &readme,
+                note_text(&new_store, &stamp).as_bytes(),
+                Perms::Exact(Mode::PRIVATE_FILE),
+            )
+            .and_then(|()| self.fs.sync_dir(&note))
+            .map_err(|e| step(&readme, &e))
+    }
+
+    /// Step 3: each old list set aside, its note put in its place at once.
+    fn set_aside(&self, lists: &[List]) -> Result<(), Report> {
+        for list in lists {
+            let state = list.dir.join(STORE);
+            let stamp = match &list.source {
+                Source::File => self.stamp.clone(),
+                Source::Aside(path) => path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .and_then(|n| n.strip_prefix(MOVED))
+                    .unwrap_or(&self.stamp)
+                    .to_string(),
+            };
+            if matches!(list.source, Source::File) {
+                let aside = list.dir.join(format!("{MOVED}{stamp}"));
+                self.fs
+                    .rename(&state, &aside)
+                    .map_err(|e| step(&state, &e))?;
+            }
+            // The gap an old build could make a list of its own in: the
+            // note goes there at once.
+            if self.kind(&state).is_none() {
+                let note = list.dir.join(NOTE);
+                self.fs
+                    .rename_noreplace(&note, &state)
+                    .and_then(|()| self.fs.sync_dir(&list.dir))
+                    .map_err(|e| step(&state, &e))?;
+            } else {
+                let _ = self.fs.remove_dir_all(&list.dir.join(NOTE));
+            }
+            for suffix in ["-wal", "-shm"] {
+                let beside = list.dir.join(format!("{STORE}{suffix}"));
+                if self.kind(&beside).is_some() {
+                    let aside = list.dir.join(format!("{STORE}{suffix}.moved-{stamp}"));
+                    self.fs
+                        .rename(&beside, &aside)
+                        .map_err(|e| step(&beside, &e))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The log and shared memory a read of the copy left, removed.
+    fn remove_log_of(&self, copy: &Path) {
         for suffix in ["-wal", "-shm"] {
-            let mut name = moving.as_os_str().to_owned();
+            let mut name = copy.as_os_str().to_owned();
             name.push(suffix);
             let _ = self.fs.remove_file(Path::new(&name));
         }
     }
 
     /// The old list's export and the copy's equal: where this build can
-    /// export the old list (an older format, or one behind this build's
-    /// migrations, it cannot, and the copy was compared byte for byte).
-    fn exports_equal(&mut self, store: &Path, moving: &Path) -> Result<Check, Report> {
+    /// export the old list. A list written by an older build, or one whose
+    /// ledger is behind this build's migrations (every list the installed
+    /// build wrote), it cannot, and the copy was compared byte for byte
+    /// and by SQLite's own check alone: the report says so.
+    fn exports_equal(&mut self, store: &Path, copy: &Path) -> Result<Check, Report> {
         let mut older = Vec::new();
         if !matches!(
             self.stores.export(store, DESCRIPTOR_SETS, &mut older),
@@ -448,123 +765,20 @@ impl Run {
         ) {
             return Ok(Check::BytesAndIntegrity);
         }
-        let mut copy = Vec::new();
-        let exported = self.stores.export(moving, DESCRIPTOR_SETS, &mut copy);
-        if exported.is_ok() && copy == older {
+        let mut made = Vec::new();
+        let exported = self.stores.export(copy, DESCRIPTOR_SETS, &mut made);
+        if exported.is_ok() && made == older {
             return Ok(Check::BytesIntegrityAndExport);
         }
         Err(Report::of(&MigrateError::ExportsDiffer {
             old: store.display().to_string(),
-            copy: moving.display().to_string(),
+            copy: copy.display().to_string(),
         }))
     }
 
-    /// The old file, its log and its shared memory renamed aside to
-    /// `…moved-<stamp>`, then the directory with its note made.
-    fn set_aside(&self, dir: &Path, new_store: &Path) -> Result<(), Report> {
-        let store = dir.join(STORE);
-        let aside = |suffix: &str| dir.join(format!("{STORE}{suffix}.moved-{}", self.stamp));
-        self.fs
-            .rename(&store, &aside(""))
-            .map_err(|e| step(&store, &e))?;
-        self.set_aside_companions(dir, &self.stamp)?;
-        self.make_note(dir, new_store, &self.stamp)
-    }
-
-    /// The log and shared memory of the list set aside, renamed after it.
-    fn set_aside_companions(&self, dir: &Path, stamp: &str) -> Result<(), Report> {
-        for suffix in ["-wal", "-shm"] {
-            let beside = dir.join(format!("{STORE}{suffix}"));
-            if self.kind(&beside).is_some() {
-                let aside = dir.join(format!("{STORE}{suffix}.moved-{stamp}"));
-                self.fs
-                    .rename(&beside, &aside)
-                    .map_err(|e| step(&beside, &e))?;
-            }
-        }
-        Ok(())
-    }
-
-    /// The directory at the old `state.db`, with its note.
-    fn make_note(&self, dir: &Path, new_store: &Path, stamp: &str) -> Result<(), Report> {
-        let store = dir.join(STORE);
-        self.fs
-            .create_dir_all(&store, PRIVATE_DIR)
-            .map_err(|e| step(&store, &e))?;
-        let note = store.join(MOVED_NOTE);
-        self.fs
-            .write_atomic(
-                &note,
-                note_text(new_store, stamp).as_bytes(),
-                Perms::Exact(Mode::PRIVATE_FILE),
-            )
-            .and_then(|()| self.fs.sync_dir(&store))
-            .and_then(|()| self.fs.sync_dir(dir))
-            .map_err(|e| step(&note, &e))
-    }
-
-    /// The old file was set aside and nothing is at its path: a run was cut
-    /// short between the two. Finished once the new list is there.
-    fn finish_aside(&self, dir: &Path, new: &Path, aside: Option<&str>) -> Outcome {
-        let there = new.join(STORE);
-        if self.kind(&there) != Some(Kind::File) {
-            return Outcome::Refused(Report::of(&MigrateError::Failed {
-                path: there.display().to_string(),
-                detail: "the old list was set aside, and the new place has none".to_string(),
-            }));
-        }
-        if self.dry_run {
-            return Outcome::WouldComplete;
-        }
-        let stamp = aside.unwrap_or(&self.stamp);
-        match self
-            .set_aside_companions(dir, stamp)
-            .and_then(|()| self.make_note(dir, &there, stamp))
-        {
-            Ok(()) => Outcome::Completed,
-            Err(refusal) => Outcome::Refused(refusal),
-        }
-    }
-
-    /// A directory is at the old path: moved before, unless its note was
-    /// not yet written.
-    fn finish_note(&self, dir: &Path, new: &Path, aside: Option<&str>) -> Outcome {
-        let note = dir.join(STORE).join(MOVED_NOTE);
-        if self.kind(&note).is_some() {
-            return Outcome::AlreadyMoved;
-        }
-        if self.dry_run {
-            return Outcome::WouldComplete;
-        }
-        let stamp = aside.unwrap_or(&self.stamp);
-        match self.make_note(dir, &new.join(STORE), stamp) {
-            Ok(()) => Outcome::Completed,
-            Err(refusal) => Outcome::Refused(refusal),
-        }
-    }
-
-    /// The files beside the old list that are taskloom's, copied to `new`
-    /// where nothing is of that name: how many (with a preview, how many
-    /// would be). A file that fails to copy is left, and said by the next
-    /// run copying it again.
-    fn copy_beside(&self, dir: &Path, new: &Path, names: &[String]) -> usize {
-        let mut copied = 0;
-        for name in names.iter().filter(|n| is_beside(n)) {
-            let (from, to) = (dir.join(name), new.join(name));
-            if self.kind(&from) != Some(Kind::File) || self.kind(&to).is_some() {
-                continue;
-            }
-            if self.dry_run || self.copy_file(&from, &to, new).is_ok() {
-                copied += 1;
-            }
-        }
-        copied
-    }
-
     /// `from` copied to the new file `to`, whole, by a name of its own
-    /// until it is, never over anything.
+    /// until it is, never over anything, and read back equal.
     fn copy_file(&self, from: &Path, to: &Path, new: &Path) -> std::io::Result<()> {
-        self.fs.create_dir_all(new, PRIVATE_DIR)?;
         let mut copying = to.as_os_str().to_owned();
         copying.push(COPYING);
         let copying = PathBuf::from(copying);
@@ -576,54 +790,19 @@ impl Run {
         std::io::Write::write_all(&mut file, &bytes)?;
         file.sync_all()?;
         drop(file);
+        if self.fs.read(&copying)? != bytes {
+            return Err(std::io::Error::other("the copy read back differs"));
+        }
         self.fs.rename_noreplace(&copying, to)?;
         self.fs.sync_dir(new)
     }
-
-    /// The new registry given the older entries of the projects not
-    /// refused, and not of a contested path, and the older names.
-    fn register(
-        &self,
-        older: &Index,
-        projects: &[ProjectMove],
-        conflicts: &[Conflict],
-    ) -> Result<files::Merged, Report> {
-        if self.dry_run {
-            return Ok(files::Merged::default());
-        }
-        let refused = |id: &str| {
-            projects
-                .iter()
-                .any(|p| p.id == id && matches!(p.outcome, Outcome::Refused(_)))
-        };
-        let contested = |e: &Entry| {
-            conflicts
-                .iter()
-                .any(|c| c.path == e.path && c.ids.contains(&e.project_id))
-        };
-        let wanted: Vec<Entry> = older
-            .projects
-            .iter()
-            .filter(|e| !contested(e) && !refused(&e.project_id))
-            .cloned()
-            .collect();
-        let merged = files::merge(&*self.fs, &self.new, &wanted, &older.aliases)
-            .map_err(|e| Report::of(&e))?;
-        // An older registry moved is a registry the new place has, though
-        // nothing was added: with none there, a taskloom of today refuses
-        // every project as not yet moved.
-        if self.kind(&self.old.join("index.yaml")) == Some(Kind::File) {
-            files::ensure(&*self.fs, &self.new).map_err(|e| Report::of(&e))?;
-        }
-        Ok(merged)
-    }
 }
 
-/// The paths the older registry and the new together register under more
-/// than one id, each once, by path.
-fn conflicts(older: &Index, newer: &Index) -> Vec<Conflict> {
+/// The paths the registry holds under more than one id, each once, by path,
+/// with the ids sorted.
+fn conflicts(registry: &Index) -> Vec<(String, Vec<String>)> {
     let mut by_path: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for entry in older.projects.iter().chain(&newer.projects) {
+    for entry in &registry.projects {
         let ids = by_path.entry(entry.path.as_str()).or_default();
         if !ids.contains(&entry.project_id.as_str()) {
             ids.push(&entry.project_id);
@@ -634,10 +813,10 @@ fn conflicts(older: &Index, newer: &Index) -> Vec<Conflict> {
         .filter(|(_, ids)| ids.len() > 1)
         .map(|(path, mut ids)| {
             ids.sort_unstable();
-            Conflict {
-                path: path.to_string(),
-                ids: ids.into_iter().map(str::to_string).collect(),
-            }
+            (
+                path.to_string(),
+                ids.into_iter().map(str::to_string).collect(),
+            )
         })
         .collect()
 }
@@ -650,15 +829,6 @@ fn is_beside(name: &str) -> bool {
     name.starts_with("state.db.pre-")
         || name == "state.db.export.jsonl"
         || name == "state.db.digest.jsonl"
-}
-
-/// The UTC stamp of the file set aside latest, among `names`.
-fn latest_aside(names: &[String]) -> Option<String> {
-    names
-        .iter()
-        .filter_map(|n| n.strip_prefix(MOVED))
-        .max()
-        .map(str::to_string)
 }
 
 /// What the note at a moved list's old path says.
