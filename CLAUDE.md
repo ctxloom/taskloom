@@ -577,7 +577,11 @@ can stamp.
 The Rust taskloom is the global taskloom (the owner's switch,
 2026-10-31): `just install` puts it in `~/.local/share/taskloom-rs/bin`,
 which must come first on PATH, as `~/.zshrc` puts it; `.envrc` (direnv)
-puts it first here too. It serves no MCP. Run `taskloom` and not
+puts it first here too. On Linux the program installed is the static one
+(musl, built by cargo-zigbuild; `scripts/static-binary-check.sh` refuses one
+that names an interpreter or a shared library), so the same program runs in
+any container image; it needs zig, cargo-zigbuild and the musl target. It
+serves no MCP. Run `taskloom` and not
 `~/go/bin/taskloom`, which writes a log the Rust store never reads.
 
 ## The git-hook gates are in gates/; the justfile gives their parameters
