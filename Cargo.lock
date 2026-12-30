@@ -2783,6 +2783,7 @@ dependencies = [
  "angzarr-ports",
  "angzarr-store-transfer",
  "clap",
+ "cli-output",
  "cli-support",
  "coded-diagnostic",
  "duration-text",

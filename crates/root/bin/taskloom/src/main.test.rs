@@ -193,6 +193,20 @@ pub(crate) mod disk {
             .collect())
     }
 
+    /// Whether `path` is a directory, links not followed.
+    pub(crate) fn is_dir(path: impl AsRef<Path>) -> bool {
+        kind(path.as_ref()) == Some(file_system::Kind::Dir)
+    }
+
+    /// Whether `path` is a regular file, links not followed.
+    pub(crate) fn is_file(path: impl AsRef<Path>) -> bool {
+        kind(path.as_ref()) == Some(file_system::Kind::File)
+    }
+
+    fn kind(path: &Path) -> Option<file_system::Kind> {
+        os().symlink_metadata(path).ok().map(|m| m.kind)
+    }
+
     /// Whether anything is at `path`, links followed; as `Path::exists`,
     /// what cannot be looked at (a path through a file) is not.
     pub(crate) fn exists(path: impl AsRef<Path>) -> bool {
@@ -2189,6 +2203,9 @@ mod grammar;
 
 #[path = "import.test.rs"]
 mod import;
+
+#[path = "migrate_home.test.rs"]
+mod migrate_home;
 
 #[path = "notes.test.rs"]
 mod notes;

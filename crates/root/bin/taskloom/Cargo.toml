@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 clap.workspace = true
+cli-output.workspace = true
 coded-diagnostic.workspace = true
 cli-support.workspace = true
 file-lock.workspace = true
@@ -16,6 +17,7 @@ os.workspace = true
 plans-cli.workspace = true
 presentation.workspace = true
 project-cli.workspace = true
+serde.workspace = true
 store-cli.workspace = true
 tasks-application.workspace = true
 tasks-cli.workspace = true

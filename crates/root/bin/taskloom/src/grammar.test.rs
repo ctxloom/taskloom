@@ -250,6 +250,9 @@ const RULED_COMMANDS: &[&[&str]] = &[
     // namespace); the same in every project, so it takes no project.
     &["manage", "schema", "virtual", "list"],
     &["manage", "migrate"],
+    // owner-approved 2026-12-30 (.plan/lid/layers/0b-taskloom-directory.md):
+    // taskloom's data moves to its own directory.
+    &["manage", "migrate", "home"],
     // owner-accepted 2026-11-03: the doctor spelling.
     &["manage", "doctor", "heal"],
     &["manage", "doctor", "repoint"],
@@ -1034,11 +1037,12 @@ fn test_manage_hook_stamp_plan_is_a_command_of_manage_hook() {
 }
 
 #[test]
-fn test_manage_migrate_has_two_children_tasks_and_schema() {
-    // owner-accepted 2026-11-03: `plan import` is gone.
+fn test_manage_migrate_has_three_children_tasks_schema_and_home() {
+    // owner-accepted 2026-11-03: `plan import` is gone; `home` is the move
+    // into taskloom's own directory, owner-approved 2026-12-30.
     assert_eq!(
         names(&page(&["manage", "migrate"]).long.stdout),
-        set(&["tasks", "schema"])
+        set(&["tasks", "schema", "home"])
     );
 }
 

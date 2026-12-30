@@ -27,6 +27,7 @@ use cli_support::{Exit, ExitStatuses};
 use tasks_cli::Context;
 use tasks_lib::{Close, Taskloom};
 
+mod migrate_home;
 // build.rs composes the stamp; the program only checks it.
 #[cfg_attr(not(test), allow(dead_code))]
 mod stamp;
@@ -144,6 +145,18 @@ enum Migrate {
     /// Move the config file's tag rules into the project's store
     #[command(after_help = "Examples:\n  taskloom manage migrate schema")]
     Schema,
+    /// Move the task lists and registry from ~/.ctxloom into ~/.taskloom
+    #[command(
+        after_help = "Examples:\n  taskloom manage migrate home --dry-run\n  taskloom manage migrate home\n\nTaskloom's data is kept in its own directory, ~/.taskloom (TASKLOOM_HOME names\nanother), no longer among ctxloom's files in ~/.ctxloom. This copies each\nproject's list there, checks the copy, puts it in place and sets the old file\naside as state.db.moved-<UTC time>, leaving a directory state.db with a note at\nthe old place, so a taskloom that still looks there fails with an error and\nnever starts an empty list. The registry and its old names go over with them.\nA list in use is refused and named, the others go on. A path registered for two\nprojects is named, not decided. Run it again after an interruption: it finishes.\nNothing is deleted, and ctxloom's own directories are not touched. Nothing else\nruns it; stop every taskloom first. With TASKLOOM_HOME still naming the old\ndirectory it refuses: unset it, or point it at the new one;\n--from names the older directory when it is another."
+    )]
+    Home {
+        /// Only say what would be moved; change nothing
+        #[arg(long)]
+        dry_run: bool,
+        /// The older directory that holds projects/ (default: .ctxloom under HOME)
+        #[arg(long, value_name = "DIR")]
+        from: Option<std::path::PathBuf>,
+    },
 }
 
 /// Where a parsed command goes: the use case that answers it.
@@ -155,6 +168,10 @@ enum Routed {
 /// The commands that are no task use case's.
 enum Mounted {
     Import,
+    MigrateHome {
+        dry_run: bool,
+        from: Option<std::path::PathBuf>,
+    },
     Watch(tasks_watch::Args),
     PlansWatch,
     StampPlan,
@@ -185,6 +202,9 @@ impl From<Command> for Routed {
                 Routed::Tasks(tasks_cli::Command::Schema(schema))
             }
             Command::Manage(Manage::Migrate(Migrate::Tasks)) => Routed::Mounted(Mounted::Import),
+            Command::Manage(Manage::Migrate(Migrate::Home { dry_run, from })) => {
+                Routed::Mounted(Mounted::MigrateHome { dry_run, from })
+            }
             Command::Manage(Manage::Migrate(Migrate::Schema)) => {
                 Routed::Tasks(tasks_cli::Command::ImportConfig)
             }
@@ -529,7 +549,8 @@ fn main() -> ExitCode {
     statuses.process(closing(&runtime, service, exit, reporting, &catalog))
 }
 
-/// The commands that are no task use case's: `manage migrate tasks`, `tasks
+/// The commands that are no task use case's: `manage migrate tasks` and
+/// `manage migrate home`, `tasks
 /// watch`, `plans` and the project commands.
 fn mounted(
     runtime: &tokio::runtime::Runtime,
@@ -556,6 +577,9 @@ fn mounted(
     };
     match routed {
         Mounted::Import => import(runtime, taskloom, project, format, catalog),
+        Mounted::MigrateHome { dry_run, from } => {
+            migrate_home::command(taskloom, from.as_deref(), dry_run, format, catalog)
+        }
         Mounted::Project(group) => {
             let settings = project_cli::Settings {
                 format,
