@@ -287,8 +287,9 @@ rename, last.
    opened through the library, so an older format or a ledger behind this
    build's is copied as it is, never migrated or backed up on the old side)
    into `~/.taskloom/.projects.preparing`, and checked: read back equal,
-   SQLite's integrity check, and the export of old and copy equal where this
-   build can export the old list. The answer says for each list which
+   SQLite's integrity check, the records of EVERY table equal in the source
+   and the copy (whatever the format), and the export of old and copy equal where
+   this build can export the old list. The answer says for each list which
    (`checked`): every list the installed build wrote has its ledger behind
    this build's, so only bytes and integrity were compared. Side files that
    are taskloom's (`state.db.pre-*` and their log files, the export and
@@ -296,14 +297,24 @@ rename, last.
    record and a list's own log and shared memory are not. The registry with
    its old names is written new. A prepared directory a killed run left is
    removed and made again whole.
-3. Each old list is renamed `state.db.moved-<UTC time>` (and its log and
-   shared memory) and a DIRECTORY `state.db` with a `README.txt` naming the
-   new place put there at once (made whole beforehand). A build that opens
-   that path meets the directory: this build refuses it as
+3. The old registry is set aside first (`index.yaml.moved-<UTC time>`, a
+   note directory `index.yaml` in its place), so an older build fails at
+   every project, those without a list included. Then each old list is
+   renamed `state.db.moved-<UTC time>` (and its log and shared memory
+   `state.db-wal.moved-<UTC time>`, `-shm`) and a DIRECTORY `state.db` with a
+   `README.txt` naming the new place put there at once (made whole
+   beforehand; it also says how to go back by hand). Only the exact names a
+   move writes are read as a list set aside (`state.db.moved-` and 16
+   characters): SQLite's own `state.db.moved-<time>-wal` is not; more than one
+   file set aside, one of no bytes, one with no migrations ledger, or one that
+   is a link is a named obstacle, never a choice. A build that opens that
+   path meets the directory: this build refuses it as
    `task-store-sqlite-moved`, an older one fails in SQLite; neither starts
    an empty list.
 4. One rename makes the prepared directory `~/.taskloom/projects`.
-Until then `project-registry` refuses every way in
+Once the new place is there, `project-registry` refuses the older directory
+by name (`project-registry-moved-away`), whatever TASKLOOM_HOME says. Until
+then it refuses every way in
 (`project-registry-not-moved`, naming both places and the command):
 resolving a project, a survey, every writer through the registry's lock and
 write (`manage doctor heal` and the rest), a rename; where the data
