@@ -58,8 +58,14 @@ pub type Tasks = tasks_application::Service<
 
 /// The variable that names taskloom's own data directory (the one that
 /// holds `projects/<id>/state.db`), as CARGO_HOME names `~/.cargo`. Unset,
-/// the directory is `$HOME/.ctxloom`.
+/// the directory is `$HOME/.taskloom`.
 pub const HOME_VARIABLE: &str = "TASKLOOM_HOME";
+
+/// taskloom's data directory under the home.
+const DATA_DIR: &str = ".taskloom";
+
+/// ctxloom's, where taskloom's data was kept before it had one of its own.
+const OLDER_DIR: &str = ".ctxloom";
 
 /// The import of the JSONL task logs under HOME into each project's
 /// store, the only use case that reads them.
@@ -166,6 +172,10 @@ pub struct Taskloom {
     vars: Vec<(OsString, OsString)>,
     /// The `--config-set` overrides, applied last.
     config_set: Vec<String>,
+    /// Where taskloom's data was kept before it had a directory of its own
+    /// (`<home>/.ctxloom`, ctxloom's): what `manage migrate home` moves
+    /// from unless told another. Never read by anything else.
+    older: Option<PathBuf>,
 }
 
 impl Taskloom {
@@ -173,6 +183,21 @@ impl Taskloom {
     /// built.
     pub fn from_process() -> Result<Taskloom, BuildError> {
         Builder::from_process().build()
+    }
+
+    /// The directory taskloom's data is kept in: [`HOME_VARIABLE`], else
+    /// `<home>/.taskloom`; none where there is no home.
+    pub fn data_dir(&self) -> Option<&Path> {
+        self.env.data_dir.as_deref()
+    }
+
+    /// Where taskloom's data was kept before it had a directory of its
+    /// own, ctxloom's `<home>/.ctxloom`, the home being HOME (the
+    /// account's where HOME is unset), whatever [`HOME_VARIABLE`] says: a
+    /// [`HOME_VARIABLE`] still at it is the same directory as this, and the
+    /// move refuses it rather than take the old place for the new one.
+    pub fn older_dir(&self) -> Option<&Path> {
+        self.older.as_deref()
     }
 
     /// The filesystem every adapter is given.
@@ -215,7 +240,7 @@ impl Taskloom {
     }
 
     /// The importer over the JSONL task logs under HOME
-    /// (`~/.ctxloom/tasks`), into the stores [`Taskloom::tasks`] reads.
+    /// (`~/.taskloom/tasks`), into the stores [`Taskloom::tasks`] reads.
     pub fn importer(&self) -> Import {
         tasks_application::Importer::new(
             self.registry(HarpNames),
@@ -273,6 +298,7 @@ pub struct Builder {
     ground: Ground,
     home: Option<PathBuf>,
     data_dir: Option<PathBuf>,
+    older_dir: Option<PathBuf>,
     root: Option<PathBuf>,
     project_id: Option<String>,
     vars: Vec<(OsString, OsString)>,
@@ -309,6 +335,7 @@ impl Builder {
             ground,
             home: None,
             data_dir: None,
+            older_dir: None,
             root: None,
             project_id: None,
             vars: Vec::new(),
@@ -335,7 +362,7 @@ impl Builder {
     /// [`Builder::from_process`] reads, assembled.
     ///
     /// The data directory is [`HOME_VARIABLE`] when set non-empty, else
-    /// `<home>/.ctxloom`, the home being HOME (USERPROFILE on Windows),
+    /// `<home>/.taskloom`, the home being HOME (USERPROFILE on Windows),
     /// else `account`, the system's own answer ([`os::Os::user_home`]),
     /// used only where HOME itself is unset. A process whose HOME was
     /// moved (an agent's session home) finds its data through
@@ -359,6 +386,10 @@ impl Builder {
         // moves neither the data nor the config; else HOME (or USERPROFILE
         // on Windows, as Go's os.UserHomeDir), else the account's where HOME
         // is unset; set empty, unset.
+        let process_home = var(flavor.home_var())
+            .filter(|home| !home.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| account.as_ref().ok().cloned());
         let home = data_dir
             .as_deref()
             .and_then(Path::parent)
@@ -373,6 +404,7 @@ impl Builder {
         Builder {
             home,
             data_dir,
+            older_dir: process_home.map(|home| home.join(OLDER_DIR)),
             project_id: var("CTXLOOM_PROJECT_ID").and_then(|id| id.into_string().ok()),
             ..Builder::over(ground)
         }
@@ -389,10 +421,19 @@ impl Builder {
     }
 
     /// HOME: where the home's config is, and, unless [`Builder::data_dir`]
-    /// names one, the data directory `<home>/.ctxloom`.
+    /// names one, the data directory `<home>/.taskloom` (and the older one,
+    /// `<home>/.ctxloom`, unless [`Builder::older_dir`] names one).
     pub fn home(self, home: impl Into<PathBuf>) -> Builder {
         Builder {
             home: Some(home.into()),
+            ..self
+        }
+    }
+
+    /// Where taskloom's data was kept before: see [`Taskloom::older_dir`].
+    pub fn older_dir(self, dir: impl Into<PathBuf>) -> Builder {
+        Builder {
+            older_dir: Some(dir.into()),
             ..self
         }
     }
@@ -447,10 +488,13 @@ impl Builder {
             }
             Ground::Fs(fs) => fs,
         };
+        let older = self
+            .older_dir
+            .or_else(|| self.home.as_ref().map(|h| h.join(OLDER_DIR)));
         let env = Environment {
             data_dir: self
                 .data_dir
-                .or_else(|| self.home.as_ref().map(|h| h.join(".ctxloom"))),
+                .or_else(|| self.home.as_ref().map(|h| h.join(DATA_DIR))),
             home: self.home,
             root: self.root,
             project_id: self.project_id,
@@ -460,6 +504,7 @@ impl Builder {
             env,
             vars: self.vars,
             config_set: self.config_set,
+            older,
         })
     }
 }

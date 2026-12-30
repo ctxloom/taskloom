@@ -304,7 +304,7 @@ fn test_the_plans_use_cases_close_the_store_their_tasks_hold() {
 fn test_the_importer_closes_the_store_it_imported_into() {
     let dirs = Dirs::new();
     dirs.write(
-        "/home/u/.ctxloom/tasks/jolly-mute-magma.jsonl",
+        "/home/u/.taskloom/tasks/jolly-mute-magma.jsonl",
         concat!(
             r#"{"op":"add","task":"brisk-heron","text":"Write the tour","status":"To Do","#,
             r#""session":"calm-otter","ts":"2026-03-01T10:00:00.123456789Z"}"#,
@@ -316,7 +316,7 @@ fn test_the_importer_closes_the_store_it_imported_into() {
     let mut importer = dirs.taskloom().importer();
     let report = block_on(importer.import(ImportRequest::default())).unwrap();
     assert!(report.complete(), "{report:?}");
-    let store = os::fixture("/home/u/.ctxloom/projects/jolly-mute-magma/state.db");
+    let store = os::fixture("/home/u/.taskloom/projects/jolly-mute-magma/state.db");
     assert_eq!(beside(&dirs, &store), ["-wal", "-shm"], "held open");
     block_on(importer.close()).unwrap();
     assert_eq!(beside(&dirs, &store), Vec::<&str>::new());
@@ -447,7 +447,7 @@ fn test_building_the_tasks_use_cases_touches_no_file() {
 fn test_the_importer_reads_the_homes_logs_into_the_stores_tasks_reads() {
     let dirs = Dirs::new();
     dirs.write(
-        "/home/u/.ctxloom/tasks/jolly-mute-magma.jsonl",
+        "/home/u/.taskloom/tasks/jolly-mute-magma.jsonl",
         concat!(
             r#"{"op":"add","task":"brisk-heron","text":"Write the tour","status":"To Do","#,
             r#""session":"calm-otter","ts":"2026-03-01T10:00:00.123456789Z"}"#,
@@ -545,7 +545,7 @@ fn test_a_relative_working_directory_is_refused_as_a_catalogued_diagnostic() {
 fn test_an_unreadable_working_directory_fails_only_what_needs_it() {
     let dirs = Dirs::new();
     dirs.write(
-        "/home/u/.ctxloom/tasks/jolly-mute-magma.jsonl",
+        "/home/u/.taskloom/tasks/jolly-mute-magma.jsonl",
         concat!(
             r#"{"op":"add","task":"brisk-heron","text":"Write the tour","status":"To Do","#,
             r#""session":"calm-otter","ts":"2026-03-01T10:00:00.123456789Z"}"#,
@@ -760,16 +760,20 @@ fn no_account() -> io::Result<PathBuf> {
     Err(io::Error::from_raw_os_error(2))
 }
 
-/// The data directory the builder resolves for these variables.
-fn data_dir_of(vars: &[(&str, &str)], account: io::Result<PathBuf>) -> Option<PathBuf> {
+/// The wiring the builder makes for these variables.
+fn wired(vars: &[(&str, &str)], account: io::Result<PathBuf>) -> Taskloom {
     let vars = vars
         .iter()
         .map(|(n, v)| (OsString::from(n), OsString::from(v)))
         .collect();
-    let builder = Builder::from_env(Ok(os::fixture(PROJECT)), vars, account);
-    builder
-        .data_dir
-        .or_else(|| builder.home.map(|h| h.join(".ctxloom")))
+    Builder::from_env(Ok(os::fixture(PROJECT)), vars, account)
+        .build()
+        .unwrap()
+}
+
+/// The data directory the builder resolves for these variables.
+fn data_dir_of(vars: &[(&str, &str)], account: io::Result<PathBuf>) -> Option<PathBuf> {
+    wired(vars, account).env.data_dir
 }
 
 #[test]
@@ -783,10 +787,36 @@ fn test_the_data_directory_is_taskloom_home_over_home() {
 }
 
 #[test]
-fn test_with_no_taskloom_home_the_data_directory_is_under_home_though_the_account_differs() {
+fn test_with_no_taskloom_home_the_data_directory_is_taskloom_under_home_though_the_account_differs()
+{
     let home = os::host().flavor().home_var();
     let got = data_dir_of(&[(home, "/h")], Ok(os::fixture("/home/u")));
-    assert_eq!(got, Some(PathBuf::from("/h/.ctxloom")));
+    assert_eq!(got, Some(PathBuf::from("/h/.taskloom")));
+}
+
+#[test]
+fn test_taskloom_home_at_the_default_and_no_variable_at_all_find_the_same_files() {
+    let home = os::host().flavor().home_var();
+    let account = || Ok(os::fixture("/home/u"));
+    let default = os::fixture("/h/.taskloom");
+    let none = wired(&[(home, "/h")], account());
+    let named = wired(
+        &[(HOME_VARIABLE, default.to_str().unwrap()), (home, "/h")],
+        account(),
+    );
+    assert_eq!(none.env.data_dir, named.env.data_dir, "the data");
+    assert_eq!(none.env.home, named.env.home, "the settings' home");
+    assert_eq!(
+        none.env.data_dir.as_deref(),
+        Some(PathBuf::from("/h/.taskloom").as_path())
+    );
+    assert_eq!(
+        none.env
+            .home
+            .map(|h| h.join(".taskloom").join("config.yaml")),
+        Some(PathBuf::from("/h/.taskloom/config.yaml")),
+        "the settings file is where it was"
+    );
 }
 
 #[test]
@@ -795,7 +825,7 @@ fn test_the_config_home_is_the_parent_of_taskloom_home_though_home_was_moved() {
     let builder = Builder::from_env(
         Ok(os::fixture(PROJECT)),
         vec![
-            (HOME_VARIABLE.into(), os::fixture("/u/.ctxloom").into()),
+            (HOME_VARIABLE.into(), os::fixture("/u/.taskloom").into()),
             (home.into(), os::fixture("/sessions/x/home").into()),
         ],
         no_account(),
@@ -807,14 +837,43 @@ fn test_the_config_home_is_the_parent_of_taskloom_home_though_home_was_moved() {
 fn test_an_empty_taskloom_home_is_unset() {
     let home = os::host().flavor().home_var();
     let got = data_dir_of(&[(HOME_VARIABLE, ""), (home, "/h")], no_account());
-    assert_eq!(got, Some(PathBuf::from("/h/.ctxloom")));
+    assert_eq!(got, Some(PathBuf::from("/h/.taskloom")));
 }
 
 #[test]
 fn test_the_account_is_the_fallback_only_where_home_is_unset() {
     let got = data_dir_of(&[], Ok(os::fixture("/home/u")));
-    assert_eq!(got, Some(os::fixture("/home/u").join(".ctxloom")));
+    assert_eq!(got, Some(os::fixture("/home/u").join(".taskloom")));
     assert_eq!(data_dir_of(&[], no_account()), None);
+}
+
+// The older data directory, where `manage migrate home` looks by default,
+// is `.ctxloom` under HOME (else the account's), whatever TASKLOOM_HOME says:
+// a TASKLOOM_HOME still at the older place is then the same directory, which
+// the move refuses, and is never mistaken for the new one.
+#[test]
+fn test_the_older_directory_is_ctxloom_under_home_whatever_taskloom_home_says() {
+    let home = os::host().flavor().home_var();
+    let older =
+        |vars: &[(&str, &str)], account| wired(vars, account).older_dir().map(Path::to_path_buf);
+    assert_eq!(
+        older(&[(home, "/h")], Ok(os::fixture("/home/u"))),
+        Some(PathBuf::from("/h/.ctxloom"))
+    );
+    assert_eq!(
+        older(
+            &[(HOME_VARIABLE, "/data/.taskloom"), (home, "/h")],
+            no_account()
+        ),
+        Some(PathBuf::from("/h/.ctxloom")),
+        "a relocated TASKLOOM_HOME does not move it"
+    );
+    assert_eq!(
+        older(&[], Ok(os::fixture("/home/u"))),
+        Some(os::fixture("/home/u").join(".ctxloom")),
+        "the account's where HOME is unset"
+    );
+    assert_eq!(older(&[], no_account()), None);
 }
 
 // Tag permits, wired: `permit` declares them in the project's store, and
