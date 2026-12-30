@@ -151,3 +151,32 @@ fn test_an_older_place_with_only_ctxlooms_own_directories_or_none_is_not_concern
         "ctxloom's alone"
     );
 }
+
+#[test]
+fn test_the_older_directory_is_refused_by_name_once_the_new_place_exists_whatever_taskloom_home_says(
+) {
+    let world = World::new();
+    unmoved(&world, "old-id");
+    world.write(&world.tree().join(".ctxloom/project"), "old-id\n");
+    world.mkdir(&world.home().join(".taskloom/projects"));
+    let mut registry = at(&world, world.home().join(".ctxloom"));
+    for got in [
+        registry.for_read(Some("old-id")).map(drop),
+        registry.for_write(None).map(drop),
+        registry.every_project().map(drop),
+    ] {
+        let report = got.unwrap_err();
+        assert_eq!(report.code(), "project-registry-moved-away", "{report}");
+        let shown = report.to_string();
+        assert!(
+            shown.contains(".ctxloom/projects") && shown.contains(".taskloom/projects"),
+            "{shown}"
+        );
+    }
+    let file = world.home().join(".ctxloom/projects/index.yaml");
+    let locked = index::lock_within(&*world.fs, &file, std::time::Duration::ZERO);
+    assert_eq!(
+        Report::of(&locked.map(drop).unwrap_err()).code(),
+        "project-registry-moved-away"
+    );
+}

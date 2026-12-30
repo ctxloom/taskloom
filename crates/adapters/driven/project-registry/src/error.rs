@@ -83,6 +83,10 @@ pub enum RegistryError {
     /// registry or a list: the move to `new` is not complete, and nothing
     /// that would start an empty list or give a project a new id is done.
     NotMoved { old: String, new: String },
+    /// taskloom's data directory is a `.ctxloom` (a `TASKLOOM_HOME` still at
+    /// the older place) and the move has made `new` beside it: the older
+    /// directory is not used any more, and nothing is started in it.
+    MovedAway { old: String, new: String },
 }
 
 impl RegistryError {
@@ -122,6 +126,7 @@ impl Diagnostic for RegistryError {
             RegistryError::RenameHeld { .. } => code!("rename-held"),
             RegistryError::RenameStranded { .. } => code!("rename-stranded"),
             RegistryError::NotMoved { .. } => code!("not-moved"),
+            RegistryError::MovedAway { .. } => code!("moved-away"),
         }
     }
 
@@ -180,7 +185,7 @@ impl Diagnostic for RegistryError {
                 ("lock", lock.as_str().into()),
                 ("holder", holder.as_str().into()),
             ],
-            RegistryError::NotMoved { old, new } => {
+            RegistryError::NotMoved { old, new } | RegistryError::MovedAway { old, new } => {
                 vec![("old", old.as_str().into()), ("new", new.as_str().into())]
             }
             RegistryError::RenameStranded { from, to, detail } => vec![
@@ -281,6 +286,10 @@ pub fn diagnostic_samples() -> Vec<Box<dyn Diagnostic>> {
             detail: detail(),
         }),
         Box::new(RegistryError::NotMoved {
+            old: "/home/u/.ctxloom/projects".to_string(),
+            new: "/home/u/.taskloom/projects".to_string(),
+        }),
+        Box::new(RegistryError::MovedAway {
             old: "/home/u/.ctxloom/projects".to_string(),
             new: "/home/u/.taskloom/projects".to_string(),
         }),

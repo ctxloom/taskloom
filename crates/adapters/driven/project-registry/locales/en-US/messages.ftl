@@ -19,4 +19,5 @@ rename-unknown = no project { $id } is registered or has a directory: nothing to
 rename-target-taken = the project id { $id } is taken (a directory, a registered id or another project's alias): choose another
 rename-held = the project { $id } is in use: { $lock } is held by { $holder }; stop it and run the rename again
 not-moved = taskloom's data is to live in { $new }, but that is not there yet and { $old } still holds a registry or lists: nothing is done, so that no list is started empty and no project is given a new id; stop every taskloom and run `taskloom manage migrate home`
+moved-away = taskloom's data moved to { $new }: { $old } is not used any more and nothing is started in it; unset TASKLOOM_HOME, or point it at the new place
 rename-stranded = the project's directory { $from } moved to { $to } but the registry could not be written and the directory could not be moved back ({ $ext_err_txt }): run the rename again to finish it

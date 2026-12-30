@@ -9,7 +9,9 @@
 //! project, bind an id, write the registry or start a list in the new
 //! place: a new id or an empty list would lose the project's tasks as well.
 //! Every way in (resolution, survey, the registry's lock and write, which
-//! each change and rename takes) asks [`refuse`] first.
+//! each change and rename takes) asks [`refuse`] first. Once the move has
+//! made the new place, the older directory is refused by name in the same
+//! ways (a `TASKLOOM_HOME` still at it).
 
 use std::path::Path;
 
@@ -37,6 +39,21 @@ pub(crate) fn refuse(fs: &dyn Fs, registry: &Path) -> Result<(), RegistryError> 
     else {
         return Ok(());
     };
+    // The older directory itself, once the move has made the new place
+    // beside it, whatever TASKLOOM_HOME says: nothing is started there.
+    if let Some(older) = new
+        .parent()
+        .filter(|p| p.file_name().is_some_and(|n| n == OLDER))
+    {
+        let made = older.with_file_name(OWN).join("projects");
+        if fs.symlink_metadata(&made).is_ok() {
+            return Err(RegistryError::MovedAway {
+                old: new.display().to_string(),
+                new: made.display().to_string(),
+            });
+        }
+        return Ok(());
+    }
     let Some(own) = new
         .parent()
         .filter(|p| p.file_name().is_some_and(|n| n == OWN))

@@ -24,6 +24,12 @@ pub fn read(fs: &dyn Fs, projects: &Path) -> Result<Index, RegistryError> {
     index::load(fs, &index_path(projects))
 }
 
+/// The registry file at `path`, migrated in memory and never written; empty
+/// if there is none.
+pub fn read_file(fs: &dyn Fs, path: &Path) -> Result<Index, RegistryError> {
+    index::load(fs, path)
+}
+
 /// The ids of the project directories in `projects`, sorted: a directory
 /// whose name is a valid id.
 pub fn databases(fs: &dyn Fs, projects: &Path) -> Result<Vec<String>, RegistryError> {
