@@ -15,7 +15,14 @@ fn test_each_error_renders_its_english_fallback() {
     let english: Vec<String> = diagnostic_samples().iter().map(|d| d.english()).collect();
     assert_eq!(
         english,
-        ["the working directory is not an absolute path: work/taskloom"]
+        [
+            "the working directory is not an absolute path: work/taskloom",
+            "there is no home to move the task lists from and to: set HOME, or TASKLOOM_HOME and --from",
+            "the place to move the task lists from is the place to move them to (/home/u/.ctxloom): TASKLOOM_HOME still names the older directory, so unset it or point it at the new one, or name the older directory with --from",
+            "cannot move /home/u/.taskloom/projects/jolly-mute-magma: no space left on device",
+            "the list jolly-mute-magma is at /home/u/.ctxloom/projects/jolly-mute-magma/state.db and at /home/u/.taskloom/projects/jolly-mute-magma/state.db, and they differ: neither is changed; keep the one that is right and move the other aside by hand",
+            "the copy /home/u/.taskloom/projects/jolly-mute-magma/state.db.moving exports differently from the list /home/u/.ctxloom/projects/jolly-mute-magma/state.db: it is not put in place, and the list is not changed",
+        ]
     );
 }
 

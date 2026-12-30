@@ -2905,6 +2905,7 @@ dependencies = [
  "os",
  "plan-files",
  "plans-application",
+ "ports",
  "presentation",
  "project-application",
  "project-cli",
@@ -2917,6 +2918,7 @@ dependencies = [
  "tasks-proto",
  "tidemark",
  "tidemark-files",
+ "time",
  "tokio",
 ]
 

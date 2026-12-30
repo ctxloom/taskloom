@@ -23,6 +23,7 @@ jsonl-task-log.workspace = true
 os.workspace = true
 plan-files.workspace = true
 plans-application.workspace = true
+ports.workspace = true
 # The app's descriptor sets (`DESCRIPTOR_SETS`).
 tasks-proto.workspace = true
 presentation.workspace = true
@@ -32,6 +33,8 @@ system.workspace = true
 task-store-sqlite.workspace = true
 tasks-application.workspace = true
 tasks-config.workspace = true
+# The UTC second a list's old file is set aside under.
+time.workspace = true
 
 [dev-dependencies]
 # Rendering catalogs' English (`english_for!`), for the tests that hold it

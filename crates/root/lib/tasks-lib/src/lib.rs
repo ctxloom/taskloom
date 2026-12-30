@@ -23,6 +23,7 @@
 //! catalog [`catalog`] assembles.
 
 mod error;
+mod migrate;
 
 use std::ffi::OsString;
 use std::io;
@@ -43,7 +44,8 @@ use tasks_config::TaskloomConfig;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use error::diagnostic_samples;
-pub use error::{BuildError, EN_US};
+pub use error::{BuildError, MigrateError, EN_US};
+pub use migrate::{Conflict, HomeMigration, Outcome, ProjectMove};
 
 /// The tasks use cases (commands, queries, prune and watch) over the
 /// default adapters: what a command, or one server call, runs on.
