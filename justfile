@@ -177,6 +177,27 @@ install_root := env("TASKLOOM_RS_ROOT", home_directory() / ".local/share/taskloo
 # Build and install the taskloom binary into `install_root` (plan step 9), in
 # the flavour `TASKLOOM_FLAVOUR` names, the purge one by default (owner ruling
 # 2026-11-27); the binary is `taskloom` either way, no suffix.
+#
+# On Linux the program installed is the static one (musl, built by
+# cargo-zigbuild, whose zig supplies the C toolchain), so the one program runs
+# on the machine and in any container image, whatever libc it has: the machine
+# needs zig, cargo-zigbuild and `rustup target add <arch>-unknown-linux-musl`.
+# `scripts/static-binary-check.sh` refuses it first if it names an interpreter
+# or a shared library. The version stamp is the build script's, as for any build.
+# Other systems build and install as cargo does.
+musl_target := arch() + "-unknown-linux-musl"
+target_dir := env("CARGO_TARGET_DIR", TOP / "target")
+
+[linux]
+[no-exit-message]
+install:
+    cargo zigbuild --release --locked --target {{musl_target}} --manifest-path {{TOP}}/crates/root/bin/taskloom/Cargo.toml {{flavour_features}}
+    {{TOP}}/scripts/static-binary-check.sh {{target_dir}}/{{musl_target}}/release/taskloom
+    install -D -m 0755 {{target_dir}}/{{musl_target}}/release/taskloom {{install_root}}/bin/taskloom
+    @echo "ok   install ({{install_root}}/bin/taskloom, static {{musl_target}}; it must come first on PATH, as ~/.zshrc puts it)"
+
+[macos]
+[windows]
 [no-exit-message]
 install:
     cargo install --locked --path {{TOP}}/crates/root/bin/taskloom --root {{install_root}} {{flavour_features}}
