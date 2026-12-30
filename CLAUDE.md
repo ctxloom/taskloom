@@ -272,46 +272,63 @@ files, the config's too. `tasks_lib::Taskloom::older_dir` is `<HOME>/.ctxloom`
 `taskloom manage migrate home [--dry-run] [--from DIR]` is the one thing
 that moves a list there (`tasks-lib`'s `migrate.rs`, its translation in the
 binary's `migrate_home.rs`); no other command runs it, the first command of
-a new build included. Per project: the list's lock taken exclusively and held
-to the end (a list in use is refused and named, the others go on); the list
-copied whole as committed to `state.db.moving` (`SqliteStores::copy_store`:
-never opened through the library, so an older format or a ledger behind this
-build's is copied as it is and never migrated or backed up on the old side);
-the copy checked (read back equal, SQLite's integrity check, and the export
-of old and copy equal where this build can export the old); put in place
-without replacing; the old file and its log set aside as
-`state.db.moved-<UTC time>`, and a DIRECTORY `state.db` with a `README.txt`
-naming the new place left at the old path. A build that opens that path
-meets the directory: this build refuses it as `task-store-sqlite-moved`
-(`stand`: a directory holding the note), an older one as SQLite's own
-failure to open a directory; neither starts an empty list. What sits beside
-a list that is taskloom's (`state.db.pre-*` and their log files, the export
-and digest of a crossing) is copied over, never moved, never over a file
-there; the lock, its holder's record and a list's own log and shared memory
-are not. Nothing is deleted. ctxloom's `sessions`, `locks`, `worktrees`,
-`keys` and `seal.key` are never entered: only the names in a project's
-directory are read. The older registry goes over last, under both
-registries' locks, its entries (times kept) and old names merged
-(`project_registry::files`); a path under two ids in the registries together
-is named and none of its entries goes over; an entry of a refused project does
-not either. Each step is judged by the files it left, so a run cut short
-after any step is finished by the next, no list lost or doubled. A
-`TASKLOOM_HOME` still naming the older directory is the same place as the
-source and is refused (`tasks-lib-migrate-same-place`). Until a list is
-moved, nothing starts it empty in the new place: where the data directory is
-a `.taskloom` and `.ctxloom/projects/<id>/state.db` beside it is a FILE with
-no list of that id in the new place, every resolution of the project is
-refused (`project-registry-list-not-moved`, naming both places and `manage
-migrate home`); with a registry in the older directory and none in the new,
-every resolution is refused likewise (`project-registry-registry-not-moved`),
-so no project is given a new id. A `TASKLOOM_HOME` that is no `.taskloom` is
-not concerned. The move leaves a registry in the new place whenever the older
-one exists. The report says how each list was checked (`checked`:
-`bytes+integrity`, or `bytes+integrity+export` where this build could export
-the old list). The project-registry crate is kept byte-identical on the pin
-branch `ctxloom/own-home-on-9aec7f7` (angzarr 82f01b8), which ctxloom's
-installer compares. The JSONL task logs
-(`<data dir>/tasks`, Go's) are not moved.
+a new build included. It is ALL OR NOTHING (the owner's ruling, 2026-12-30),
+and only one place is ever valid: `~/.taskloom/projects` is made by one
+rename, last.
+1. Everything is looked at and locked (the older registry's lock and every
+   list's `state.db.lock`, held to the end): a list in use, a link where a
+   list or a project directory is, a name that is no id holding a list, a
+   directory that cannot be read, a directory registered for two projects, a
+   registry this build cannot read, something already in the new place, a
+   list and a list set aside both. Every obstacle is named in one answer
+   and nothing is changed (exit 48). Room is not asked up front (the seam
+   has no way): a full disk fails step 2, before any old list is touched.
+2. Each list is copied whole as committed (`SqliteStores::copy_store`: never
+   opened through the library, so an older format or a ledger behind this
+   build's is copied as it is, never migrated or backed up on the old side)
+   into `~/.taskloom/.projects.preparing`, and checked: read back equal,
+   SQLite's integrity check, and the export of old and copy equal where this
+   build can export the old list. The answer says for each list which
+   (`checked`): every list the installed build wrote has its ledger behind
+   this build's, so only bytes and integrity were compared. Side files that
+   are taskloom's (`state.db.pre-*` and their log files, the export and
+   digest of a crossing) are copied, never moved; the lock, its holder's
+   record and a list's own log and shared memory are not. The registry with
+   its old names is written new. A prepared directory a killed run left is
+   removed and made again whole.
+3. Each old list is renamed `state.db.moved-<UTC time>` (and its log and
+   shared memory) and a DIRECTORY `state.db` with a `README.txt` naming the
+   new place put there at once (made whole beforehand). A build that opens
+   that path meets the directory: this build refuses it as
+   `task-store-sqlite-moved`, an older one fails in SQLite; neither starts
+   an empty list.
+4. One rename makes the prepared directory `~/.taskloom/projects`.
+Until then `project-registry` refuses every way in
+(`project-registry-not-moved`, naming both places and the command):
+resolving a project, a survey, every writer through the registry's lock and
+write (`manage doctor heal` and the rest), a rename; where the data
+directory is a `.taskloom` whose `projects` is not there while
+`.ctxloom/projects` holds `index.yaml` or any project directory with a
+`state.db` of any kind (a link and a directory count; an older directory
+that cannot be read is refused, not read as empty). A `TASKLOOM_HOME` that
+is no `.taskloom` is not concerned. A move run again after a kill takes as
+a list's source its `state.db` where that is a file, else the file set
+aside, and goes on from step 1. How each kill ends: the prepared directory
+is rebuilt; an old taskloom that wrote to a list before it was set aside is
+in the copy made then; an old taskloom that made a list in the gap between a
+file's setting aside and its note leaves a project with both, which is
+named (`tasks-lib-migrate-both-lists`) and decided by nobody; a connection
+that ignores the lock can still write into `state.db.moved-*` after the
+move, and the answer says so. A move finished is run again in no time: it
+opens no note directory. Nothing is deleted; ctxloom's `sessions`, `locks`,
+`worktrees`, `keys` and `seal.key` are never entered. `--from` names the
+older directory, an error where it is not there (the default not there is
+"nothing to move", exit 0); a `TASKLOOM_HOME` still naming the older
+directory is the same place and is refused (`tasks-lib-migrate-same-place`).
+The JSONL task logs (`<data dir>/tasks`, Go's) are not moved. The project-
+registry crate is kept byte-identical on the pin branch
+`ctxloom/own-home-on-9aec7f7` (angzarr 82f01b8), which ctxloom's installer
+compares.
 
 ### The project registry, `<data dir>/projects/index.yaml`
 
