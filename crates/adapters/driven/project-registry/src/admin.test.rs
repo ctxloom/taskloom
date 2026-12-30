@@ -6,7 +6,7 @@ use ports::{Change, IdSource, ProjectAdmin, Registered, Survey};
 
 use crate::index;
 use crate::tests::{git, names, text, World};
-use crate::ProjectRegistry;
+use crate::{Environment, ProjectRegistry};
 
 impl World {
     fn register(&self, id: &str, path: &str) {
@@ -414,4 +414,30 @@ fn test_a_survey_reports_a_legacy_marker_beside_the_marker_and_adopts_nothing() 
         Some("root-id"),
         "a conflict is surveyed, not refused"
     );
+}
+
+// taskloom's data is in a directory of its own, and ctxloom keeps a directory
+// per project under `~/.ctxloom/projects`: removing a project whose
+// directory is gone deletes taskloom's files and never ctxloom's.
+#[test]
+fn test_removing_a_database_leaves_ctxlooms_directory_of_the_same_project_alone() {
+    let world = World::new();
+    let ctxloom = world.home().join(".ctxloom/projects/stray-id");
+    world.write(&ctxloom.join("sessions/s1/home/note"), "a session");
+    world.write(&ctxloom.join("locks/s1.lock"), "");
+    let own = world.home().join(".taskloom");
+    world.write(&own.join("projects/stray-id/state.db"), "tasks");
+    world.write(&own.join("projects/stray-id/state.db.pre-9-x"), "backup");
+    let environment = Environment {
+        data_dir: Some(own.clone()),
+        ..world.env()
+    };
+    let mut registry = ProjectRegistry::new(world.fs(), environment, names(&[]));
+    let seen = registry.survey(None).unwrap();
+    registry
+        .apply(&seen, &[Change::RemoveDatabase { id: s("stray-id") }])
+        .unwrap();
+    assert!(!world.exists(&own.join("projects/stray-id")));
+    assert!(world.exists(&ctxloom.join("sessions/s1/home/note")));
+    assert!(world.exists(&ctxloom.join("locks/s1.lock")));
 }

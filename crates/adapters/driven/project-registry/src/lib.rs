@@ -29,6 +29,7 @@
 
 mod admin;
 mod error;
+pub mod files;
 mod id;
 mod index;
 mod path;

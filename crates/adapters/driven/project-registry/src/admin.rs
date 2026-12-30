@@ -146,7 +146,7 @@ impl<N> ProjectAdmin for ProjectRegistry<N> {
 /// The ids with a directory of their own under `projects`, sorted: what is
 /// not a directory (the registry, its lock, a symlink) or not named as a
 /// project id is left out.
-fn databases(fs: &dyn Fs, projects: &Path) -> Result<Vec<String>, RegistryError> {
+pub(crate) fn databases(fs: &dyn Fs, projects: &Path) -> Result<Vec<String>, RegistryError> {
     let listing = match fs.read_dir(projects) {
         Ok(listing) => listing,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
