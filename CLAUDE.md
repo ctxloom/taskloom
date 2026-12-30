@@ -297,7 +297,20 @@ is named and none of its entries goes over; an entry of a refused project does
 not either. Each step is judged by the files it left, so a run cut short
 after any step is finished by the next, no list lost or doubled. A
 `TASKLOOM_HOME` still naming the older directory is the same place as the
-source and is refused (`tasks-lib-migrate-same-place`). The JSONL task logs
+source and is refused (`tasks-lib-migrate-same-place`). Until a list is
+moved, nothing starts it empty in the new place: where the data directory is
+a `.taskloom` and `.ctxloom/projects/<id>/state.db` beside it is a FILE with
+no list of that id in the new place, every resolution of the project is
+refused (`project-registry-list-not-moved`, naming both places and `manage
+migrate home`); with a registry in the older directory and none in the new,
+every resolution is refused likewise (`project-registry-registry-not-moved`),
+so no project is given a new id. A `TASKLOOM_HOME` that is no `.taskloom` is
+not concerned. The move leaves a registry in the new place whenever the older
+one exists. The report says how each list was checked (`checked`:
+`bytes+integrity`, or `bytes+integrity+export` where this build could export
+the old list). The project-registry crate is kept byte-identical on the pin
+branch `ctxloom/own-home-on-9aec7f7` (angzarr 82f01b8), which ctxloom's
+installer compares. The JSONL task logs
 (`<data dir>/tasks`, Go's) are not moved.
 
 ### The project registry, `<data dir>/projects/index.yaml`
