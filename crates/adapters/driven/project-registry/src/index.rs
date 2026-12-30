@@ -1,4 +1,4 @@
-//! The home registry, `~/.ctxloom/projects/index.yaml`: every project id
+//! The home registry, `~/.taskloom/projects/index.yaml`: every project id
 //! and the path it was registered for, a tidemark-versioned file
 //! (`schema_version`, at [`SCHEMA_VERSION`]) in tidemark's YAML form
 //! (`tidemark-yaml`). Taskloom owns it: every write to it is taskloom's,

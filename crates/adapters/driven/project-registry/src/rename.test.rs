@@ -516,3 +516,32 @@ fn test_a_lock_that_cannot_be_opened_fails_the_rename() {
     ));
     assert!(world.exists(&world.dir("old-id")));
 }
+
+// taskloom's directory is its own: a rename moves it and its registry, and
+// the project's directory under `~/.ctxloom/projects` (ctxloom's sessions,
+// locks and worktrees) stays, for ctxloom to move itself.
+#[test]
+fn test_renaming_moves_tasklooms_directory_only_and_never_ctxloom_s_of_the_same_id() {
+    let world = World::new();
+    let ctxloom = world.home().join(".ctxloom/projects/old-id");
+    world.write(&ctxloom.join("sessions/s1/home/note"), "a session");
+    world.write(&ctxloom.join("locks/s1.lock"), "");
+    let own = world.home().join(".taskloom");
+    world.write(&own.join("projects/old-id/state.db"), "tasks");
+    let environment = crate::Environment {
+        data_dir: Some(own.clone()),
+        ..world.env()
+    };
+    let registry = crate::ProjectRegistry::new(world.fs(), environment, crate::tests::names(&[]));
+    assert_eq!(
+        registry.rename_project("old-id", "new-id", true),
+        Ok(Renamed::Made)
+    );
+    assert_eq!(world.read(&own.join("projects/new-id/state.db")), "tasks");
+    assert!(!world.exists(&own.join("projects/old-id")));
+    assert!(
+        world.exists(&ctxloom.join("sessions/s1/home/note")),
+        "ctxloom's is its own to move"
+    );
+    assert!(!world.exists(&world.home().join(".ctxloom/projects/new-id")));
+}

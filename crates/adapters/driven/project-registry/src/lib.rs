@@ -17,7 +17,7 @@
 //! worktree to be committed and merged back over the primary's. A write with none of these mints an id, under the
 //! registry's lock, and binds it in both the registry and the marker; a read
 //! with none finds no project. The store is
-//! `~/.ctxloom/projects/<id>/state.db`.
+//! `~/.taskloom/projects/<id>/state.db`.
 //!
 //! The same registry is behind the `ProjectAdmin` port: a survey of what
 //! a directory's identity rests on, and changes to markers, the registry
@@ -29,10 +29,12 @@
 
 mod admin;
 mod error;
+pub mod files;
 mod id;
 mod index;
 mod path;
 mod rename;
+mod unmoved;
 mod worktree;
 
 use std::path::{Path, PathBuf};
@@ -59,7 +61,7 @@ pub const MINT_ATTEMPTS: u32 = 100;
 pub struct Environment {
     /// HOME: where the home's config is.
     pub home: Option<PathBuf>,
-    /// taskloom's data directory (TASKLOOM_HOME, else `$HOME/.ctxloom`):
+    /// taskloom's data directory (TASKLOOM_HOME, else `$HOME/.taskloom`):
     /// the directory that holds `projects/`.
     pub data_dir: Option<PathBuf>,
     /// The work root, overriding the search for `.git`.
@@ -238,6 +240,7 @@ impl<N> ProjectRegistry<N> {
     /// project the registry holds no path for).
     fn project(&self, id: String, root: Option<String>) -> Result<Project, RegistryError> {
         let store = self.data_dir()?.join("projects").join(&id).join("state.db");
+        self.refuse_unmoved_list(&id, &store)?;
         Ok(Project {
             id,
             root,
@@ -357,6 +360,7 @@ impl<N: Names> ProjectRegistry<N> {
         pinned: Option<&str>,
         write: bool,
     ) -> Result<Option<Project>, RegistryError> {
+        self.refuse_unmoved_registry()?;
         if let Some((id, _)) = self.pinned(pinned)? {
             let index = index::load(&*self.fs, &index::path(self.data_dir()?))?;
             let id = index.canonical_id(&id).to_string();
