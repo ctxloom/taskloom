@@ -63,6 +63,11 @@ pub enum StoreOpenError {
     /// A file of the crossing at `path` could not be read, moved or
     /// removed.
     Crossing { path: String, detail: String },
+    /// A directory is where the store's file was: `manage migrate home`
+    /// moved the list to taskloom's own directory and left this, with a
+    /// note naming the new place (`note`), so that nothing starts an empty
+    /// list here. Never opened, nothing made beside it.
+    Moved { path: String, note: String },
 }
 
 /// The arg `holder` of [`StoreOpenError::Held`] where the holder left no
@@ -95,6 +100,7 @@ impl StoreOpenError {
             StoreOpenError::BackupExists { .. } => code!("backup-exists"),
             StoreOpenError::NotAnExport { .. } => code!("not-an-export"),
             StoreOpenError::Crossing { .. } => code!("crossing"),
+            StoreOpenError::Moved { .. } => code!("moved"),
         }
     }
 
@@ -126,6 +132,10 @@ impl StoreOpenError {
                 ("digest", digest.as_str().into()),
             ],
             StoreOpenError::NeedsImport { path } => vec![("path", path.as_str().into())],
+            StoreOpenError::Moved { path, note } => vec![
+                ("path", path.as_str().into()),
+                ("note", note.as_str().into()),
+            ],
             StoreOpenError::BackupExists { path, backup } => vec![
                 ("path", path.as_str().into()),
                 ("backup", backup.as_str().into()),
@@ -231,6 +241,10 @@ pub fn diagnostic_samples() -> Vec<Box<dyn Diagnostic>> {
         Box::new(StoreOpenError::Crossing {
             path: format!("{}/state.db.crossing", path()),
             detail: "no space left on device".to_string(),
+        }),
+        Box::new(StoreOpenError::Moved {
+            path: format!("{}/state.db", path()),
+            note: format!("{}/state.db/README.txt", path()),
         }),
     ]
 }

@@ -15,3 +15,4 @@ needs-import = the store { $path } was written by an older taskloom, and its exp
 backup-exists = cannot move the store { $path } aside to { $backup }: something is there already, and it is never overwritten
 not-an-export = line { $line } of { $path } is not an older taskloom's { $kind } envelope
 crossing = cannot read, move or remove { $path } while crossing: { $ext_err_txt }
+moved = the list that was at { $path } moved to taskloom's own directory (~/.taskloom/projects): { $note } names where; point TASKLOOM_HOME at that directory, or use a taskloom that keeps its data there

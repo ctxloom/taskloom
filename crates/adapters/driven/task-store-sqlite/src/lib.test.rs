@@ -23,7 +23,7 @@ use angzarr_ports::{Mark, PositionKey, PositionStore, Purge};
 use coded_diagnostic::{code, Arg, Diagnostic};
 use file_system::{Fs, Os, Perms, Rooted};
 use os::Mode;
-use ports::{Checked, Project, StoreCheck, TaskStores, WatchedStores};
+use ports::{Checked, Project, StoreCheck, StoreExport, TaskStores, WatchedStores};
 use prost_types::Timestamp;
 
 use super::SqliteStores;
@@ -546,6 +546,98 @@ fn test_a_store_that_predates_angzarr_embedded_is_refused_naming_its_backup() {
     let token = block_on(stores.change_token(&project)).map(drop).err();
     assert_eq!(args(token), expected, "to watch");
     assert_eq!(home.read(&path), before, "the file as it was: not migrated");
+}
+
+// ------------------------------------------------------------ a list that moved
+//
+// `manage migrate home` leaves a DIRECTORY at the old `state.db`, holding a
+// note naming the new place: whoever meets it fails with an error, and no
+// build starts an empty list there.
+
+const MOVED: &str = code!("moved");
+
+/// A store's path that is a directory with a note in it, as a moved list
+/// leaves it.
+fn moved_list(home: &Home, id: &str) -> PathBuf {
+    let path = store_in(home.path(), id);
+    home.mkdir(&path);
+    home.write(&path.join("README.txt"), b"moved to /elsewhere");
+    path
+}
+
+#[test]
+fn test_a_directory_where_the_store_was_is_refused_naming_it_by_every_way_in() {
+    let home = Home::new();
+    let path = moved_list(&home, "jolly-mute-magma");
+    let project = project("jolly-mute-magma", path.clone());
+    let expected = vec![
+        ("path", path.display().to_string()),
+        ("note", path.join("README.txt").display().to_string()),
+    ];
+    let args = |refusal: Option<StoreError>| {
+        let refusal = refusal.expect("refused, never opened");
+        keyed(&refusal, MOVED).unwrap_or_else(|| panic!("keyed {MOVED}: {refusal}"))
+    };
+
+    let mut stores = home.stores();
+    let written = block_on(stores.open(&project)).map(drop).err();
+    assert_eq!(args(written), expected, "to write");
+    let read = block_on(stores.open_existing(&project)).map(drop).err();
+    assert_eq!(args(read), expected, "to read");
+    let token = block_on(stores.change_token(&project)).map(drop).err();
+    assert_eq!(args(token), expected, "to watch");
+    let checked = stores.check(&path).expect_err("not checked");
+    assert_eq!(checked.code(), MOVED, "to check");
+    let exported = stores
+        .export(&path, &[], &mut Vec::new())
+        .expect_err("not exported");
+    assert_eq!(exported.code(), MOVED, "to export");
+}
+
+#[test]
+fn test_a_refused_moved_list_is_left_as_it_was_with_no_lock_and_no_file_made() {
+    let home = Home::new();
+    let path = moved_list(&home, "jolly-mute-magma");
+    let dir = path.parent().unwrap().to_path_buf();
+    let names = |home: &Home| {
+        let mut names: Vec<_> = home
+            .rooted
+            .read_dir(&dir)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
+        names.sort();
+        names
+    };
+    let before = names(&home);
+    let mut stores = home.stores();
+    block_on(stores.open(&project("jolly-mute-magma", path.clone())))
+        .map(drop)
+        .unwrap_err();
+    assert_eq!(
+        names(&home),
+        before,
+        "no state.db.lock, no database beside it"
+    );
+    assert_eq!(home.read(&path.join("README.txt")), b"moved to /elsewhere");
+}
+
+// What an older build does with that directory is SQLite's own: the path is
+// no database, and the open fails. This is the code path every build before
+// this refusal takes at the same place (`connect::to_write` on the file's
+// real path, after `probe` fails to read a ledger and calls it current).
+#[test]
+fn test_a_build_without_the_refusal_still_fails_on_a_directory_and_starts_no_list() {
+    let home = Home::new();
+    let path = moved_list(&home, "jolly-mute-magma");
+    let real = home.real(&path);
+    let opened = block_on(connect::to_write(&real, &Settings::default()));
+    assert!(opened.is_err(), "a directory is no database");
+    assert!(
+        home.rooted.symlink_metadata(&path).unwrap().kind == file_system::Kind::Dir,
+        "and it is still the directory"
+    );
 }
 
 // ------------------------------------------------------------ exporting

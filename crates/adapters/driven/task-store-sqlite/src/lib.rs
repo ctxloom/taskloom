@@ -451,6 +451,10 @@ async fn check(path: &Path) -> Result<Checked, StoreError> {
     })
 }
 
+/// The note in the directory a moved list leaves at its `state.db`
+/// (`manage migrate home`), naming where the list is now.
+pub const MOVED_NOTE: &str = "README.txt";
+
 /// The first migration of the store format this build reads
 /// (angzarr-store-sqlite's 0011, `import`): a ledger without it is a store
 /// an older build wrote, in a format this build cannot open (spec 2715504
@@ -462,6 +466,10 @@ const FORMAT_FROM: i64 = 11;
 /// judged before any open, which would migrate it, back it up or make
 /// files beside it:
 ///
+/// - moved: a directory there holding the note a move of the list to
+///   taskloom's own directory leaves, refused so no build starts an empty
+///   list in its place (a directory without the note is no database either,
+///   and is the store's own to refuse when it is opened);
 /// - absent: no file there;
 /// - annals-store-sql's, a store from before angzarr-embedded (ruling D2),
 ///   refused naming its backup: its ledger holds only the first migration,
@@ -478,6 +486,17 @@ const FORMAT_FROM: i64 = 11;
 /// cannot be read at all (no database, damage) is the store's own to
 /// refuse when it is opened.
 async fn stand(fs: &dyn Fs, real: &Path, path: &Path) -> Result<Standing, StoreOpenError> {
+    let note = path.join(MOVED_NOTE);
+    let moved = fs
+        .symlink_metadata(path)
+        .is_ok_and(|m| m.kind == file_system::Kind::Dir)
+        && fs.exists(&note).unwrap_or(false);
+    if moved {
+        return Err(StoreOpenError::Moved {
+            path: path.display().to_string(),
+            note: note.display().to_string(),
+        });
+    }
     if !fs.exists(path).unwrap_or(true) {
         return Ok(Standing::Absent);
     }

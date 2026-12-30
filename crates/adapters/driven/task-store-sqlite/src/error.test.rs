@@ -72,6 +72,11 @@ fn test_each_error_displays_its_code_and_args_never_english() {
                 code!("crossing"),
                 r#" path=/home/u/.ctxloom/projects/jolly-mute-magma/state.db.crossing ext_err_txt="no space left on device""#
             ),
+            concat!(
+                code!("moved"),
+                " path=/home/u/.ctxloom/projects/jolly-mute-magma/state.db \
+             note=/home/u/.ctxloom/projects/jolly-mute-magma/state.db/README.txt"
+            ),
         ]
     );
 }
