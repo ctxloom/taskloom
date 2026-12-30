@@ -120,3 +120,32 @@ fn test_the_lock_is_a_file_beside_the_store() {
     assert_eq!(lock_file(&store), store.with_file_name("state.db.lock"));
     assert!(fs.exists(&lock_file(&store)).unwrap());
 }
+
+// A dry run of the move looks at the lock without taking it: it makes no
+// file and records no holder.
+#[test]
+fn test_a_look_at_a_free_lock_finds_no_holder_and_makes_no_file() {
+    let fs = Arc::new(Rooted::temp().unwrap());
+    let store = store(&fs);
+    assert_eq!(super::held_by(&*fs, &store), Ok(None));
+    assert!(!fs.exists(&lock_file(&store)).unwrap(), "no lock file made");
+    assert!(!fs.exists(&holder_file(&store)).unwrap(), "no record made");
+    // And once there is a lock file, free.
+    drop(take_shared(fs.clone(), &store, &mut never()).unwrap());
+    assert_eq!(super::held_by(&*fs, &store), Ok(None));
+}
+
+#[test]
+fn test_a_look_at_a_held_lock_names_the_holder_and_lets_it_keep_it() {
+    let fs = Arc::new(Rooted::temp().unwrap());
+    let store = store(&fs);
+    let shared = take_shared(fs.clone(), &store, &mut never()).unwrap();
+    let held = super::held_by(&*fs, &store).unwrap().expect("held");
+    assert!(held.starts_with(&std::process::id().to_string()), "{held}");
+    assert!(
+        ExclusiveLock::take(fs.clone(), &store).is_err(),
+        "still held after the look"
+    );
+    drop(shared);
+    assert_eq!(super::held_by(&*fs, &store), Ok(None));
+}

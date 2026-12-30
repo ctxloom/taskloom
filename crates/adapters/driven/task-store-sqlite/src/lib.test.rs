@@ -26,6 +26,8 @@ use os::Mode;
 use ports::{Checked, Project, StoreCheck, StoreExport, TaskStores, WatchedStores};
 use prost_types::Timestamp;
 
+use sqlx::{ConnectOptions, Connection};
+
 use super::SqliteStores;
 
 #[path = "damage.test.rs"]
@@ -638,6 +640,151 @@ fn test_a_build_without_the_refusal_still_fails_on_a_directory_and_starts_no_lis
         home.rooted.symlink_metadata(&path).unwrap().kind == file_system::Kind::Dir,
         "and it is still the directory"
     );
+}
+
+// ------------------------------------------------------------ copying
+//
+// `copy_store` is what `manage migrate home` copies a list with: whole, as
+// committed, verified, and the store it copies from never opened by the
+// library (so never migrated, backed up or refused for its format).
+
+/// An older build's store (the crossing's fixture), and one whose ledger is
+/// behind this build's migrations.
+const OLDER_FORMAT: &[u8] = include_bytes!("../testdata/369f1bd.db");
+const BEHIND: &[u8] = include_bytes!("../testdata/before-0005.db");
+
+fn copy_error(home: &Home, from: &Path, to: &Path) -> coded_diagnostic::Report {
+    home.stores().copy_store(from, to).expect_err("not copied")
+}
+
+#[test]
+fn test_a_copy_holds_what_the_store_holds_and_opens_as_the_store_does() {
+    let home = Home::new();
+    let from = store_in(home.path(), "jolly-mute-magma");
+    written(&home, &from);
+    let to = from.with_file_name("state.db.moving");
+    home.stores().copy_store(&from, &to).unwrap();
+    assert_eq!(
+        home.read(&to),
+        home.read(&from),
+        "byte for byte, as committed"
+    );
+    block_on(async {
+        let copy = open(&home.real(&to)).await.unwrap();
+        assert_eq!(pages(&copy, stream(1)).await.len(), 2);
+        copy.close().await.unwrap();
+    });
+    home.stores()
+        .check(&to)
+        .map(|checked| assert_eq!(checked, Checked::Intact))
+        .unwrap();
+}
+
+#[test]
+fn test_a_copy_holds_the_commits_still_in_the_log_of_a_store_held_open() {
+    let home = Home::new();
+    let from = store_in(home.path(), "jolly-mute-magma");
+    home.mkdir(from.parent().unwrap());
+    let to = from.with_file_name("state.db.moving");
+    block_on(async {
+        let store = open(&home.real(&from)).await.unwrap();
+        append(
+            &store,
+            stream(1),
+            0,
+            &[event(0, 1), event(1, 2), event(2, 3)],
+        )
+        .await;
+        // Not closed: the commits are in the log.
+        home.stores().copy_store(&from, &to).unwrap();
+        store.close().await.unwrap();
+    });
+    block_on(async {
+        let copy = open(&home.real(&to)).await.unwrap();
+        assert_eq!(pages(&copy, stream(1)).await.len(), 3);
+        copy.close().await.unwrap();
+    });
+}
+
+#[test]
+fn test_a_store_of_an_older_format_or_behind_in_its_migrations_is_copied_as_it_is_and_never_migrated(
+) {
+    for (name, bytes) in [("older format", OLDER_FORMAT), ("behind", BEHIND)] {
+        let home = Home::new();
+        let from = store_in(home.path(), "jolly-mute-magma");
+        home.mkdir(from.parent().unwrap());
+        home.write(&from, bytes);
+        let ledger_before = ledger(&home, &from);
+        let to = from.with_file_name("state.db.moving");
+        home.stores().copy_store(&from, &to).unwrap();
+        assert_eq!(home.read(&to), home.read(&from), "{name}: byte for byte");
+        assert_eq!(ledger(&home, &from), ledger_before, "{name}: not migrated");
+        assert_eq!(ledger(&home, &to), ledger_before, "{name}: as it was");
+        assert_eq!(
+            backups(&home, &from),
+            Vec::<PathBuf>::new(),
+            "{name}: no backup made"
+        );
+    }
+}
+
+#[test]
+fn test_a_copy_never_overwrites_and_leaves_the_file_there_as_it_was() {
+    let home = Home::new();
+    let from = store_in(home.path(), "jolly-mute-magma");
+    written(&home, &from);
+    let to = from.with_file_name("state.db.moving");
+    home.write(&to, b"somebody's");
+    copy_error(&home, &from, &to);
+    assert_eq!(home.read(&to), b"somebody's");
+}
+
+#[test]
+fn test_a_store_another_connection_is_writing_is_refused_in_use_and_no_copy_is_left() {
+    let home = Home::new();
+    let from = store_in(home.path(), "jolly-mute-magma");
+    written(&home, &from);
+    let to = from.with_file_name("state.db.moving");
+    let real = home.real(&from);
+    let refused = block_on(async {
+        let mut writer = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(&real)
+            .connect()
+            .await
+            .unwrap();
+        sqlx::query("BEGIN IMMEDIATE")
+            .execute(&mut writer)
+            .await
+            .unwrap();
+        let refused = copy_error(&home, &from, &to);
+        sqlx::query("ROLLBACK").execute(&mut writer).await.unwrap();
+        writer.close().await.unwrap();
+        refused
+    });
+    assert_eq!(refused.code(), code!("in-use"));
+    assert!(!home.exists(&to), "no copy left behind");
+}
+
+#[test]
+fn test_a_file_that_is_no_database_is_not_copied_and_no_copy_is_left() {
+    let home = Home::new();
+    let from = store_in(home.path(), "jolly-mute-magma");
+    home.mkdir(from.parent().unwrap());
+    home.write(&from, b"not a database");
+    let to = from.with_file_name("state.db.moving");
+    assert_eq!(copy_error(&home, &from, &to).code(), code!("copy"));
+    assert!(!home.exists(&to));
+}
+
+#[test]
+fn test_a_copy_of_no_store_is_refused() {
+    let home = Home::new();
+    let from = store_in(home.path(), "jolly-mute-magma");
+    home.mkdir(from.parent().unwrap());
+    let to = from.with_file_name("state.db.moving");
+    assert_eq!(copy_error(&home, &from, &to).code(), code!("copy"));
+    assert!(!home.exists(&from), "nothing made at the source");
+    assert!(!home.exists(&to));
 }
 
 // ------------------------------------------------------------ exporting

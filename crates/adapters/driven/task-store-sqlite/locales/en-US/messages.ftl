@@ -16,3 +16,5 @@ backup-exists = cannot move the store { $path } aside to { $backup }: something 
 not-an-export = line { $line } of { $path } is not an older taskloom's { $kind } envelope
 crossing = cannot read, move or remove { $path } while crossing: { $ext_err_txt }
 moved = the list that was at { $path } moved to taskloom's own directory (~/.taskloom/projects): { $note } names where; point TASKLOOM_HOME at that directory, or use a taskloom that keeps its data there
+in-use = the store { $path } is being written by something that does not take its lock, so it cannot be copied as committed: stop every taskloom and run it again
+copy = cannot copy the store { $path } whole and verified: { $ext_err_txt }

@@ -77,6 +77,14 @@ fn test_each_error_displays_its_code_and_args_never_english() {
                 " path=/home/u/.ctxloom/projects/jolly-mute-magma/state.db \
              note=/home/u/.ctxloom/projects/jolly-mute-magma/state.db/README.txt"
             ),
+            concat!(
+                code!("in-use"),
+                " path=/home/u/.ctxloom/projects/jolly-mute-magma/state.db"
+            ),
+            concat!(
+                code!("copy"),
+                r#" path=/home/u/.ctxloom/projects/jolly-mute-magma/state.db ext_err_txt="database disk image is malformed""#
+            ),
         ]
     );
 }

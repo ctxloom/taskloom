@@ -85,6 +85,7 @@
 //! - Errors are angzarr-ports' [`StoreError`]; this crate's own refusals
 //!   travel in it as a cause, its code and args.
 
+mod copy;
 mod crossing;
 mod error;
 mod lock;
@@ -111,7 +112,7 @@ use sqlx::{ConnectOptions, Connection};
 #[cfg(any(test, feature = "test-support"))]
 pub use error::diagnostic_samples;
 pub use error::{StoreOpenError, EN_US};
-pub use lock::ExclusiveLock;
+pub use lock::{held_by, ExclusiveLock};
 use lock::{take_shared, within, SharedLock, SHARED_WAIT};
 
 /// A directory only its owner may enter: a store's, and each one its open
@@ -250,6 +251,41 @@ impl SqliteStores {
             Some(held) => release(held).await,
             None => Ok(()),
         }
+    }
+}
+
+impl SqliteStores {
+    /// The database at `from` copied whole to the new file `to` (made
+    /// 0600; one that is there is never overwritten), as it is committed:
+    /// its log checkpointed and truncated into the file, then, with the
+    /// write lock held so no writer changes it meanwhile, its bytes read,
+    /// written and made durable. The copy is verified before this returns:
+    /// read back equal to the bytes read, and intact by SQLite's own check.
+    /// The library never opens `from`: a store of an older format, or one
+    /// behind this build's migrations, is copied as it is, never migrated or
+    /// backed up. A store another connection is writing is refused
+    /// ([`StoreOpenError::InUse`]), and no copy is left behind on any
+    /// failure. Synchronous, on a runtime of its own on a thread of its own,
+    /// as the check is.
+    pub fn copy_store(&mut self, from: &Path, to: &Path) -> Result<(), Report> {
+        let fs = &*self.fs;
+        let source = real(fs, from).map_err(|e| Report::of(&e))?;
+        let target = real(fs, to).map_err(|e| Report::of(&e))?;
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let runtime = tokio::runtime::Builder::new_current_thread()
+                        .enable_time()
+                        .build()
+                        .map_err(|e| StoreOpenError::NoRuntime {
+                            detail: e.to_string(),
+                        })?;
+                    runtime.block_on(copy::copy(fs, from, &source, to, &target))
+                })
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        })
+        .map_err(|e| Report::of(&e))
     }
 }
 

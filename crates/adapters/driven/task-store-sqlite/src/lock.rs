@@ -146,6 +146,34 @@ fn refused(fs: &dyn Fs, store: &Path, error: LockError) -> StoreOpenError {
     }
 }
 
+/// Who holds the lock of the store at `store`, as `<pid> <command line>`
+/// (`unknown` where the holder left no record), or none if it is free:
+/// asked by taking it exclusively and letting go at once, on a file that is
+/// opened read-only and never made. For a dry run, which takes no lock for
+/// good and changes nothing.
+pub fn held_by(fs: &dyn Fs, store: &Path) -> Result<Option<String>, StoreOpenError> {
+    let lock = lock_file(store);
+    let failed = |e: std::io::Error| StoreOpenError::Lock {
+        path: lock.display().to_string(),
+        detail: e.to_string(),
+    };
+    let file = match fs.open(&lock, Open::Read) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(failed(e)),
+    };
+    if fs
+        .os()
+        .try_lock(&file, LockKind::Exclusive)
+        .map_err(failed)?
+    {
+        return Ok(None);
+    }
+    Ok(Some(read_holder(fs, store).unwrap_or_else(|| {
+        crate::error::HOLDER_UNKNOWN.to_string()
+    })))
+}
+
 /// A lock held, and this process's record of holding it, removed on drop.
 #[derive(Debug)]
 struct Taken {

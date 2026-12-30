@@ -68,6 +68,12 @@ pub enum StoreOpenError {
     /// note naming the new place (`note`), so that nothing starts an empty
     /// list here. Never opened, nothing made beside it.
     Moved { path: String, note: String },
+    /// The store at `path` is being written by something that does not take
+    /// its lock (a build before the lock), so it cannot be copied as it is
+    /// committed: nothing was copied.
+    InUse { path: String },
+    /// The store at `path` could not be copied or its copy verified.
+    Copy { path: String, detail: String },
 }
 
 /// The arg `holder` of [`StoreOpenError::Held`] where the holder left no
@@ -101,6 +107,8 @@ impl StoreOpenError {
             StoreOpenError::NotAnExport { .. } => code!("not-an-export"),
             StoreOpenError::Crossing { .. } => code!("crossing"),
             StoreOpenError::Moved { .. } => code!("moved"),
+            StoreOpenError::InUse { .. } => code!("in-use"),
+            StoreOpenError::Copy { .. } => code!("copy"),
         }
     }
 
@@ -111,7 +119,8 @@ impl StoreOpenError {
             | StoreOpenError::Unplaced { path, detail }
             | StoreOpenError::Restrict { path, detail }
             | StoreOpenError::Lock { path, detail }
-            | StoreOpenError::Crossing { path, detail } => vec![
+            | StoreOpenError::Crossing { path, detail }
+            | StoreOpenError::Copy { path, detail } => vec![
                 ("path", path.as_str().into()),
                 ("ext_err_txt", detail.as_str().into()),
             ],
@@ -131,7 +140,9 @@ impl StoreOpenError {
                 ("export", export.as_str().into()),
                 ("digest", digest.as_str().into()),
             ],
-            StoreOpenError::NeedsImport { path } => vec![("path", path.as_str().into())],
+            StoreOpenError::NeedsImport { path } | StoreOpenError::InUse { path } => {
+                vec![("path", path.as_str().into())]
+            }
             StoreOpenError::Moved { path, note } => vec![
                 ("path", path.as_str().into()),
                 ("note", note.as_str().into()),
@@ -245,6 +256,13 @@ pub fn diagnostic_samples() -> Vec<Box<dyn Diagnostic>> {
         Box::new(StoreOpenError::Moved {
             path: format!("{}/state.db", path()),
             note: format!("{}/state.db/README.txt", path()),
+        }),
+        Box::new(StoreOpenError::InUse {
+            path: format!("{}/state.db", path()),
+        }),
+        Box::new(StoreOpenError::Copy {
+            path: format!("{}/state.db", path()),
+            detail: "database disk image is malformed".to_string(),
         }),
     ]
 }
