@@ -1,5 +1,5 @@
 //! A project's task store: angzarr-store-sqlite's [`SqliteStore`] at the
-//! path the project names (`~/.ctxloom/projects/<project-id>/state.db`),
+//! path the project names (`~/.taskloom/projects/<project-id>/state.db`),
 //! opened on first use and held after, behind the [`TaskStores`] port.
 //!
 //! - The path is the caller's, on the [`Fs`] the stores are given: its

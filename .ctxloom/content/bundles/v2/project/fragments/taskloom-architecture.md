@@ -24,7 +24,7 @@ contract, `annals_diagnostic`) and **angzarr** (`angzarr-proto` wire types,
 - **Aggregate vs. read model**: entities are aggregates; anything listed is a
   projector's read model. The write side never reads a projection.
 - **Store**: `annals-store-sql` (SQLite), one database per project at
-  `~/.ctxloom/projects/<project-id>/state.db`; held to annals' store contract.
+  `~/.taskloom/projects/<project-id>/state.db`; held to annals' store contract.
 - **Diagnostic**: every error carries a stable crate-prefixed code, args and an
   en-US Fluent message.
 - **Tasks domain**: the first domain ported; tasks can be deferred with a

@@ -74,7 +74,7 @@ pub struct Survey {
     /// The ids with a directory under [`Survey::projects`], sorted.
     pub databases: Vec<String>,
     /// The directory projects' databases are kept in
-    /// (`~/.ctxloom/projects`).
+    /// (`~/.taskloom/projects`).
     pub projects: PathBuf,
 }
 

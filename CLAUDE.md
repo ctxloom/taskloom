@@ -202,7 +202,7 @@ canonically.
 
 A project's database is angzarr-store-sqlite's `SqliteStore` (in the
 angzarr workspace's `angzarr-embedded` crate), opened at
-`~/.ctxloom/projects/<project-id>/state.db` by task-store-sqlite's
+`~/.taskloom/projects/<project-id>/state.db` by task-store-sqlite's
 `SqliteStores`. ctxloom writes no SQL of its own. A store from before
 angzarr-embedded (annals-store-sql's) is refused, naming its backup
 (`state.db.pre-embedded`), never migrated in place (the owner's ruling
@@ -228,7 +228,7 @@ of it, to write or to read, sets its directory 0700 and the file, its
 `-wal` and its `-shm` 0600 through the seam, whatever the umask, so an
 existing store open to others is tightened on its next open; the
 directories an open makes, and those project-registry's save and lock make
-under `~/.ctxloom`, are made 0700. A mode that cannot be set fails the open
+under `~/.taskloom`, are made 0700. A mode that cannot be set fails the open
 (`task-store-sqlite-restrict`, naming the path), the store closed. On
 Windows the seam sets no mode: the profile's ACL holds the store.
 
@@ -252,14 +252,53 @@ The one SQL this crate runs is the ledger read.
 The data directory (the registry, the stores, the JSONL logs) is
 `TASKLOOM_HOME` (`tasks_lib::HOME_VARIABLE`; empty counts as unset), as
 CARGO_HOME names `~/.cargo`: the directory that holds `projects/<id>/state.db`,
-`<HOME>/.ctxloom` when it is unset (HOME, USERPROFILE on Windows). The
+`<HOME>/.taskloom` when it is unset (HOME, USERPROFILE on Windows). The
 system's own answer for the account's home (`Os::user_home`) is used only
 where HOME itself is unset. An agent's session sets HOME to a home of its
 own, so a launcher that does that must pass TASKLOOM_HOME (ctxloom does);
 tests set TASKLOOM_HOME or HOME. The home's config (`~/.taskloom/config.yaml`)
 follows TASKLOOM_HOME's parent when it is set (so a relocated HOME moves neither), else HOME. `project_registry::Environment` carries `home` (config)
-and `data_dir`; `tasks_lib::Builder::home` implies `<home>/.ctxloom` unless
+and `data_dir`; `tasks_lib::Builder::home` implies `<home>/.taskloom` unless
 `data_dir` names one.
+
+taskloom's data has a directory of its own, `~/.taskloom` (the owner's
+ruling, 2026-12-30), and no longer lies among ctxloom's files in
+`~/.ctxloom`, which keeps ctxloom's sessions, locks and worktrees per
+project. A container is mounted `~/.taskloom/projects/<project>/` and nothing
+else of it. `TASKLOOM_HOME=~/.taskloom` and no variable at all find the same
+files, the config's too. `tasks_lib::Taskloom::older_dir` is `<HOME>/.ctxloom`
+(the account's home where HOME is unset), whatever TASKLOOM_HOME says.
+
+`taskloom manage migrate home [--dry-run] [--from DIR]` is the one thing
+that moves a list there (`tasks-lib`'s `migrate.rs`, its translation in the
+binary's `migrate_home.rs`); no other command runs it, the first command of
+a new build included. Per project: the list's lock taken exclusively and held
+to the end (a list in use is refused and named, the others go on); the list
+copied whole as committed to `state.db.moving` (`SqliteStores::copy_store`:
+never opened through the library, so an older format or a ledger behind this
+build's is copied as it is and never migrated or backed up on the old side);
+the copy checked (read back equal, SQLite's integrity check, and the export
+of old and copy equal where this build can export the old); put in place
+without replacing; the old file and its log set aside as
+`state.db.moved-<UTC time>`, and a DIRECTORY `state.db` with a `README.txt`
+naming the new place left at the old path. A build that opens that path
+meets the directory: this build refuses it as `task-store-sqlite-moved`
+(`stand`: a directory holding the note), an older one as SQLite's own
+failure to open a directory; neither starts an empty list. What sits beside
+a list that is taskloom's (`state.db.pre-*` and their log files, the export
+and digest of a crossing) is copied over, never moved, never over a file
+there; the lock, its holder's record and a list's own log and shared memory
+are not. Nothing is deleted. ctxloom's `sessions`, `locks`, `worktrees`,
+`keys` and `seal.key` are never entered: only the names in a project's
+directory are read. The older registry goes over last, under both
+registries' locks, its entries (times kept) and old names merged
+(`project_registry::files`); a path under two ids in the registries together
+is named and none of its entries goes over; an entry of a refused project does
+not either. Each step is judged by the files it left, so a run cut short
+after any step is finished by the next, no list lost or doubled. A
+`TASKLOOM_HOME` still naming the older directory is the same place as the
+source and is refused (`tasks-lib-migrate-same-place`). The JSONL task logs
+(`<data dir>/tasks`, Go's) are not moved.
 
 ### The project registry, `<data dir>/projects/index.yaml`
 
@@ -287,7 +326,13 @@ through rust-support's `tidemark-yaml`), the stamp under the root key
   lets go at once) or a session's lock under `locks/` is held (probed shared,
   never exclusive). The directory moves first, the registry is written second
   and a failed write moves it back; running it again finishes an interrupted
-  one. Any write of the registry carries a version 1 file up to 2.
+  one. Any write of the registry carries a version 1 file up to 2. It moves
+  taskloom's directory only: with the data in `~/.taskloom` ctxloom's own
+  directory of the project (`~/.ctxloom/projects/<id>`: sessions, locks,
+  worktrees) is ctxloom's to move and to look at for sessions in use (a
+  `locks/` under taskloom's directory exists only while the data is still
+  at the older place), and removing a project whose directory is gone
+  (`manage doctor orphans remove`) deletes taskloom's directory alone.
 - Strict: a key this version does not know is refused, never kept.
 - A new entry's timestamps are written quoted (a string, as the form writes
   one); entries already in the file keep their bytes.

@@ -8,7 +8,7 @@ build follows the review. Nothing below is implemented. The red tests are
 The row was written against the Go taskloom, where a project's log was a
 JSONL file and "import = replay the source's events into the target" was a
 loop over lines. The Rust taskloom keeps a project's tasks as event streams
-in `~/.ctxloom/projects/<id>/state.db`. Each claim below is marked
+in `~/.taskloom/projects/<id>/state.db`. Each claim below is marked
 VERIFIED (read in this tree) or INFERRED (reasoned, to confirm in the
 build).
 
@@ -59,7 +59,7 @@ would change something exits 17, one that would not 16).
 `<SOURCE>` is read, never written:
 
 - a path to a project's `state.db`: anything holding a path separator or ending `.db` (the application does no I/O, so it cannot ask whether a file exists; a path with no store is `no-source` all the same);
-- else a project id: the store `~/.ctxloom/projects/<id>/state.db` (the
+- else a project id: the store `~/.taskloom/projects/<id>/state.db` (the
   registry is not consulted: a phantom project whose path is gone is a
   directory under `projects/` and imports like any other).
 
