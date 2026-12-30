@@ -65,8 +65,21 @@ pub enum MigrateError {
         path: String,
         what: String,
     },
-    /// A list was made at `path` in the older place after the move.
+    /// A list or a registry was made at `path` in the older place after the
+    /// move.
     StrayList { path: String },
+    /// The registry is two files: `file` (`index.yaml`, made by an old build
+    /// in the gap of a move cut short) and `aside`; `differing` are the
+    /// entries only the new one has.
+    BothRegistries {
+        file: String,
+        aside: String,
+        differing: String,
+        move_to: String,
+    },
+    /// Lists are there and no registry at all: no directory without a marker
+    /// would find its project.
+    NoRegistry { path: String },
     /// The copy of the list `old` exports differently from the list: it is
     /// not put in place.
     ExportsDiffer { old: String, copy: String },
@@ -97,6 +110,8 @@ impl Diagnostic for MigrateError {
             MigrateError::NotWhole { .. } => code!("migrate-not-whole"),
             MigrateError::NoList { .. } => code!("migrate-no-list"),
             MigrateError::StrayList { .. } => code!("migrate-stray-list"),
+            MigrateError::BothRegistries { .. } => code!("migrate-both-registries"),
+            MigrateError::NoRegistry { .. } => code!("migrate-no-registry"),
             MigrateError::ExportsDiffer { .. } => code!("migrate-exports-differ"),
         }
     }
@@ -144,7 +159,20 @@ impl Diagnostic for MigrateError {
                 ("path", path.as_str().into()),
                 ("what", what.as_str().into()),
             ],
-            MigrateError::StrayList { path } => vec![("path", path.as_str().into())],
+            MigrateError::StrayList { path } | MigrateError::NoRegistry { path } => {
+                vec![("path", path.as_str().into())]
+            }
+            MigrateError::BothRegistries {
+                file,
+                aside,
+                differing,
+                move_to,
+            } => vec![
+                ("file", file.as_str().into()),
+                ("aside", aside.as_str().into()),
+                ("differing", differing.as_str().into()),
+                ("move_to", move_to.as_str().into()),
+            ],
             MigrateError::ExportsDiffer { old, copy } => {
                 vec![("old", old.as_str().into()), ("copy", copy.as_str().into())]
             }
@@ -241,6 +269,15 @@ pub fn diagnostic_samples() -> Vec<Box<dyn Diagnostic>> {
         }),
         Box::new(MigrateError::StrayList {
             path: "/home/u/.ctxloom/projects/jolly-mute-magma/state.db".to_string(),
+        }),
+        Box::new(MigrateError::BothRegistries {
+            file: "/home/u/.ctxloom/projects/index.yaml".to_string(),
+            aside: "/home/u/.ctxloom/projects/index.yaml.moved-20261230T093000Z".to_string(),
+            differing: "made-in-the-gap at /work/tree".to_string(),
+            move_to: "/home/u/.ctxloom/projects/stray-registry-20261230T093500Z".to_string(),
+        }),
+        Box::new(MigrateError::NoRegistry {
+            path: "/home/u/.ctxloom/projects".to_string(),
         }),
         Box::new(MigrateError::ExportsDiffer {
             old: "/home/u/.ctxloom/projects/jolly-mute-magma/state.db".to_string(),

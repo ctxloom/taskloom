@@ -24,6 +24,9 @@ const LEDGER: &str = "_sqlx_migrations";
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Records {
     pub tables: BTreeMap<String, u64>,
+    /// How many tasks the list holds, where this build can read them (the
+    /// streams of the tasks domain in its events), else none.
+    pub tasks: Option<u64>,
 }
 
 impl Records {
@@ -57,6 +60,15 @@ async fn count(conn: &mut sqlx::SqliteConnection) -> Result<Records, sqlx::Error
         records
             .tables
             .insert(name, u64::try_from(n).unwrap_or_default());
+    }
+    // The tasks, where the build can read them: the streams of the tasks
+    // domain. A format with no such events table has none to count.
+    if records.tables.contains_key("events") {
+        let n: Result<i64, _> =
+            sqlx::query_scalar("SELECT count(DISTINCT root) FROM events WHERE domain = 'tasks'")
+                .fetch_one(&mut *conn)
+                .await;
+        records.tasks = n.ok().map(|n| u64::try_from(n).unwrap_or_default());
     }
     Ok(records)
 }

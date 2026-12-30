@@ -814,6 +814,9 @@ fn test_a_list_with_tasks_has_records_and_a_new_one_has_a_ledger_and_none() {
     let counted = home.stores().records(&from, true).unwrap();
     assert!(counted.whole());
     assert!(counted.total() > 0, "{counted:?}");
+    // The tasks the build can read: the streams of the tasks domain (two
+    // events, one stream).
+    assert_eq!(counted.tasks, Some(1), "{counted:?}");
 }
 
 #[test]

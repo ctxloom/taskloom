@@ -157,6 +157,8 @@ pub struct ProjectMove {
     /// How many records the list held, in every table but the ledger's
     /// (counted in the source and in the copy, which are equal).
     pub records: Option<u64>,
+    /// How many tasks the list held, where this build can read them.
+    pub tasks: Option<u64>,
 }
 
 /// How a copied list was checked: said in the report, so nobody believes
@@ -340,6 +342,9 @@ struct Survey {
     registry: Index,
     /// Where the registry was read: the file, or the one set aside.
     registry_from: Option<PathBuf>,
+    /// A registry an old build made in the gap, which adds nothing: set
+    /// apart as `index.yaml.stray-<time>`.
+    stray_registry: Option<PathBuf>,
 }
 
 impl Run {
@@ -371,6 +376,8 @@ impl Run {
                 .collect();
             return Ok(HomeMigration {
                 projects,
+                entries: survey.registry.projects.len(),
+                aliases: survey.registry.aliases.len(),
                 dry_run: true,
                 ..HomeMigration::default()
             });
@@ -396,7 +403,7 @@ impl Run {
         outcome: Outcome,
         checked: Option<Check>,
         copied: usize,
-        records: Option<u64>,
+        records: Option<(u64, Option<u64>)>,
     ) -> ProjectMove {
         ProjectMove {
             id: list.id.clone(),
@@ -404,7 +411,8 @@ impl Run {
             outcome,
             checked,
             copied,
-            records,
+            records: records.map(|(rows, _)| rows),
+            tasks: records.and_then(|(_, tasks)| tasks),
         }
     }
 
@@ -489,6 +497,7 @@ impl Run {
                         checked: None,
                         copied: 0,
                         records: None,
+                        tasks: None,
                     });
                 }
             }
@@ -576,6 +585,15 @@ impl Run {
             }
             self.look_at(&mut survey, name, dir, names);
         }
+        if !survey.lists.is_empty()
+            && survey.registry_from.is_none()
+            && !survey.obstacles.iter().any(|o| o.project.is_none())
+        {
+            let cause = MigrateError::NoRegistry {
+                path: self.old.display().to_string(),
+            };
+            Self::push(&mut survey, None, Report::of(&cause));
+        }
         survey
     }
 
@@ -585,21 +603,7 @@ impl Run {
         let moved = asides(top, REGISTRY_MOVED);
         let source = match (self.kind(&file), moved.as_slice()) {
             (Some(Kind::File), []) => Some(file),
-            (Some(Kind::File), [aside]) => {
-                let cause = Report::of(&MigrateError::BothLists {
-                    id: "the registry".to_string(),
-                    list: file.display().to_string(),
-                    aside: self.old.join(aside).display().to_string(),
-                    files: self.describe(&self.old, &[REGISTRY, aside], false),
-                    move_to: self
-                        .old
-                        .join(format!("stray-registry-{}", self.stamp))
-                        .display()
-                        .to_string(),
-                });
-                Self::push(survey, None, cause);
-                None
-            }
+            (Some(Kind::File), [aside]) => self.two_registries(survey, &file, aside),
             (Some(Kind::Symlink | Kind::Other), _) => {
                 let cause = Report::of(&MigrateError::Link {
                     path: file.display().to_string(),
@@ -635,6 +639,56 @@ impl Run {
             }
             Err(e) => Self::push(survey, None, Report::of(&e)),
         }
+    }
+
+    /// `index.yaml` and a registry set aside, both: where the new one holds
+    /// only what the set-aside one has too, the set-aside one is the source
+    /// and the new is kept apart; else the entries only it has are named and
+    /// nothing is decided.
+    fn two_registries(&self, survey: &mut Survey, file: &Path, aside: &str) -> Option<PathBuf> {
+        let aside = self.old.join(aside);
+        let read = |path: &Path| files::read_file(&*self.fs, path);
+        let (stray, real) = match (read(file), read(&aside)) {
+            (Ok(stray), Ok(real)) => (stray, real),
+            (Err(e), _) | (_, Err(e)) => {
+                Self::push(survey, None, Report::of(&e));
+                return None;
+            }
+        };
+        let mut differing: Vec<String> = stray
+            .projects
+            .iter()
+            .filter(|e| {
+                !real
+                    .projects
+                    .iter()
+                    .any(|r| r.project_id == e.project_id && r.path == e.path)
+            })
+            .map(|e| format!("{} at {}", e.project_id, e.path))
+            .collect();
+        differing.extend(
+            stray
+                .aliases
+                .iter()
+                .filter(|(old, current)| real.aliases.get(*old) != Some(*current))
+                .map(|(old, current)| format!("the old name {old} for {current}")),
+        );
+        if differing.is_empty() {
+            survey.stray_registry = Some(file.to_path_buf());
+            return Some(aside);
+        }
+        let cause = MigrateError::BothRegistries {
+            file: file.display().to_string(),
+            aside: aside.display().to_string(),
+            differing: differing.join("; "),
+            move_to: self
+                .old
+                .join(format!("stray-registry-{}", self.stamp))
+                .display()
+                .to_string(),
+        };
+        Self::push(survey, None, Report::of(&cause));
+        None
     }
 
     /// Every file of the sets `names` (in `dir`, each with its log and shared
@@ -902,7 +956,7 @@ impl Run {
                 Outcome::Moved,
                 Some(checked),
                 beside,
-                Some(counted.total()),
+                Some((counted.total(), counted.tasks)),
             ));
         }
         let entries = &survey.registry.projects;
@@ -978,14 +1032,28 @@ impl Run {
     fn set_aside(&self, survey: &Survey) -> Result<(), Report> {
         if let Some(from) = &survey.registry_from {
             let file = self.old.join(REGISTRY);
-            if from == &file {
-                let aside = self.old.join(format!("{REGISTRY_MOVED}{}", self.stamp));
+            if let Some(stray) = &survey.stray_registry {
+                let apart = self.old.join(format!("index.yaml.stray-{}", self.stamp));
+                self.fs
+                    .rename_noreplace(stray, &apart)
+                    .map_err(|e| step(stray, &e))?;
+            }
+            let aside = self.old.join(format!("{REGISTRY_MOVED}{}", self.stamp));
+            let renamed = from == &file;
+            if renamed {
                 self.fs.rename(&file, &aside).map_err(|e| step(&file, &e))?;
             }
             if self.kind(&file).is_none() {
-                self.fs
+                if let Err(e) = self
+                    .fs
                     .rename_noreplace(&self.old.join(REGISTRY_NOTE), &file)
-                    .map_err(|e| step(&file, &e))?;
+                {
+                    // The gap is not left open: the registry goes back.
+                    if renamed {
+                        let _ = self.fs.rename(&aside, &file);
+                    }
+                    return Err(step(&file, &e));
+                }
             }
             self.fs
                 .sync_dir(&self.old)

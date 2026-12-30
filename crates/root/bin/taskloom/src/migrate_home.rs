@@ -112,6 +112,9 @@ struct ProjectJson<'a> {
     /// How many records the list held (every table but the ledger's), the
     /// same in the source and in the copy; null where it was not copied.
     records: Option<u64>,
+    /// How many tasks the list held, where this build can read them
+    /// (null where it cannot: an older format).
+    tasks: Option<u64>,
     /// How the list was checked: `bytes+integrity`, or
     /// `bytes+integrity+export`; `""` where it was not copied.
     checked: &'static str,
@@ -180,6 +183,7 @@ impl Render for Moved<'_> {
                     outcome: word(&p.outcome),
                     copied: p.copied,
                     records: p.records,
+                    tasks: p.tasks,
                     checked: checked_word(p.checked),
                     code: match &p.outcome {
                         Outcome::Blocked(refusal) => refusal.code(),
@@ -209,7 +213,14 @@ impl Render for Moved<'_> {
             let (word, id) = (word(&project.outcome), &project.id);
             write!(out, "{word} {id} {}", project.to.display())?;
             if let Some(records) = project.records {
-                write!(out, " [{records} records]")?;
+                write!(
+                    out,
+                    " [{records} records (table rows, the ledger's not counted)"
+                )?;
+                if let Some(tasks) = project.tasks {
+                    write!(out, ", {tasks} tasks")?;
+                }
+                write!(out, "]")?;
             }
             if let Some(checked) = project.checked {
                 let said = match checked {

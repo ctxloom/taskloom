@@ -856,6 +856,10 @@ fn test_lists_of_an_older_format_or_behind_in_their_migrations_are_copied_as_the
     for (name, bytes) in [("older format", OLDER_FORMAT), ("behind", BEHIND)] {
         let world = World::new();
         let id = "jolly-mute-magma";
+        world.write(
+            &at(OLD).join("projects/index.yaml"),
+            b"schema_version: 2\nprojects: []\n",
+        );
         world.write(&old_dir(id).join("state.db"), bytes);
         let current = world.current("/tree-a");
 
@@ -981,6 +985,10 @@ fn test_more_than_one_file_set_aside_an_empty_one_and_one_no_whole_database_are_
 fn test_a_list_of_no_bytes_or_with_no_ledger_is_not_moved_as_a_list() {
     for bytes in [&b""[..], &b"junk"[..]] {
         let world = World::new();
+        world.write(
+            &at(OLD).join("projects/index.yaml"),
+            b"schema_version: 2\nprojects: []\n",
+        );
         world.write(&old_dir("jolly-mute-magma").join("state.db"), bytes);
         let report = world.current("/tree-a").migrate_home(None, false).unwrap();
         assert_eq!(
@@ -1176,4 +1184,120 @@ fn test_the_answer_names_the_source_it_looked_in_even_when_it_is_not_there() {
     let world = World::new();
     let report = world.current("/tree-a").migrate_home(None, false).unwrap();
     assert_eq!(report.source, at(OLD).join("projects"));
+}
+
+// ------------------------------------------------------------ the third read
+
+/// The registry as the interrupted gap leaves it: `index.yaml` is gone and
+/// its set-aside file is there, no note yet.
+fn registry_gap(world: &World) -> (PathBuf, PathBuf) {
+    restore_registry(world);
+    let projects = at(OLD).join("projects");
+    let file = projects.join("index.yaml");
+    let aside = projects.join("index.yaml.moved-20261230T000000Z");
+    world.rename(&file, &aside);
+    (file, aside)
+}
+
+#[test]
+fn test_two_registries_where_the_new_one_adds_nothing_the_move_goes_on_by_itself() {
+    let (world, id, current) = finished();
+    undo_the_rename(&world);
+    let (file, _) = registry_gap(&world);
+    // An old build, in the gap, made a registry and registered nothing the
+    // set-aside one lacks: a subset (here: an empty one).
+    world.write(&file, b"schema_version: 2\nprojects: []\n");
+    let report = current.migrate_home(None, false).unwrap();
+    assert_eq!(report.obstacles, [], "{report:?}");
+    assert_eq!(world.texts(&current, &id), ["Ship it"]);
+    let registry = world.read(&at(NEW).join("projects/index.yaml"));
+    assert!(
+        registry.contains(&format!("project_id: {id}")),
+        "{registry}"
+    );
+    // The stray is kept, under a name that is no registry's.
+    assert!(world
+        .names(&at(OLD).join("projects"))
+        .iter()
+        .any(|n| n.starts_with("index.yaml.stray-")));
+    assert_eq!(
+        world.kind(&file),
+        Some(Kind::Dir),
+        "the note is in its place"
+    );
+}
+
+#[test]
+fn test_two_registries_that_differ_name_the_entries_and_the_advice_is_followed_literally() {
+    let (world, id, current) = finished();
+    undo_the_rename(&world);
+    let (file, _) = registry_gap(&world);
+    // An old build, in the gap, made a registry of its own and registered a
+    // new directory in it.
+    let stray = "schema_version: 2\nprojects:\n  - project_id: made-in-the-gap\n    path: /tree-c\n    created_at: 2026-12-30T00:00:00Z\n";
+    world.write(&file, stray.as_bytes());
+    let before = files(&world, &at("/home/u"));
+
+    let report = current.migrate_home(None, false).unwrap();
+
+    assert_eq!(obstacles(&report), ["tasks-lib-migrate-both-registries"]);
+    assert_eq!(
+        files(&world, &at("/home/u")),
+        before,
+        "nothing decided or changed"
+    );
+    let cause = &report.obstacles[0].cause;
+    let args: BTreeMap<String, String> = cause
+        .args()
+        .iter()
+        .map(|(k, v)| match v {
+            coded_diagnostic::Arg::Str(text) => (k.to_string(), text.clone()),
+            other => (k.to_string(), format!("{other:?}")),
+        })
+        .collect();
+    let said = cause.to_string();
+    assert!(args["file"].ends_with("index.yaml"), "{args:?}");
+    assert!(args["aside"].contains("index.yaml.moved-"), "{args:?}");
+    assert!(args["differing"].contains("made-in-the-gap"), "{args:?}");
+    assert!(
+        !said.contains("state.db"),
+        "the registry's own words: {said}"
+    );
+
+    // The advice: move the new index.yaml into the directory it names, run
+    // again; the set-aside registry is the one that goes over.
+    let into = PathBuf::from(&args["move_to"]);
+    world.owner.create_dir_all(&into, Mode::DIR).unwrap();
+    world.rename(&file, &into.join("index.yaml"));
+    let after = current.migrate_home(None, false).unwrap();
+    assert_eq!(after.obstacles, [], "{after:?}");
+    assert_eq!(world.texts(&current, &id), ["Ship it"]);
+    let registry = world.read(&at(NEW).join("projects/index.yaml"));
+    assert!(
+        registry.contains(&format!("project_id: {id}")) && !registry.contains("made-in-the-gap")
+    );
+}
+
+#[test]
+fn test_lists_with_no_registry_at_all_are_an_obstacle_by_name_never_nothing_registered() {
+    let world = World::new();
+    world.write(&old_dir("jolly-mute-magma").join("state.db"), BEHIND);
+    let report = world.current("/tree-a").migrate_home(None, false).unwrap();
+    assert_eq!(obstacles(&report), ["tasks-lib-migrate-no-registry"]);
+    assert_eq!(world.kind(&at(NEW).join("projects")), None);
+    let preview = world.current("/tree-a").migrate_home(None, true).unwrap();
+    assert_eq!(obstacles(&preview), ["tasks-lib-migrate-no-registry"]);
+}
+
+#[test]
+fn test_the_report_counts_tasks_beside_records_where_the_build_can_read_the_list() {
+    let world = World::new();
+    let id = world.add(&world.older("/tree-a"), "Ship it");
+    let report = world.current("/tree-a").migrate_home(None, false).unwrap();
+    let project = report.projects.iter().find(|p| p.id == id).unwrap();
+    assert_eq!(project.tasks, Some(1));
+    assert!(
+        project.records.unwrap() > project.tasks.unwrap(),
+        "rows are not tasks"
+    );
 }
