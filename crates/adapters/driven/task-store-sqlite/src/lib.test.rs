@@ -787,6 +787,52 @@ fn test_a_copy_of_no_store_is_refused() {
     assert!(!home.exists(&to));
 }
 
+// ------------------------------------------------------------ records
+
+#[test]
+fn test_the_records_of_every_table_are_counted_for_every_format_and_a_copy_has_the_same() {
+    for (name, bytes) in [("older format", OLDER_FORMAT), ("behind", BEHIND)] {
+        let home = Home::new();
+        let from = store_in(home.path(), "jolly-mute-magma");
+        home.mkdir(from.parent().unwrap());
+        home.write(&from, bytes);
+        let to = from.with_file_name("state.db.moving");
+        let counted = home.stores().records(&from, false).unwrap();
+        assert!(counted.whole(), "{name}: {counted:?}");
+        assert!(counted.tables.len() > 1, "{name}: every table: {counted:?}");
+        let copied = home.stores().copy_store(&from, &to).unwrap();
+        assert_eq!(copied, counted, "{name}");
+        assert_eq!(home.stores().records(&to, true).unwrap(), counted, "{name}");
+    }
+}
+
+#[test]
+fn test_a_list_with_tasks_has_records_and_a_new_one_has_a_ledger_and_none() {
+    let home = Home::new();
+    let from = store_in(home.path(), "jolly-mute-magma");
+    written(&home, &from);
+    let counted = home.stores().records(&from, true).unwrap();
+    assert!(counted.whole());
+    assert!(counted.total() > 0, "{counted:?}");
+}
+
+#[test]
+fn test_a_file_with_no_ledger_and_one_of_no_bytes_are_no_whole_database() {
+    let home = Home::new();
+    let dir = home.path().join("x");
+    home.mkdir(&dir);
+    home.write(&dir.join("empty"), b"");
+    home.write(&dir.join("older"), OLDER);
+    for name in ["empty", "older"] {
+        let counted = home.stores().records(&dir.join(name), true).unwrap();
+        assert!(!counted.whole(), "{name}: {counted:?}");
+        let to = dir.join(format!("{name}.copy"));
+        let refused = home.stores().copy_store(&dir.join(name), &to).unwrap_err();
+        assert_eq!(refused.code(), code!("copy"), "{name}");
+        assert!(!home.exists(&to));
+    }
+}
+
 // ------------------------------------------------------------ exporting
 //
 // `store export` (store-export-import.plan.md, D1 (a): this build exports

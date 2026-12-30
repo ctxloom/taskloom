@@ -47,7 +47,26 @@ pub enum MigrateError {
         id: String,
         list: String,
         aside: String,
+        /// Every file of both sets, each with its size and, for a database,
+        /// its number of records.
+        files: String,
+        /// The directory to move the whole stray set into.
+        move_to: String,
     },
+    /// More than one file set aside for a project (`files`): never a choice.
+    SeveralLists { id: String, files: String },
+    /// The file at `path` is no whole database (`why`): of no bytes, no
+    /// migrations ledger, or not SQLite's.
+    NotWhole { path: String, why: String },
+    /// A project directory has what is left of a list (`what`) and no list
+    /// to move.
+    NoList {
+        id: String,
+        path: String,
+        what: String,
+    },
+    /// A list was made at `path` in the older place after the move.
+    StrayList { path: String },
     /// The copy of the list `old` exports differently from the list: it is
     /// not put in place.
     ExportsDiffer { old: String, copy: String },
@@ -74,6 +93,10 @@ impl Diagnostic for MigrateError {
             MigrateError::Unreadable { .. } => code!("migrate-unreadable"),
             MigrateError::NewPlaceExists { .. } => code!("migrate-new-place-exists"),
             MigrateError::BothLists { .. } => code!("migrate-both-lists"),
+            MigrateError::SeveralLists { .. } => code!("migrate-several-lists"),
+            MigrateError::NotWhole { .. } => code!("migrate-not-whole"),
+            MigrateError::NoList { .. } => code!("migrate-no-list"),
+            MigrateError::StrayList { .. } => code!("migrate-stray-list"),
             MigrateError::ExportsDiffer { .. } => code!("migrate-exports-differ"),
         }
     }
@@ -97,11 +120,31 @@ impl Diagnostic for MigrateError {
                 ("path", path.as_str().into()),
                 ("ext_err_txt", detail.as_str().into()),
             ],
-            MigrateError::BothLists { id, list, aside } => vec![
+            MigrateError::BothLists {
+                id,
+                list,
+                aside,
+                files,
+                move_to,
+            } => vec![
                 ("id", id.as_str().into()),
                 ("list", list.as_str().into()),
                 ("aside", aside.as_str().into()),
+                ("files", files.as_str().into()),
+                ("move_to", move_to.as_str().into()),
             ],
+            MigrateError::SeveralLists { id, files } => {
+                vec![("id", id.as_str().into()), ("files", files.as_str().into())]
+            }
+            MigrateError::NotWhole { path, why } => {
+                vec![("path", path.as_str().into()), ("why", why.as_str().into())]
+            }
+            MigrateError::NoList { id, path, what } => vec![
+                ("id", id.as_str().into()),
+                ("path", path.as_str().into()),
+                ("what", what.as_str().into()),
+            ],
+            MigrateError::StrayList { path } => vec![("path", path.as_str().into())],
             MigrateError::ExportsDiffer { old, copy } => {
                 vec![("old", old.as_str().into()), ("copy", copy.as_str().into())]
             }
@@ -178,6 +221,26 @@ pub fn diagnostic_samples() -> Vec<Box<dyn Diagnostic>> {
             list: "/home/u/.ctxloom/projects/jolly-mute-magma/state.db".to_string(),
             aside: "/home/u/.ctxloom/projects/jolly-mute-magma/state.db.moved-20261230T093000Z"
                 .to_string(),
+            files: "/home/u/.ctxloom/projects/jolly-mute-magma/state.db (4096 bytes, 0 records)"
+                .to_string(),
+            move_to: "/home/u/.ctxloom/projects/jolly-mute-magma/stray-20261230T093500Z"
+                .to_string(),
+        }),
+        Box::new(MigrateError::SeveralLists {
+            id: "jolly-mute-magma".to_string(),
+            files: "state.db.moved-20261230T093000Z, state.db.moved-20261230T093500Z".to_string(),
+        }),
+        Box::new(MigrateError::NotWhole {
+            path: "/home/u/.ctxloom/projects/jolly-mute-magma/state.db".to_string(),
+            why: "no migrations ledger".to_string(),
+        }),
+        Box::new(MigrateError::NoList {
+            id: "jolly-mute-magma".to_string(),
+            path: "/home/u/.ctxloom/projects/jolly-mute-magma".to_string(),
+            what: "side files and no list".to_string(),
+        }),
+        Box::new(MigrateError::StrayList {
+            path: "/home/u/.ctxloom/projects/jolly-mute-magma/state.db".to_string(),
         }),
         Box::new(MigrateError::ExportsDiffer {
             old: "/home/u/.ctxloom/projects/jolly-mute-magma/state.db".to_string(),

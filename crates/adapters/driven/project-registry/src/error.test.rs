@@ -40,6 +40,7 @@ fn test_each_error_renders_its_english_fallback() {
             "the project old-id is in use: /home/u/.ctxloom/projects/old-id/state.db.lock is held by 4242 taskloom tasks add; stop it and run the rename again",
             "the project's directory /home/u/.ctxloom/projects/old-id moved to /home/u/.ctxloom/projects/new-id but the registry could not be written and the directory could not be moved back (permission denied): run the rename again to finish it",
             "taskloom's data is to live in /home/u/.taskloom/projects, but that is not there yet and /home/u/.ctxloom/projects still holds a registry or lists: nothing is done, so that no list is started empty and no project is given a new id; stop every taskloom and run `taskloom manage migrate home`",
+            "taskloom's data moved to /home/u/.taskloom/projects: /home/u/.ctxloom/projects is not used any more and nothing is started in it; unset TASKLOOM_HOME, or point it at the new place",
         ]
     );
 }

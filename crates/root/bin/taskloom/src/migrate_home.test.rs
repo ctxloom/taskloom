@@ -267,8 +267,8 @@ fn test_a_taskloom_that_still_looks_in_the_older_directory_fails_and_starts_no_l
         let ran = run_old(&env, args);
         assert!(!ran.ok, "{args:?}: {}", ran.stdout);
         assert_eq!(
-            ran.error()["ext"]["args"]["cause"]["code"],
-            "task-store-sqlite-moved",
+            ran.error()["code"],
+            "project-registry-moved-away",
             "{args:?}: {}",
             ran.stdout
         );

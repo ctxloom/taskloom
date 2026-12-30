@@ -2,6 +2,7 @@
 //! library's open never sees: the store copied from is never migrated,
 //! backed up or refused for its format, whatever it is.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
 use std::path::Path;
@@ -13,6 +14,68 @@ use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{ConnectOptions, Connection};
 
 use crate::StoreOpenError;
+
+/// The ledger table of angzarr-store-sqlite's migrations, in every format
+/// since the first.
+const LEDGER: &str = "_sqlx_migrations";
+
+/// How many records each table of a database holds, the ledger's among
+/// them: what a copy is compared with, whatever the store's format.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Records {
+    pub tables: BTreeMap<String, u64>,
+}
+
+impl Records {
+    /// A whole database has its migrations ledger, and it records at least
+    /// one: a file of no bytes, or with no ledger, is none.
+    pub fn whole(&self) -> bool {
+        self.tables.get(LEDGER).is_some_and(|n| *n > 0)
+    }
+
+    /// The records of every table but the ledger's.
+    pub fn total(&self) -> u64 {
+        self.tables
+            .iter()
+            .filter(|(name, _)| name.as_str() != LEDGER)
+            .map(|(_, n)| *n)
+            .sum()
+    }
+}
+
+/// The records of every table, on `conn`, as it stands.
+async fn count(conn: &mut sqlx::SqliteConnection) -> Result<Records, sqlx::Error> {
+    let names: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut records = Records::default();
+    for name in names {
+        let sql = format!("SELECT count(*) FROM \"{}\"", name.replace('"', "\"\""));
+        let n: i64 = sqlx::query_scalar(&sql).fetch_one(&mut *conn).await?;
+        records
+            .tables
+            .insert(name, u64::try_from(n).unwrap_or_default());
+    }
+    Ok(records)
+}
+
+/// The records of the database at `path` (on disk), read-only, and
+/// `immutable` when nothing else is using it (its log is then not read:
+/// the file as it stands).
+pub async fn records(path: &Path, immutable: bool) -> Result<Records, String> {
+    let mut conn = SqliteConnectOptions::new()
+        .filename(path)
+        .read_only(true)
+        .immutable(immutable)
+        .connect()
+        .await
+        .map_err(|e| e.to_string())?;
+    let counted = count(&mut conn).await.map_err(|e| e.to_string());
+    let _ = conn.close().await;
+    counted
+}
 
 /// How long the copy waits for a writer that is mid-transaction before it
 /// calls the store in use.
@@ -26,12 +89,17 @@ pub async fn copy(
     source: &Path,
     to: &Path,
     target: &Path,
-) -> Result<(), StoreOpenError> {
+) -> Result<Records, StoreOpenError> {
     let failed = |e: &dyn fmt::Display| StoreOpenError::Copy {
         path: from.display().to_string(),
         detail: e.to_string(),
     };
-    let held = read_held(fs, from, source).await?;
+    let (held, counted) = read_held(fs, from, source).await?;
+    if !counted.whole() {
+        return Err(failed(
+            &"the store is no whole database: no migrations ledger, or none recorded",
+        ));
+    }
     // Never over anything: a file that is there is somebody's.
     let mut file = fs
         .open(to, Open::CreateNew(Mode::PRIVATE_FILE))
@@ -39,18 +107,24 @@ pub async fn copy(
     let written = io::Write::write_all(&mut file, &held).and_then(|()| file.sync_all());
     drop(file);
     let verified = match written {
-        Ok(()) => verify(fs, to, target, &held).await.map_err(|e| failed(&e)),
+        Ok(()) => verify(fs, to, target, &held, &counted)
+            .await
+            .map_err(|e| failed(&e)),
         Err(e) => Err(failed(&e)),
     };
     if verified.is_err() {
         let _ = fs.remove_file(to);
     }
-    verified
+    verified.map(|()| counted)
 }
 
 /// The bytes of the database at `source` (`logical` to the caller), read
 /// while its log is empty and the write lock is held.
-async fn read_held(fs: &dyn Fs, logical: &Path, source: &Path) -> Result<Vec<u8>, StoreOpenError> {
+async fn read_held(
+    fs: &dyn Fs,
+    logical: &Path,
+    source: &Path,
+) -> Result<(Vec<u8>, Records), StoreOpenError> {
     let failed = |e: &dyn fmt::Display| StoreOpenError::Copy {
         path: logical.display().to_string(),
         detail: e.to_string(),
@@ -95,12 +169,13 @@ impl From<sqlx::Error> for Held {
 }
 
 /// With the log checkpointed and truncated and the write lock taken on
-/// `conn`: the file's bytes. The lock is let go (rolled back) after.
+/// `conn`: the file's bytes and the records of every table. The lock is let
+/// go (rolled back) after.
 async fn lock_and_read(
     conn: &mut sqlx::SqliteConnection,
     fs: &dyn Fs,
     logical: &Path,
-) -> Result<Vec<u8>, Held> {
+) -> Result<(Vec<u8>, Records), Held> {
     let (busy, _, _): (i64, i64, i64) = sqlx::query_as("PRAGMA wal_checkpoint(TRUNCATE)")
         .fetch_one(&mut *conn)
         .await?;
@@ -109,13 +184,20 @@ async fn lock_and_read(
     }
     sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await?;
     let bytes = fs.read(logical).map_err(|e| Held::Failed(e.to_string()));
+    let counted = count(&mut *conn).await;
     sqlx::query("ROLLBACK").execute(&mut *conn).await?;
-    bytes
+    Ok((bytes?, counted?))
 }
 
 /// The file at `to` (`target` on disk) holds exactly `held` and is intact
 /// by SQLite's own check, read without changing anything beside it.
-async fn verify(fs: &dyn Fs, to: &Path, target: &Path, held: &[u8]) -> Result<(), String> {
+async fn verify(
+    fs: &dyn Fs,
+    to: &Path,
+    target: &Path,
+    held: &[u8],
+    counted: &Records,
+) -> Result<(), String> {
     let back = fs.read(to).map_err(|e| e.to_string())?;
     if back != held {
         return Err("the copy read back differs from the store as committed".to_string());
@@ -133,7 +215,15 @@ async fn verify(fs: &dyn Fs, to: &Path, target: &Path, held: &[u8]) -> Result<()
     let _ = conn.close().await;
     let rows = rows.map_err(|e| e.to_string())?;
     match rows.as_slice() {
-        [only] if only == "ok" => Ok(()),
-        damage => Err(format!("SQLite's integrity check: {}", damage.join("; "))),
+        [only] if only == "ok" => {}
+        damage => return Err(format!("SQLite's integrity check: {}", damage.join("; "))),
     }
+    // The records of every table, the store's and the copy's, equal.
+    let copy = records(target, true).await?;
+    if &copy != counted {
+        return Err(format!(
+            "the records of the copy differ from the store's: {copy:?} against {counted:?}"
+        ));
+    }
+    Ok(())
 }

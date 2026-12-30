@@ -84,6 +84,36 @@ const COPYING: &str = ".copying";
 /// The new place, made beside where it goes.
 const PREPARING: &str = ".projects.preparing";
 
+/// What the registry is called, and what it is set aside as.
+const REGISTRY: &str = "index.yaml";
+const REGISTRY_MOVED: &str = "index.yaml.moved-";
+
+/// The registry's note directory, whole, until it is renamed to `index.yaml`.
+const REGISTRY_NOTE: &str = ".index.yaml.note";
+
+/// Whether `stamp` is exactly what a move writes after `moved-`: 16
+/// characters, `20261230T093000Z`. SQLite's own `-wal` and `-shm` beside a
+/// file set aside are not.
+fn stamp_ok(stamp: &str) -> bool {
+    let b = stamp.as_bytes();
+    b.len() == 16
+        && b[..8].iter().all(u8::is_ascii_digit)
+        && b[8] == b'T'
+        && b[9..15].iter().all(u8::is_ascii_digit)
+        && b[15] == b'Z'
+}
+
+/// The names among `names` that are exactly `prefix` and a stamp.
+fn asides(names: &[String], prefix: &str) -> Vec<String> {
+    let mut found: Vec<String> = names
+        .iter()
+        .filter(|n| n.strip_prefix(prefix).is_some_and(stamp_ok))
+        .cloned()
+        .collect();
+    found.sort();
+    found
+}
+
 /// The directory only its owner may enter.
 const PRIVATE_DIR: Mode = Mode::from_bits(0o700);
 
@@ -102,6 +132,8 @@ pub struct HomeMigration {
     pub aliases: usize,
     /// Whether nothing was changed because it was only asked what would be.
     pub dry_run: bool,
+    /// The older projects directory looked in, there or not.
+    pub source: PathBuf,
 }
 
 /// One thing that stops the move, and the project it is of, if one.
@@ -122,6 +154,9 @@ pub struct ProjectMove {
     pub checked: Option<Check>,
     /// How many files beside the list were copied over.
     pub copied: usize,
+    /// How many records the list held, in every table but the ledger's
+    /// (counted in the source and in the copy, which are equal).
+    pub records: Option<u64>,
 }
 
 /// How a copied list was checked: said in the report, so nobody believes
@@ -201,9 +236,11 @@ impl Taskloom {
             }
             return Ok(HomeMigration {
                 dry_run,
+                source: old,
                 ..HomeMigration::default()
             });
         }
+        let source = old.clone();
         let mut run = Run {
             fs: Arc::clone(&self.fs),
             stores: SqliteStores::new(Arc::clone(&self.fs)),
@@ -214,7 +251,7 @@ impl Taskloom {
             registry_lock: None,
             locks: Vec::new(),
         };
-        run.run()
+        run.run().map(|report| HomeMigration { source, ..report })
     }
 }
 
@@ -301,6 +338,8 @@ struct Survey {
     lists: Vec<List>,
     obstacles: Vec<Obstacle>,
     registry: Index,
+    /// Where the registry was read: the file, or the one set aside.
+    registry_from: Option<PathBuf>,
 }
 
 impl Run {
@@ -328,7 +367,7 @@ impl Run {
             let projects = survey
                 .lists
                 .iter()
-                .map(|l| self.project(l, Outcome::WouldMove, None, 0))
+                .map(|l| self.project(l, Outcome::WouldMove, None, 0, None))
                 .collect();
             return Ok(HomeMigration {
                 projects,
@@ -337,7 +376,7 @@ impl Run {
             });
         }
         let (prepared, merged) = self.prepare(&survey)?;
-        self.set_aside(&survey.lists)?;
+        self.set_aside(&survey)?;
         let (new, own) = (self.new_place(), self.own.clone());
         self.fs
             .rename_noreplace(&self.prepared(), &new)
@@ -357,6 +396,7 @@ impl Run {
         outcome: Outcome,
         checked: Option<Check>,
         copied: usize,
+        records: Option<u64>,
     ) -> ProjectMove {
         ProjectMove {
             id: list.id.clone(),
@@ -364,6 +404,7 @@ impl Run {
             outcome,
             checked,
             copied,
+            records,
         }
     }
 
@@ -382,7 +423,7 @@ impl Run {
                     Some(o) => Outcome::Blocked(o.cause.clone()),
                     None => Outcome::Waiting,
                 };
-                self.project(list, outcome, None, 0)
+                self.project(list, outcome, None, 0, None)
             })
             .collect();
         HomeMigration {
@@ -394,23 +435,38 @@ impl Run {
     }
 
     /// The new place is there. A finished move run again: every old list is
-    /// a note directory, none is opened. Else lists are still unmoved at the
-    /// old place while the new is valid, which is for a person to look at.
+    /// a note directory, none is opened. Else something was made in the older
+    /// place after the move (a list, a registry): named, with the way to
+    /// carry it over.
     fn already(&self) -> HomeMigration {
         let new = self.new_place();
         let mut report = HomeMigration {
             dry_run: self.dry_run,
             ..HomeMigration::default()
         };
-        let mut unmoved = false;
+        let mut obstacle = |project: Option<String>, cause: MigrateError| {
+            report.obstacles.push(Obstacle {
+                project,
+                cause: Report::of(&cause),
+            });
+        };
+        let mut projects = Vec::new();
         match self.fs.read_dir(&self.old) {
-            Err(e) => report.obstacles.push(Obstacle {
-                project: None,
-                cause: unreadable(&self.old, &e),
-            }),
+            Err(e) => {
+                let cause = MigrateError::Unreadable {
+                    path: self.old.display().to_string(),
+                    detail: e.to_string(),
+                };
+                obstacle(None, cause);
+            }
             Ok(entries) => {
                 for entry in entries {
                     let name = entry.name.to_string_lossy().to_string();
+                    if name == REGISTRY && entry.kind == Kind::File {
+                        let path = self.old.join(REGISTRY).display().to_string();
+                        obstacle(None, MigrateError::StrayList { path });
+                        continue;
+                    }
                     let state = self.old.join(&name).join(STORE);
                     let kind = if entry.kind == Kind::Dir || entry.kind == Kind::Symlink {
                         self.kind(&state)
@@ -420,73 +476,69 @@ impl Run {
                     let outcome = match kind {
                         Some(Kind::Dir) => Outcome::AlreadyMoved,
                         Some(_) => {
-                            unmoved = true;
+                            let path = state.display().to_string();
+                            obstacle(Some(name.clone()), MigrateError::StrayList { path });
                             Outcome::Waiting
                         }
                         None => continue,
                     };
-                    report.projects.push(ProjectMove {
+                    projects.push(ProjectMove {
                         to: new.join(&name).join(STORE),
                         id: name,
                         outcome,
                         checked: None,
                         copied: 0,
+                        records: None,
                     });
                 }
             }
         }
-        if unmoved || self.kind(&new) == Some(Kind::Symlink) {
-            report.obstacles.push(Obstacle {
-                project: None,
-                cause: Report::of(&MigrateError::NewPlaceExists {
+        if self.kind(&new) == Some(Kind::Symlink) {
+            obstacle(
+                None,
+                MigrateError::NewPlaceExists {
                     path: new.display().to_string(),
-                }),
-            });
+                },
+            );
         }
+        report.projects = projects;
         report
+    }
+
+    fn push(survey: &mut Survey, project: Option<&str>, cause: Report) {
+        survey.obstacles.push(Obstacle {
+            project: project.map(str::to_string),
+            cause,
+        });
     }
 
     /// Look at everything, and lock it.
     fn look(&mut self) -> Survey {
         let mut survey = Survey::default();
-        let obstacle = |survey: &mut Survey, project: Option<&str>, cause: Report| {
-            survey.obstacles.push(Obstacle {
-                project: project.map(str::to_string),
-                cause,
-            });
-        };
         if !self.dry_run {
             match files::lock(&*self.fs, &self.old, LOCK_WAIT) {
                 Ok(lock) => self.registry_lock = Some(lock),
-                Err(e) => obstacle(&mut survey, None, Report::of(&e)),
+                Err(e) => Self::push(&mut survey, None, Report::of(&e)),
             }
-        }
-        match files::read(&*self.fs, &self.old) {
-            Ok(registry) => {
-                for conflict in conflicts(&registry) {
-                    obstacle(
-                        &mut survey,
-                        None,
-                        Report::of(&MigrateError::Conflict {
-                            path: conflict.0,
-                            ids: conflict.1.join(", "),
-                        }),
-                    );
-                }
-                survey.registry = registry;
-            }
-            Err(e) => obstacle(&mut survey, None, Report::of(&e)),
         }
         let entries = match self.fs.read_dir(&self.old) {
             Ok(entries) => entries,
             Err(e) => {
-                obstacle(&mut survey, None, unreadable(&self.old, &e));
+                Self::push(&mut survey, None, unreadable(&self.old, &e));
                 Vec::new()
             }
         };
+        let top: Vec<String> = entries
+            .iter()
+            .map(|e| e.name.to_string_lossy().to_string())
+            .collect();
+        self.look_at_registry(&mut survey, &top);
         for entry in entries {
             let name = entry.name.to_string_lossy().to_string();
-            if name == "index.yaml" || name.starts_with("index.yaml.") {
+            if name == REGISTRY
+                || name.starts_with("index.yaml.")
+                || name.starts_with(".index.yaml.")
+            {
                 continue;
             }
             let dir = self.old.join(&name);
@@ -501,7 +553,7 @@ impl Run {
                 Err(e) => {
                     // A directory that cannot be read may hold a list:
                     // never read as empty.
-                    obstacle(&mut survey, Some(&name), unreadable(&dir, &e));
+                    Self::push(&mut survey, Some(&name), unreadable(&dir, &e));
                     continue;
                 }
             };
@@ -512,14 +564,14 @@ impl Run {
                 let cause = Report::of(&MigrateError::Link {
                     path: dir.display().to_string(),
                 });
-                obstacle(&mut survey, Some(&name), cause);
+                Self::push(&mut survey, Some(&name), cause);
                 continue;
             }
             if !files::is_id(&name) {
                 let cause = Report::of(&MigrateError::BadName {
                     path: dir.display().to_string(),
                 });
-                obstacle(&mut survey, Some(&name), cause);
+                Self::push(&mut survey, Some(&name), cause);
                 continue;
             }
             self.look_at(&mut survey, name, dir, names);
@@ -527,56 +579,200 @@ impl Run {
         survey
     }
 
-    /// One project's directory: its list, set aside or not, and its lock.
-    fn look_at(&mut self, survey: &mut Survey, id: String, dir: PathBuf, names: Vec<String>) {
-        let state = dir.join(STORE);
-        let aside = names
-            .iter()
-            .filter(|n| n.starts_with(MOVED))
-            .max()
-            .map(|n| dir.join(n));
-        let source = match (self.kind(&state), aside) {
-            (Some(Kind::File), None) => Source::File,
-            (Some(Kind::File), Some(aside)) => {
+    /// The registry: the file, or the one set aside by a run cut short.
+    fn look_at_registry(&mut self, survey: &mut Survey, top: &[String]) {
+        let file = self.old.join(REGISTRY);
+        let moved = asides(top, REGISTRY_MOVED);
+        let source = match (self.kind(&file), moved.as_slice()) {
+            (Some(Kind::File), []) => Some(file),
+            (Some(Kind::File), [aside]) => {
                 let cause = Report::of(&MigrateError::BothLists {
-                    id: id.clone(),
-                    list: state.display().to_string(),
-                    aside: aside.display().to_string(),
+                    id: "the registry".to_string(),
+                    list: file.display().to_string(),
+                    aside: self.old.join(aside).display().to_string(),
+                    files: self.describe(&self.old, &[REGISTRY, aside], false),
+                    move_to: self
+                        .old
+                        .join(format!("stray-registry-{}", self.stamp))
+                        .display()
+                        .to_string(),
                 });
-                survey.obstacles.push(Obstacle {
-                    project: Some(id.clone()),
-                    cause,
-                });
-                survey.lists.push(List {
-                    id,
-                    dir,
-                    source: Source::File,
-                    names,
-                });
-                return;
+                Self::push(survey, None, cause);
+                None
             }
             (Some(Kind::Symlink | Kind::Other), _) => {
                 let cause = Report::of(&MigrateError::Link {
+                    path: file.display().to_string(),
+                });
+                Self::push(survey, None, cause);
+                None
+            }
+            (_, [aside]) if self.kind(&self.old.join(aside)) == Some(Kind::File) => {
+                Some(self.old.join(aside))
+            }
+            (_, []) => None,
+            (_, several) => {
+                let cause = Report::of(&MigrateError::SeveralLists {
+                    id: "the registry".to_string(),
+                    files: several.join(", "),
+                });
+                Self::push(survey, None, cause);
+                None
+            }
+        };
+        let Some(source) = source else { return };
+        match files::read_file(&*self.fs, &source) {
+            Ok(registry) => {
+                for conflict in conflicts(&registry) {
+                    let cause = Report::of(&MigrateError::Conflict {
+                        path: conflict.0,
+                        ids: conflict.1.join(", "),
+                    });
+                    Self::push(survey, None, cause);
+                }
+                survey.registry = registry;
+                survey.registry_from = Some(source);
+            }
+            Err(e) => Self::push(survey, None, Report::of(&e)),
+        }
+    }
+
+    /// Every file of the sets `names` (in `dir`, each with its log and shared
+    /// memory where `with_logs`) that is there, with its size and, for a
+    /// database, its records (read as the file stands, its log not applied).
+    fn describe(&self, dir: &Path, names: &[&str], with_logs: bool) -> String {
+        let mut all: Vec<String> = Vec::new();
+        for name in names {
+            all.push((*name).to_string());
+            if with_logs {
+                for suffix in ["-wal", "-shm"] {
+                    let log = match name.strip_prefix("state.db.moved-") {
+                        Some(stamp) => format!("state.db{suffix}.moved-{stamp}"),
+                        None => format!("{name}{suffix}"),
+                    };
+                    all.push(log);
+                    if name.starts_with("state.db.moved-") {
+                        all.push(format!("{name}{suffix}"));
+                    }
+                }
+            }
+        }
+        let mut said = Vec::new();
+        for name in all {
+            let path = dir.join(&name);
+            let Ok(meta) = self.fs.symlink_metadata(&path) else {
+                continue;
+            };
+            let database =
+                name == STORE || name.starts_with(MOVED) && stamp_ok(&name[MOVED.len()..]);
+            let records = if database && meta.kind == Kind::File {
+                match SqliteStores::new(Arc::clone(&self.fs)).records(&path, true) {
+                    Ok(r) => format!(", {} records", r.total()),
+                    Err(_) => ", no records readable".to_string(),
+                }
+            } else {
+                String::new()
+            };
+            said.push(format!("{} ({} bytes{records})", path.display(), meta.len));
+        }
+        said.join("; ")
+    }
+
+    /// One project's directory: its list, set aside or not, and its lock.
+    fn look_at(&mut self, survey: &mut Survey, id: String, dir: PathBuf, names: Vec<String>) {
+        let state = dir.join(STORE);
+        let kind = self.kind(&state);
+        let moved = asides(&names, MOVED);
+        let blocked = |survey: &mut Survey, cause: MigrateError| {
+            Self::push(survey, Some(&id), Report::of(&cause));
+        };
+        let list = |source: Source| List {
+            id: id.clone(),
+            dir: dir.clone(),
+            source,
+            names: names.clone(),
+        };
+        if matches!(kind, Some(Kind::Symlink | Kind::Other)) {
+            blocked(
+                survey,
+                MigrateError::Link {
                     path: state.display().to_string(),
-                });
-                survey.obstacles.push(Obstacle {
-                    project: Some(id),
-                    cause,
-                });
+                },
+            );
+            return;
+        }
+        if moved.len() > 1 {
+            blocked(
+                survey,
+                MigrateError::SeveralLists {
+                    id: id.clone(),
+                    files: moved.join(", "),
+                },
+            );
+            survey.lists.push(list(Source::File));
+            return;
+        }
+        let aside = moved.first().map(|n| dir.join(n));
+        if let Some(path) = &aside {
+            if self.kind(path) != Some(Kind::File) {
+                blocked(
+                    survey,
+                    MigrateError::Link {
+                        path: path.display().to_string(),
+                    },
+                );
                 return;
             }
-            (Some(Kind::Dir) | None, Some(aside)) if self.kind(&aside) == Some(Kind::File) => {
-                Source::Aside(aside)
+        }
+        let source = match (kind, aside) {
+            (Some(Kind::File), None) => Source::File,
+            (Some(Kind::File), Some(aside)) => {
+                let aside_name = moved[0].clone();
+                let files = self.describe(&dir, &[STORE, &aside_name], true);
+                blocked(
+                    survey,
+                    MigrateError::BothLists {
+                        id: id.clone(),
+                        list: state.display().to_string(),
+                        aside: aside.display().to_string(),
+                        files,
+                        move_to: dir
+                            .join(format!("stray-{}", self.stamp))
+                            .display()
+                            .to_string(),
+                    },
+                );
+                survey.lists.push(list(Source::File));
+                return;
             }
-            // A list moved without a trace of its source, or none at all.
-            _ => return,
+            (_, Some(aside)) => Source::Aside(aside),
+            (kind, None) => {
+                let data = names.iter().any(|n| is_beside(n));
+                let what = match kind {
+                    Some(Kind::Dir) => "a note directory and no file set aside",
+                    _ if data => "side files and no list",
+                    _ => return,
+                };
+                blocked(
+                    survey,
+                    MigrateError::NoList {
+                        id: id.clone(),
+                        path: dir.display().to_string(),
+                        what: what.to_string(),
+                    },
+                );
+                return;
+            }
         };
-        let list = List {
-            id: id.clone(),
-            dir,
-            source,
-            names,
-        };
+        let list = list(source);
+        self.lock_list(survey, &id, &list);
+        self.check_whole(survey, &id, &list);
+        survey.lists.push(list);
+    }
+
+    /// The list's lock, exclusively, held to the end (a preview only looks):
+    /// a list in use is an obstacle.
+    fn lock_list(&mut self, survey: &mut Survey, id: &str, list: &List) {
         if matches!(list.source, Source::File) {
             let store = list.store();
             let held = if self.dry_run {
@@ -598,21 +794,53 @@ impl Run {
                 Ok(Some((holder, lock))) => {
                     let lock = lock
                         .unwrap_or_else(|| list.dir.join("state.db.lock").display().to_string());
-                    survey.obstacles.push(Obstacle {
-                        project: Some(id.clone()),
-                        cause: Report::of(&StoreOpenError::Held {
+                    Self::push(
+                        survey,
+                        Some(id),
+                        Report::of(&StoreOpenError::Held {
                             lock,
                             holder: Some(holder).filter(|h| !h.is_empty()),
                         }),
-                    });
+                    );
                 }
-                Err(other) => survey.obstacles.push(Obstacle {
-                    project: Some(id.clone()),
-                    cause: Report::of(&other),
-                }),
+                Err(other) => Self::push(survey, Some(id), Report::of(&other)),
             }
         }
-        survey.lists.push(list);
+    }
+
+    /// The list is a whole database: not of no bytes, with its ledger, SQLite's.
+    fn check_whole(&mut self, survey: &mut Survey, id: &str, list: &List) {
+        let dir = &list.dir;
+        let state_held = survey
+            .obstacles
+            .iter()
+            .any(|o| o.project.as_deref() == Some(id));
+        if !state_held {
+            // As the file stands, unless a log holds commits that are not in
+            // it yet (then the log is read, the lock being ours; a preview
+            // leaves such a list unjudged rather than touch it).
+            let path = list.store();
+            let logged = self
+                .fs
+                .symlink_metadata(&dir.join("state.db-wal"))
+                .is_ok_and(|m| m.len > 0)
+                && matches!(list.source, Source::File);
+            if !(self.dry_run && logged) {
+                let immutable = matches!(list.source, Source::Aside(_)) || !logged;
+                let whole = match self.stores.records(&path, immutable) {
+                    Ok(records) if records.whole() => Ok(()),
+                    Ok(_) => Err("of no bytes, or with no migrations ledger".to_string()),
+                    Err(e) => Err(format!("SQLite cannot read it: {e}")),
+                };
+                if let Err(why) = whole {
+                    let cause = MigrateError::NotWhole {
+                        path: path.display().to_string(),
+                        why,
+                    };
+                    Self::push(survey, Some(id), Report::of(&cause));
+                }
+            }
+        }
     }
 
     /// Step 2: the lists, their side files and the registry, copied and
@@ -628,6 +856,12 @@ impl Run {
         self.fs
             .create_dir_all(&prepared, PRIVATE_DIR)
             .map_err(|e| step(&prepared, &e))?;
+        self.fs
+            .sync_dir(&self.own)
+            .map_err(|e| step(&self.own, &e))?;
+        if let Some(home) = self.own.parent() {
+            self.fs.sync_dir(home).map_err(|e| step(home, &e))?;
+        }
         let mut projects = Vec::new();
         for list in &survey.lists {
             let into = prepared.join(&list.id);
@@ -636,7 +870,7 @@ impl Run {
                 .map_err(|e| step(&into, &e))?;
             let copy = into.join(STORE);
             let source = list.store();
-            self.stores.copy_store(&source, &copy)?;
+            let counted = self.stores.copy_store(&source, &copy)?;
             let checked = self.exports_equal(&source, &copy);
             self.remove_log_of(&copy);
             if matches!(list.source, Source::Aside(_)) {
@@ -656,8 +890,20 @@ impl Run {
                 }
             }
             self.fs.sync_dir(&into).map_err(|e| step(&into, &e))?;
-            self.make_note(list)?;
-            projects.push(self.project(list, Outcome::Moved, Some(checked), beside));
+            self.make_note(
+                &list.dir,
+                STORE,
+                &self.stamp_of(list),
+                &self.new_place().join(&list.id).join(STORE),
+                NOTE,
+            )?;
+            projects.push(self.project(
+                list,
+                Outcome::Moved,
+                Some(checked),
+                beside,
+                Some(counted.total()),
+            ));
         }
         let entries = &survey.registry.projects;
         let merged = files::merge(&*self.fs, &prepared, entries, &survey.registry.aliases)
@@ -666,17 +912,29 @@ impl Run {
         self.fs
             .sync_dir(&prepared)
             .map_err(|e| step(&prepared, &e))?;
+        if survey.registry_from.is_some() {
+            let stamp = survey
+                .registry_from
+                .as_deref()
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.strip_prefix(REGISTRY_MOVED))
+                .unwrap_or(&self.stamp)
+                .to_string();
+            self.make_note(
+                &self.old,
+                REGISTRY,
+                &stamp,
+                &self.new_place().join(REGISTRY),
+                REGISTRY_NOTE,
+            )?;
+        }
         Ok((projects, merged))
     }
 
-    /// The note directory of a list, whole beside its place (the stamp of
-    /// the file set aside, if one is).
-    fn make_note(&self, list: &List) -> Result<(), Report> {
-        let note = list.dir.join(NOTE);
-        if self.kind(&note).is_some() {
-            self.fs.remove_dir_all(&note).map_err(|e| step(&note, &e))?;
-        }
-        let stamp = match &list.source {
+    /// The stamp of the file set aside for `list`, or this run's.
+    fn stamp_of(&self, list: &List) -> String {
+        match &list.source {
             Source::File => self.stamp.clone(),
             Source::Aside(path) => path
                 .file_name()
@@ -684,8 +942,23 @@ impl Run {
                 .and_then(|n| n.strip_prefix(MOVED))
                 .unwrap_or(&self.stamp)
                 .to_string(),
-        };
-        let new_store = self.new_place().join(&list.id).join(STORE);
+        }
+    }
+
+    /// The note directory called `temp` in `dir`, whole beside its place
+    /// (`dir/name`), saying where `new` is.
+    fn make_note(
+        &self,
+        dir: &Path,
+        name: &str,
+        stamp: &str,
+        new: &Path,
+        temp: &str,
+    ) -> Result<(), Report> {
+        let note = dir.join(temp);
+        if self.kind(&note).is_some() {
+            self.fs.remove_dir_all(&note).map_err(|e| step(&note, &e))?;
+        }
         self.fs
             .create_dir_all(&note, PRIVATE_DIR)
             .map_err(|e| step(&note, &e))?;
@@ -693,39 +966,47 @@ impl Run {
         self.fs
             .write_atomic(
                 &readme,
-                note_text(&new_store, &stamp).as_bytes(),
+                note_text(new, name, stamp).as_bytes(),
                 Perms::Exact(Mode::PRIVATE_FILE),
             )
             .and_then(|()| self.fs.sync_dir(&note))
             .map_err(|e| step(&readme, &e))
     }
 
-    /// Step 3: each old list set aside, its note put in its place at once.
-    fn set_aside(&self, lists: &[List]) -> Result<(), Report> {
-        for list in lists {
+    /// Step 3: the registry first, so an old build fails at every project,
+    /// then each old list set aside, its note put in its place at once.
+    fn set_aside(&self, survey: &Survey) -> Result<(), Report> {
+        if let Some(from) = &survey.registry_from {
+            let file = self.old.join(REGISTRY);
+            if from == &file {
+                let aside = self.old.join(format!("{REGISTRY_MOVED}{}", self.stamp));
+                self.fs.rename(&file, &aside).map_err(|e| step(&file, &e))?;
+            }
+            if self.kind(&file).is_none() {
+                self.fs
+                    .rename_noreplace(&self.old.join(REGISTRY_NOTE), &file)
+                    .map_err(|e| step(&file, &e))?;
+            }
+            self.fs
+                .sync_dir(&self.old)
+                .map_err(|e| step(&self.old, &e))?;
+        }
+        for list in &survey.lists {
             let state = list.dir.join(STORE);
-            let stamp = match &list.source {
-                Source::File => self.stamp.clone(),
-                Source::Aside(path) => path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .and_then(|n| n.strip_prefix(MOVED))
-                    .unwrap_or(&self.stamp)
-                    .to_string(),
-            };
+            let stamp = self.stamp_of(list);
             if matches!(list.source, Source::File) {
                 let aside = list.dir.join(format!("{MOVED}{stamp}"));
                 self.fs
                     .rename(&state, &aside)
                     .map_err(|e| step(&state, &e))?;
             }
-            // The gap an old build could make a list of its own in: the
-            // note goes there at once.
+            // The gap an old build could make a list of its own in, were it
+            // able to resolve the project at all: the note goes there at
+            // once.
             if self.kind(&state).is_none() {
                 let note = list.dir.join(NOTE);
                 self.fs
                     .rename_noreplace(&note, &state)
-                    .and_then(|()| self.fs.sync_dir(&list.dir))
                     .map_err(|e| step(&state, &e))?;
             } else {
                 let _ = self.fs.remove_dir_all(&list.dir.join(NOTE));
@@ -739,6 +1020,9 @@ impl Run {
                         .map_err(|e| step(&beside, &e))?;
                 }
             }
+            self.fs
+                .sync_dir(&list.dir)
+                .map_err(|e| step(&list.dir, &e))?;
         }
         Ok(())
     }
@@ -831,23 +1115,32 @@ fn is_beside(name: &str) -> bool {
         || name == "state.db.digest.jsonl"
 }
 
-/// What the note at a moved list's old path says.
-fn note_text(new_store: &Path, stamp: &str) -> String {
+/// What the note at a moved list's (or the registry's) old path says.
+fn note_text(new: &Path, name: &str, stamp: &str) -> String {
+    let aside = if name == REGISTRY {
+        format!("{REGISTRY_MOVED}{stamp}")
+    } else {
+        format!("{MOVED}{stamp}")
+    };
     format!(
-        "This project's task list has moved.\n\n\
+        "taskloom's {what} has moved.\n\n\
          It is now {}\n\
          (taskloom keeps its data in its own directory, {}).\n\n\
-         The old file is kept beside this directory as {MOVED}{stamp}.\n\
+         The old file is kept beside this directory as {aside}.\n\
          A taskloom that opens this path is an older build, or its TASKLOOM_HOME\n\
          still names the older directory: use the one that keeps its data there,\n\
-         and unset TASKLOOM_HOME or point it at that directory.\n",
-        new_store.display(),
-        new_store
-            .parent()
-            .and_then(Path::parent)
-            .and_then(Path::parent)
-            .unwrap_or(new_store)
-            .display(),
+         and unset TASKLOOM_HOME or point it at that directory.\n\n\
+         Going back, by hand, with every taskloom stopped: for each project delete\n\
+         this directory, rename {aside} to {name}, and make sure no {name}-wal or\n\
+         {name}-shm is beside it; move the new place away. Tasks added in the new\n\
+         place stay behind: the older build cannot open a list the new one has.\n",
+        new.display(),
+        new.parent().and_then(Path::parent).unwrap_or(new).display(),
+        what = if name == REGISTRY {
+            "registry"
+        } else {
+            "task list"
+        },
     )
 }
 

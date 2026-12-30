@@ -255,6 +255,34 @@ impl SqliteStores {
 }
 
 impl SqliteStores {
+    /// The records of every table of the database at `path`, read-only and
+    /// never migrated; `immutable` when nothing is using it (its log is
+    /// then not read). The file of no bytes has none, and no ledger.
+    pub fn records(&mut self, path: &Path, immutable: bool) -> Result<Records, Report> {
+        let fs = &*self.fs;
+        let real = real(fs, path).map_err(|e| Report::of(&e))?;
+        let failed = |detail: String| {
+            Report::of(&StoreOpenError::Copy {
+                path: path.display().to_string(),
+                detail,
+            })
+        };
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let runtime = tokio::runtime::Builder::new_current_thread()
+                        .enable_time()
+                        .build()
+                        .map_err(|e| failed(e.to_string()))?;
+                    runtime
+                        .block_on(copy::records(&real, immutable))
+                        .map_err(failed)
+                })
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        })
+    }
+
     /// The database at `from` copied whole to the new file `to` (made
     /// 0600; one that is there is never overwritten), as it is committed:
     /// its log checkpointed and truncated into the file, then, with the
@@ -267,7 +295,7 @@ impl SqliteStores {
     /// ([`StoreOpenError::InUse`]), and no copy is left behind on any
     /// failure. Synchronous, on a runtime of its own on a thread of its own,
     /// as the check is.
-    pub fn copy_store(&mut self, from: &Path, to: &Path) -> Result<(), Report> {
+    pub fn copy_store(&mut self, from: &Path, to: &Path) -> Result<Records, Report> {
         let fs = &*self.fs;
         let source = real(fs, from).map_err(|e| Report::of(&e))?;
         let target = real(fs, to).map_err(|e| Report::of(&e))?;
@@ -288,6 +316,8 @@ impl SqliteStores {
         .map_err(|e| Report::of(&e))
     }
 }
+
+pub use copy::Records;
 
 /// `held`, closed and waited for: a store given up (for another, or by
 /// [`SqliteStores::close`]) is done with its file before anything else is.

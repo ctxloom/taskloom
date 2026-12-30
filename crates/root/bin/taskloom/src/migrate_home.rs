@@ -91,6 +91,8 @@ impl View for Moved<'_> {
 
 #[derive(Serialize)]
 struct MovedJson<'a> {
+    /// The older projects directory looked in, there or not.
+    source: String,
     projects: Vec<ProjectJson<'a>>,
     /// Everything that stopped the move, all together; when there is any,
     /// nothing was changed.
@@ -107,6 +109,9 @@ struct ProjectJson<'a> {
     to: String,
     outcome: &'static str,
     copied: usize,
+    /// How many records the list held (every table but the ledger's), the
+    /// same in the source and in the copy; null where it was not copied.
+    records: Option<u64>,
     /// How the list was checked: `bytes+integrity`, or
     /// `bytes+integrity+export`; `""` where it was not copied.
     checked: &'static str,
@@ -128,7 +133,7 @@ struct ObstacleJson<'a> {
 /// export comparison, and the connection that ignores the lock.
 const CAVEATS: &[&str] = &[
     "A list written by the installed taskloom is of a format this build cannot export, so its export was not compared with the copy's: it was checked byte for byte and by SQLite's own integrity check (`checked` says which, for each list).",
-    "A connection that ignores a list's lock (a taskloom from before the lock, or any program that opens the file) can still write into the file set aside as state.db.moved-<time> after the move: such a write is not in the new list.",
+    "A connection that ignores a list's lock (a taskloom from before the lock, or any program that opens the file) can still write into the file set aside as state.db.moved-<time>, or into its log (state.db-wal.moved-<time>, which SQLite does not pair with it), after the move: such a write is not in the new list.",
 ];
 
 /// The word an outcome goes by: stable, in both formats.
@@ -164,6 +169,7 @@ impl Render for Moved<'_> {
     fn json(&self) -> impl Serialize + '_ {
         use coded_diagnostic::Diagnostic;
         MovedJson {
+            source: self.report.source.display().to_string(),
             projects: self
                 .report
                 .projects
@@ -173,6 +179,7 @@ impl Render for Moved<'_> {
                     to: p.to.display().to_string(),
                     outcome: word(&p.outcome),
                     copied: p.copied,
+                    records: p.records,
                     checked: checked_word(p.checked),
                     code: match &p.outcome {
                         Outcome::Blocked(refusal) => refusal.code(),
@@ -201,6 +208,9 @@ impl Render for Moved<'_> {
         for project in &self.report.projects {
             let (word, id) = (word(&project.outcome), &project.id);
             write!(out, "{word} {id} {}", project.to.display())?;
+            if let Some(records) = project.records {
+                write!(out, " [{records} records]")?;
+            }
             if let Some(checked) = project.checked {
                 let said = match checked {
                     Check::BytesAndIntegrity => "bytes and integrity; no export compared",
@@ -215,6 +225,13 @@ impl Render for Moved<'_> {
                 write!(out, ": {why}")?;
             }
             writeln!(out)?;
+        }
+        if self.report.projects.is_empty() && self.report.obstacles.is_empty() {
+            writeln!(
+                out,
+                "nothing to move: {} holds no lists of taskloom's",
+                self.report.source.display()
+            )?;
         }
         for obstacle in &self.report.obstacles {
             writeln!(

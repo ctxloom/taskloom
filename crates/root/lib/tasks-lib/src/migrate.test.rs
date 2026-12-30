@@ -21,6 +21,8 @@ use file_system::{Fs, Kind, Rooted};
 use os::Mode;
 use tasks_application::{ListQuery, NewTask, TaskService};
 
+use std::ops::Not;
+
 use super::*;
 use crate::{Builder, Close};
 
@@ -297,10 +299,15 @@ fn test_the_registry_goes_over_with_its_entries_times_and_old_names_and_the_old_
     );
     assert!(registry.contains("path: /tree-a"), "{registry}");
     assert!(registry.contains(&format!("old-name: {id}")), "{registry}");
+    let aside = world
+        .names(&at(OLD).join("projects"))
+        .into_iter()
+        .find(|n| n.starts_with("index.yaml.moved-"))
+        .unwrap();
     assert_eq!(
-        world.read(&older_registry),
+        world.read(&at(OLD).join("projects").join(aside)),
         aliased,
-        "the older registry is as it was"
+        "the older registry is as it was, set aside"
     );
 }
 
@@ -509,9 +516,9 @@ fn test_a_link_for_a_list_or_a_project_or_the_new_place_is_an_obstacle_never_ski
         .owner
         .symlink_dir(&at(OLD).join("projects"), &at(NEW).join("projects"))
         .unwrap();
-    assert_eq!(
-        obstacles(&current.migrate_home(None, false).unwrap()),
-        ["tasks-lib-migrate-new-place-exists"],
+    assert!(
+        obstacles(&current.migrate_home(None, false).unwrap())
+            .contains(&"tasks-lib-migrate-new-place-exists".to_string()),
         "something already in the new place"
     );
     assert_eq!(world.kind(&old_dir(&id).join("state.db")), Some(Kind::File));
@@ -557,6 +564,22 @@ fn prepared() -> PathBuf {
 /// The one rename undone: the new place is the prepared directory again.
 fn undo_the_rename(world: &World) {
     world.rename(&at(NEW).join("projects"), &prepared());
+}
+
+/// The registry put back as it was: a build of the old kind can resolve
+/// projects again.
+fn restore_registry(world: &World) {
+    let projects = at(OLD).join("projects");
+    let aside = world
+        .names(&projects)
+        .into_iter()
+        .find(|n| n.starts_with("index.yaml.moved-"))
+        .unwrap();
+    world
+        .owner
+        .remove_dir_all(&projects.join("index.yaml"))
+        .unwrap();
+    world.rename(&projects.join(aside), &projects.join("index.yaml"));
 }
 
 /// A list put back as it was before it was set aside.
@@ -633,6 +656,7 @@ fn test_an_old_taskloom_that_writes_to_a_list_not_yet_set_aside_is_in_the_list_t
     let (world, id, current) = finished();
     undo_the_rename(&world);
     unaside(&world, &id);
+    restore_registry(&world);
     // The killed run had copied it; an old taskloom adds a task before the
     // next run. Only the new place is valid, and it is made from the file as
     // it is now.
@@ -673,6 +697,7 @@ fn test_an_old_taskloom_that_started_an_empty_list_in_the_gap_is_named_and_nothi
         .owner
         .remove_dir_all(&old_dir(&id).join("state.db"))
         .unwrap();
+    restore_registry(&world);
     // The gap of a kill between the file's setting aside and its note: an old
     // build opened `state.db` and made a list of its own.
     world.add(&world.older("/tree-a"), "In the gap");
@@ -813,9 +838,9 @@ fn test_a_source_named_that_is_not_there_is_an_error_and_the_default_not_there_i
     let current = world.current("/tree-a");
     let none = current.migrate_home(None, false).unwrap();
     assert_eq!(
-        none,
-        HomeMigration::default(),
-        "the default: nothing to move"
+        (none.projects, none.obstacles, none.source),
+        (vec![], vec![], at(OLD).join("projects")),
+        "the default: nothing to move, and where it looked"
     );
     for named in [at("/not/there"), at("/home/u")] {
         let refused = current.migrate_home(Some(&named), false).unwrap_err();
@@ -874,4 +899,281 @@ fn test_the_report_says_how_each_list_was_checked_so_no_more_is_believed_than_wa
         Some(Check::BytesIntegrityAndExport)
     );
     assert_eq!(checked(behind), Some(Check::BytesAndIntegrity));
+}
+
+// ------------------------------------------------------------ the second read
+
+/// The stamp of the file set aside in `id`'s directory.
+fn stamp_of(world: &World, id: &str) -> String {
+    moved_name(world, id)
+        .strip_prefix("state.db.moved-")
+        .unwrap()
+        .to_string()
+}
+
+/// A move taken apart to where a kill leaves it before the one rename, with
+/// the log SQLite makes beside a file set aside when something opens it.
+fn with_sqlite_log_of_the_aside(world: &World, id: &str) {
+    let stamp = stamp_of(world, id);
+    for suffix in ["wal", "shm"] {
+        world.write(
+            &old_dir(id).join(format!("state.db.moved-{stamp}-{suffix}")),
+            b"",
+        );
+    }
+}
+
+#[test]
+fn test_a_log_sqlite_made_beside_the_file_set_aside_is_never_taken_for_the_list() {
+    let (world, id, current) = finished();
+    undo_the_rename(&world);
+    with_sqlite_log_of_the_aside(&world, &id);
+    let report = current.migrate_home(None, false).unwrap();
+    assert_eq!(report.obstacles, []);
+    assert_eq!(world.texts(&current, &id), ["Ship it"], "not an empty list");
+    let project = report.projects.iter().find(|p| p.id == id).unwrap();
+    assert!(project.records.unwrap() > 0, "{project:?}");
+}
+
+#[test]
+fn test_two_interruptions_with_sqlite_opening_the_file_set_aside_between_end_whole() {
+    let (world, id, current) = finished();
+    undo_the_rename(&world);
+    // The first run killed; SQLite opens the file set aside and leaves its
+    // log; the second killed while copying (a partial prepared directory);
+    // the third finishes.
+    with_sqlite_log_of_the_aside(&world, &id);
+    world.write(&prepared().join(&id).join("state.db"), b"");
+    finished_again(&world, &id, &current);
+}
+
+#[test]
+fn test_more_than_one_file_set_aside_an_empty_one_and_one_no_whole_database_are_named_obstacles() {
+    let (world, id, current) = finished();
+    undo_the_rename(&world);
+    let aside = old_dir(&id).join(moved_name(&world, &id));
+    // Two.
+    let second = old_dir(&id).join("state.db.moved-20200101T000000Z");
+    world.write(&second, &world.owner.read(&aside).unwrap());
+    let before = files(&world, &at("/home/u"));
+    let report = current.migrate_home(None, false).unwrap();
+    assert_eq!(obstacles(&report), ["tasks-lib-migrate-several-lists"]);
+    assert_eq!(files(&world, &at("/home/u")), before);
+    world.owner.remove_file(&second).unwrap();
+    // One of no bytes, then one that is no database.
+    let whole = world.owner.read(&aside).unwrap();
+    for bytes in [&b""[..], &b"not a database at all, but not nothing"[..]] {
+        world.write(&aside, bytes);
+        let report = current.migrate_home(None, false).unwrap();
+        assert_eq!(
+            obstacles(&report),
+            ["tasks-lib-migrate-not-whole"],
+            "{bytes:?}"
+        );
+        assert_eq!(world.kind(&at(NEW).join("projects")), None);
+    }
+    world.write(&aside, &whole);
+    assert_eq!(current.migrate_home(None, false).unwrap().obstacles, []);
+    assert_eq!(world.texts(&current, &id), ["Ship it"]);
+}
+
+#[test]
+fn test_a_list_of_no_bytes_or_with_no_ledger_is_not_moved_as_a_list() {
+    for bytes in [&b""[..], &b"junk"[..]] {
+        let world = World::new();
+        world.write(&old_dir("jolly-mute-magma").join("state.db"), bytes);
+        let report = world.current("/tree-a").migrate_home(None, false).unwrap();
+        assert_eq!(
+            obstacles(&report),
+            ["tasks-lib-migrate-not-whole"],
+            "{bytes:?}"
+        );
+        assert_eq!(world.kind(&at(NEW).join("projects")), None);
+    }
+}
+
+#[test]
+fn test_the_report_says_how_many_records_each_list_had_for_every_format() {
+    let world = World::new();
+    let id = world.add(&world.older("/tree-a"), "Ship it");
+    world.write(&old_dir("jolly-mute-magma").join("state.db"), OLDER_FORMAT);
+    let report = world.current("/tree-a").migrate_home(None, false).unwrap();
+    for p in &report.projects {
+        assert!(p.records.unwrap() > 0, "{p:?}");
+    }
+    assert!(report.projects.iter().any(|p| p.id == id));
+}
+
+#[test]
+fn test_the_advice_for_both_lists_is_followed_literally_and_loses_nothing() {
+    let (world, id, current) = finished();
+    undo_the_rename(&world);
+    world
+        .owner
+        .remove_dir_all(&old_dir(&id).join("state.db"))
+        .unwrap();
+    restore_registry(&world);
+    // An old build made a list in the gap and was killed with its log full.
+    let (_, stray) = world.add_held(&world.older("/tree-a"), "In the gap");
+    std::mem::forget(stray);
+    assert!(world
+        .owner
+        .read(&old_dir(&id).join("state.db-wal"))
+        .unwrap()
+        .is_empty()
+        .not());
+
+    let report = current.migrate_home(None, false).unwrap();
+    let obstacle = report
+        .obstacles
+        .iter()
+        .find(|o| o.project.as_deref() == Some(&id))
+        .unwrap();
+    let args: BTreeMap<String, String> = obstacle
+        .cause
+        .args()
+        .iter()
+        .map(|(k, v)| match v {
+            coded_diagnostic::Arg::Str(text) => (k.to_string(), text.clone()),
+            other => (k.to_string(), format!("{other:?}")),
+        })
+        .collect();
+    let message = args["files"].clone();
+    for name in [
+        "state.db",
+        "state.db-wal",
+        "state.db-shm",
+        "state.db.moved-",
+    ] {
+        assert!(
+            message.contains(name),
+            "every file is named: {name} in {message}"
+        );
+    }
+    assert!(
+        message.contains("bytes") && message.contains("records"),
+        "{message}"
+    );
+
+    // The advice: move all three into the directory it names; run again.
+    let into = PathBuf::from(&args["move_to"]);
+    world.owner.create_dir_all(&into, Mode::DIR).unwrap();
+    for name in ["state.db", "state.db-wal", "state.db-shm"] {
+        if world.kind(&old_dir(&id).join(name)).is_some() {
+            world.rename(&old_dir(&id).join(name), &into.join(name));
+        }
+    }
+    // The note that went in the gap's place is not there: the move makes it.
+    let after = current.migrate_home(None, false).unwrap();
+    assert_eq!(after.obstacles, [], "{after:?}");
+    assert_eq!(
+        world.texts(&current, &id),
+        ["Ship it"],
+        "all records, none of the stray"
+    );
+}
+
+#[test]
+fn test_the_old_registry_is_set_aside_with_a_note_so_an_old_build_fails_everywhere() {
+    let world = World::new();
+    world.add(&world.older("/tree-a"), "Ship it");
+    world.current("/tree-a").migrate_home(None, false).unwrap();
+    let registry = at(OLD).join("projects/index.yaml");
+    assert_eq!(world.kind(&registry), Some(Kind::Dir), "a note directory");
+    assert!(world
+        .names(&at(OLD).join("projects"))
+        .iter()
+        .any(|n| n.starts_with("index.yaml.moved-")));
+    // An old build, in a directory without a list, can make nothing.
+    let before = files(&world, &at(OLD));
+    let mut tasks = world.older("/tree-c").tasks();
+    let refused = block_on(tasks.add(NewTask {
+        text: "Where nothing was".to_string(),
+        ..NewTask::default()
+    }))
+    .expect_err("refused");
+    assert!(!format!("{refused:?}").is_empty());
+    block_on(tasks.close()).unwrap();
+    assert_eq!(
+        files(&world, &at(OLD)),
+        before,
+        "nothing created or emptied in the old place"
+    );
+}
+
+#[test]
+fn test_a_taskloom_whose_taskloom_home_is_still_the_older_directory_is_refused_by_name_after_the_move(
+) {
+    let world = World::new();
+    world.add(&world.older("/tree-a"), "Ship it");
+    world.current("/tree-a").migrate_home(None, false).unwrap();
+    let before = files(&world, &at(OLD));
+    let mut tasks = world.older("/tree-c").tasks();
+    let refused = block_on(tasks.add(NewTask {
+        text: "Where nothing was".to_string(),
+        ..NewTask::default()
+    }))
+    .expect_err("refused");
+    assert!(
+        format!("{refused:?}").contains("project-registry-moved-away"),
+        "{refused:?}"
+    );
+    block_on(tasks.close()).unwrap();
+    assert_eq!(files(&world, &at(OLD)), before);
+}
+
+#[test]
+fn test_a_list_made_in_the_older_place_after_the_move_is_named_with_the_way_to_carry_it_over() {
+    let world = World::new();
+    let id = world.add(&world.older("/tree-a"), "Ship it");
+    let current = world.current("/tree-a");
+    current.migrate_home(None, false).unwrap();
+    // A stray list where the note is.
+    let state = old_dir(&id).join("state.db");
+    world.owner.remove_dir_all(&state).unwrap();
+    world.write(&state, b"x");
+    let report = current.migrate_home(None, false).unwrap();
+    assert_eq!(obstacles(&report), ["tasks-lib-migrate-stray-list"]);
+    let said = report.obstacles[0].cause.to_string();
+    assert!(said.contains(&state.display().to_string()), "{said}");
+}
+
+#[test]
+fn test_what_is_left_of_a_list_without_a_list_is_named_not_skipped() {
+    // Backups and no list.
+    let world = World::new();
+    world.write(
+        &old_dir("jolly-mute-magma").join("state.db.pre-5-20261101T020958.150Z"),
+        b"x",
+    );
+    let report = world.current("/tree-a").migrate_home(None, false).unwrap();
+    assert_eq!(obstacles(&report), ["tasks-lib-migrate-no-list"]);
+    // A note and no file set aside.
+    let world = World::new();
+    world
+        .owner
+        .create_dir_all(&old_dir("jolly-mute-magma").join("state.db"), Mode::DIR)
+        .unwrap();
+    let report = world.current("/tree-a").migrate_home(None, false).unwrap();
+    assert_eq!(obstacles(&report), ["tasks-lib-migrate-no-list"]);
+    // A file set aside that is a link.
+    let (world, id, current) = finished();
+    undo_the_rename(&world);
+    let aside = old_dir(&id).join(moved_name(&world, &id));
+    world.rename(&aside, &at("/the-real-aside"));
+    world
+        .owner
+        .symlink_dir(&at("/the-real-aside"), &aside)
+        .unwrap();
+    assert_eq!(
+        obstacles(&current.migrate_home(None, false).unwrap()),
+        ["tasks-lib-migrate-link"]
+    );
+}
+
+#[test]
+fn test_the_answer_names_the_source_it_looked_in_even_when_it_is_not_there() {
+    let world = World::new();
+    let report = world.current("/tree-a").migrate_home(None, false).unwrap();
+    assert_eq!(report.source, at(OLD).join("projects"));
 }
